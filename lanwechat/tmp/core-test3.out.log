@@ -1,0 +1,35 @@
+[2m2026-12-10T14:44:04.040298Z[0m [32m INFO[0m [2mcore_daemon[0m[2m:[0m LanWeChat core starting [3mdata_dir[0m[2m=[0mC:\Users\HonorLiao\AppData\Roaming\LanWeChat [3mendpoint[0m[2m=[0m\\.\pipe\lanwechat-core-v1
+[2m2026-12-10T14:44:04.041061Z[0m [32m INFO[0m [2mcore_daemon::ipc_server[0m[2m:[0m IPC named-pipe server listening [3mendpoint[0m[2m=[0m\\.\pipe\lanwechat-core-v1
+[2m2026-12-10T14:44:05.872550Z[0m [32m INFO[0m [2mcore_daemon::ipc_server[0m[2m:[0m IPC app request received
+[2m2026-12-10T14:44:06.077555Z[0m [32m INFO[0m [2mcore_daemon::ipc_server[0m[2m:[0m IPC app request received
+[2m2026-12-10T14:44:06.078217Z[0m [32m INFO[0m [2mcore_daemon::ipc_server[0m[2m:[0m LAN discovery requested [3mtimeout_ms[0m[2m=[0m1600
+[2m2026-12-10T14:44:07.704586Z[0m [32m INFO[0m [2mcore_daemon::ipc_server[0m[2m:[0m LAN discovery finished [3mcount[0m[2m=[0m5
+[2m2026-12-10T14:45:14.286627Z[0m [32m INFO[0m [2mcore_daemon::ipc_server[0m[2m:[0m IPC app request received
+[2m2026-12-10T14:45:14.295495Z[0m [32m INFO[0m [2mcore_daemon::ipc_server[0m[2m:[0m IPC app request received
+[2m2026-12-10T14:45:14.322012Z[0m [32m INFO[0m [2mcore_daemon::ipc_server[0m[2m:[0m IPC app request received
+[2m2026-12-10T14:45:14.444332Z[0m [32m INFO[0m [2mcore_daemon::ipc_server[0m[2m:[0m IPC app request received
+[2m2026-12-10T14:45:14.444698Z[0m [32m INFO[0m [2mcore_daemon::ipc_server[0m[2m:[0m IPC app request received
+[2m2026-12-10T14:45:14.445210Z[0m [32m INFO[0m [2mcore_daemon::ipc_server[0m[2m:[0m IPC app request received
+[2m2026-12-10T14:45:14.445631Z[0m [32m INFO[0m [2mcore_daemon::ipc_server[0m[2m:[0m IPC app request received
+[2m2026-12-10T14:45:14.446234Z[0m [32m INFO[0m [2mcore_daemon::ipc_server[0m[2m:[0m IPC app request received
+[2m2026-12-10T14:45:51.005028Z[0m [32m INFO[0m [2mcore_daemon::ipc_server[0m[2m:[0m IPC app request received
+[2m2026-12-10T14:45:51.005479Z[0m [32m INFO[0m [2mcore_daemon::ipc_server[0m[2m:[0m IPC app request received
+[2m2026-12-10T14:45:51.006004Z[0m [32m INFO[0m [2mcore_daemon::ipc_server[0m[2m:[0m IPC app request received
+[2m2026-12-10T14:45:51.006312Z[0m [32m INFO[0m [2mcore_daemon::ipc_server[0m[2m:[0m IPC app request received
+[2m2026-12-10T14:45:57.458267Z[0m [32m INFO[0m [2mcore_daemon::ipc_server[0m[2m:[0m IPC app request received
+[2m2026-12-10T14:45:57.458782Z[0m [32m INFO[0m [2mcore_daemon::ipc_server[0m[2m:[0m IPC app request received
+[2m2026-12-10T14:45:57.459652Z[0m [32m INFO[0m [2mcore_daemon::ipc_server[0m[2m:[0m IPC app request received
+[2m2026-12-10T14:45:57.651174Z[0m [32m INFO[0m [2mcore_daemon::ipc_server[0m[2m:[0m IPC app request received
+[2m2026-12-10T14:45:57.651686Z[0m [32m INFO[0m [2mcore_daemon::ipc_server[0m[2m:[0m IPC app request received
+[2m2026-12-10T14:45:57.652994Z[0m [32m INFO[0m [2mcore_daemon::ipc_server[0m[2m:[0m IPC app request received
+[2m2026-12-10T14:45:58.595276Z[0m [32m INFO[0m [2mcore_daemon::ipc_server[0m[2m:[0m IPC app request received
+[2m2026-12-10T14:45:58.598461Z[0m [32m INFO[0m [2mcore_daemon::ipc_server[0m[2m:[0m IPC app request received
+[2m2026-12-10T14:45:58.598941Z[0m [32m INFO[0m [2mcore_daemon::ipc_server[0m[2m:[0m IPC app request received
+[2m2026-12-10T14:45:58.599257Z[0m [32m INFO[0m [2mcore_daemon::ipc_server[0m[2m:[0m IPC app request received
+[2m2026-12-10T14:46:03.475545Z[0m [32m INFO[0m [2mcore_daemon::ipc_server[0m[2m:[0m IPC app request received
+[2m2026-12-10T14:46:03.475993Z[0m [32m INFO[0m [2mcore_daemon::ipc_server[0m[2m:[0m IPC app request received
+[2m2026-12-10T14:46:03.476801Z[0m [32m INFO[0m [2mcore_daemon::ipc_server[0m[2m:[0m IPC app request received
+[2m2026-12-10T14:46:06.052363Z[0m [32m INFO[0m [2mcore_daemon::ipc_server[0m[2m:[0m IPC app request received
+[2m2026-12-10T14:46:12.091858Z[0m [32m INFO[0m [2mcore_daemon::ipc_server[0m[2m:[0m IPC app request received
+[2m2026-12-10T14:50:34.688184Z[0m [32m INFO[0m [2mcore_daemon::ipc_server[0m[2m:[0m IPC app request received
+[2m2026-12-10T14:50:34.689393Z[0m [32m INFO[0m [2mcore_daemon::ipc_server[0m[2m:[0m IPC app request received

@@ -1,0 +1,458 @@
+syntax = "proto3";
+
+package lanwechat.ipc;
+
+// Top-level length-prefixed IPC frame payload between Qt UI and Rust Core Daemon.
+message IpcPacket {
+  uint64 request_id = 1;
+  oneof payload {
+    AuthHandshakeRequest auth_handshake = 2;
+    AuthHandshakeResponse auth_handshake_resp = 3;
+    PingRequest ping = 4;
+    PongResponse pong = 5;
+    ErrorResponse error = 6;
+    CoreEvent event = 7;
+    ShutdownRequest shutdown = 8;
+    ShutdownResponse shutdown_resp = 9;
+    AppRequest app_request = 20;
+    AppResponse app_response = 21;
+  }
+}
+
+message AuthHandshakeRequest {
+  string token = 1;
+  uint32 protocol_version = 2;
+}
+
+message AuthHandshakeResponse {
+  bool accepted = 1;
+  string core_version = 2;
+  string message = 3;
+}
+
+message PingRequest {
+  int64 client_timestamp_ms = 1;
+  string echo_payload = 2;
+}
+
+message PongResponse {
+  int64 client_timestamp_ms = 1;
+  int64 core_timestamp_ms = 2;
+  string echo_payload = 3;
+}
+
+message ErrorResponse {
+  uint32 code = 1;
+  string message = 2;
+}
+
+message ShutdownRequest {
+  string reason = 1;
+}
+
+message ShutdownResponse {
+  bool ok = 1;
+}
+
+// ---------------------------------------------------------------------------
+// Application request envelope (Qt -> Core). One of the operations below.
+// ---------------------------------------------------------------------------
+message AppRequest {
+  oneof op {
+    GetAppState get_app_state = 1;
+    DiscoverServers discover_servers = 2;
+    SetServer set_server = 3;
+    RegisterAccount register_account = 4;
+    Login login = 5;
+    Logout logout = 6;
+    ListDirectory list_directory = 7;
+    AddContact add_contact = 8;
+    ListContacts list_contacts = 9;
+    UpdateContact update_contact = 10;
+    SafetyNumberRequest safety_number = 11;
+    SetVerified set_verified = 12;
+    ListConversations list_conversations = 13;
+    ListMessages list_messages = 14;
+    SendText send_text = 15;
+    MarkRead mark_read = 16;
+    Revoke revoke = 17;
+    DeleteMessages delete_messages = 18;
+    SetConversationFlags set_conversation_flags = 19;
+    SaveDraft save_draft = 20;
+    CreateGroup create_group = 21;
+    GroupDetailRequest group_detail = 22;
+    UpdateGroup update_group = 23;
+    GroupMemberOp group_member_op = 24;
+    SendAttachment send_attachment = 25;
+    AttachmentAction attachment_action = 26;
+    SaveAttachment save_attachment = 27;
+    ListAttachments list_attachments = 28;
+    SearchRequest search = 29;
+    GetSettings get_settings = 30;
+    SetSettings set_settings = 31;
+    ExportBackup export_backup = 32;
+    ImportBackup import_backup = 33;
+    DeleteConversation delete_conversation = 34;
+    ListGroups list_groups = 35;
+    ListContactGroups list_contact_groups = 36;
+    SaveContactGroups save_contact_groups = 37;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Application response envelope (Core -> Qt).
+// ---------------------------------------------------------------------------
+message AppResponse {
+  bool ok = 1;
+  string error = 2;
+  oneof result {
+    AppState app_state = 10;
+    ServerList server_list = 11;
+    Account account = 12;
+    ContactList contacts = 13;
+    Contact contact = 14;
+    SafetyInfo safety = 15;
+    ConversationList conversations = 16;
+    MessageList messages = 17;
+    SendResult send_result = 18;
+    Group group = 19;
+    AttachmentList attachments = 20;
+    SearchResult search_result = 21;
+    Settings settings = 22;
+    Empty empty = 23;
+    GroupList groups = 24;
+    ContactGroupList contact_groups = 25;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// DTOs
+// ---------------------------------------------------------------------------
+message ServerInfo {
+  string name = 1;
+  string host = 2;
+  uint32 port = 3;
+  string fp_prefix = 4;
+  string fp_full = 5;
+}
+
+message ServerList {
+  repeated ServerInfo servers = 1;
+}
+
+message AppState {
+  bool account_exists = 1;
+  bool logged_in = 2;
+  string user_id = 3;
+  string nickname = 4;
+  string server_addr = 5;
+  string server_fingerprint = 6;
+  string theme = 7;
+  bool enter_sends = 8;
+  string connection_state = 9;
+  bool password_set = 10;
+}
+
+message Account {
+  string user_id = 1;
+  string nickname = 2;
+  string server_addr = 3;
+  string server_name = 4;
+}
+
+message Contact {
+  string user_id = 1;
+  string nickname = 2;
+  string remark = 3;
+  string ik_sign_pub_hex = 4;
+  string ik_dh_pub_hex = 5;
+  bool verified = 6;
+  bool key_changed = 7;
+  bool blocked = 8;
+  bool online = 9;
+}
+
+message ContactList {
+  repeated Contact contacts = 1;
+}
+
+message ContactGroup {
+  string group_id = 1;
+  string name = 2;
+  repeated string member_ids = 3;
+}
+
+message ContactGroupList {
+  repeated ContactGroup groups = 1;
+}
+
+message SafetyInfo {
+  string digits = 1;
+  string qr_payload = 2;
+  bool verified = 3;
+  string peer_id = 4;
+}
+
+message Member {
+  string user_id = 1;
+  string nickname = 2;
+  string role = 3; // owner / admin / member
+}
+
+message Group {
+  string group_id = 1;
+  string name = 2;
+  string announcement = 3;
+  string my_alias = 4;
+  uint64 epoch = 5;
+  repeated Member members = 6;
+  string owner_id = 7;
+  bool muted = 8;
+  bool pinned = 9;
+}
+
+message GroupList {
+  repeated Group groups = 1;
+}
+
+message Attachment {
+  string attachment_id = 1;
+  string msg_uuid = 2;
+  string blob_id = 3;
+  string file_name = 4;
+  uint64 file_size = 5;
+  string mime_type = 6;
+  string local_path = 7;
+  string thumb_path = 8;
+  string transfer_state = 9; // Pending/Active/Paused/Completed/Failed
+  uint64 transferred_bytes = 10;
+  uint64 total_bytes = 11;
+  uint32 width = 12;
+  uint32 height = 13;
+  bool is_image = 14;
+  string error = 15;
+  bool is_mine = 16;
+}
+
+message AttachmentList {
+  repeated Attachment attachments = 1;
+}
+
+message Message {
+  uint64 local_id = 1;
+  string msg_uuid = 2;
+  string conv_id = 3;
+  string sender_id = 4;
+  string sender_name = 5;
+  string msg_type = 6; // Text / Image / File / System / Revoked
+  string text = 7;
+  string reply_to_uuid = 8;
+  string reply_preview = 9;
+  string send_status = 10; // Sending / Sent / Failed / Received
+  int64 created_at_ms = 11;
+  bool is_revoked = 12;
+  bool is_mine = 13;
+  repeated string mentioned_ids = 14;
+  bool at_all = 15;
+  Attachment attachment = 16;
+}
+
+message MessageList {
+  repeated Message messages = 1;
+  bool has_more = 2;
+}
+
+message Conversation {
+  string conv_id = 1;
+  string conv_type = 2; // direct / group
+  string peer_id = 3;
+  string title = 4;
+  string last_msg_preview = 5;
+  int64 last_msg_at_ms = 6;
+  uint32 unread_count = 7;
+  uint32 at_me_count = 8;
+  bool pinned = 9;
+  bool muted = 10;
+  string draft = 11;
+  repeated string member_ids = 12;
+}
+
+message ConversationList {
+  repeated Conversation conversations = 1;
+}
+
+message SendResult {
+  string msg_uuid = 1;
+  uint64 local_id = 2;
+}
+
+message SearchResult {
+  repeated Contact contacts = 1;
+  repeated Conversation groups = 2;
+  repeated Message messages = 3;
+  string query = 4;
+}
+
+message Settings {
+  string theme = 1;
+  bool enter_sends = 2;
+  bool close_to_tray = 3;
+  bool notifications = 4;
+  string server_addr = 5;
+  string server_fingerprint = 6;
+}
+
+message Empty {}
+
+// ---------------------------------------------------------------------------
+// Request bodies
+// ---------------------------------------------------------------------------
+message GetAppState {}
+message DiscoverServers { uint32 timeout_ms = 1; }
+message SetServer { string addr = 1; string fingerprint = 2; }
+message RegisterAccount {
+  string user_id = 1;
+  string nickname = 2;
+  string server_addr = 3;
+  string server_fingerprint = 4;
+  string password = 5;
+}
+message Login {
+  string user_id = 1;
+  string password = 2;
+}
+message Logout {}
+message ListDirectory { string query = 1; }
+message AddContact { string user_id = 1; string nickname = 2; }
+message ListContacts {}
+message UpdateContact { string peer_id = 1; string remark = 2; bool blocked = 3; }
+message SafetyNumberRequest { string peer_id = 1; }
+message SetVerified { string peer_id = 1; bool verified = 2; }
+message ListConversations {}
+message ListMessages { string conv_id = 1; uint64 before_local_id = 2; uint32 limit = 3; }
+message SendText {
+  string conv_id = 1;
+  string text = 2;
+  string reply_to_uuid = 3;
+  repeated string mentioned_ids = 4;
+  bool at_all = 5;
+}
+message MarkRead { string conv_id = 1; }
+message Revoke { string msg_uuid = 1; }
+message DeleteMessages { string conv_id = 1; repeated string msg_uuids = 2; }
+message DeleteConversation { string conv_id = 1; }
+message SetConversationFlags { string conv_id = 1; bool pinned = 2; bool muted = 3; }
+message SaveDraft { string conv_id = 1; string text = 2; }
+message CreateGroup { string name = 1; repeated string member_ids = 2; }
+message GroupDetailRequest { string group_id = 1; }
+message ListGroups {}
+message UpdateGroup { string group_id = 1; string name = 2; string announcement = 3; string my_alias = 4; }
+message GroupMemberOp { string group_id = 1; string op = 2; repeated string member_ids = 3; }
+message SendAttachment {
+  string conv_id = 1;
+  string path = 2;
+  string kind = 3; // image / file
+  string caption = 4;
+  string thumb_path = 5;
+  uint32 width = 6;
+  uint32 height = 7;
+}
+message AttachmentAction { string attachment_id = 1; string action = 2; }
+message SaveAttachment { string attachment_id = 1; string target_path = 2; }
+message ListAttachments { string conv_id = 1; }
+message SearchRequest { string query = 1; }
+message GetSettings {}
+message SetSettings { string theme = 1; bool enter_sends = 2; bool close_to_tray = 3; bool notifications = 4; }
+message ExportBackup { string passphrase = 1; string path = 2; }
+message ImportBackup { string path = 1; string passphrase = 2; }
+message ListContactGroups {}
+message SaveContactGroups { repeated ContactGroup groups = 1; }
+
+// ---------------------------------------------------------------------------
+// Events (Core -> Qt)
+// ---------------------------------------------------------------------------
+message CoreEvent {
+  oneof kind {
+    CoreReadyEvent core_ready = 1;
+    HeartbeatEvent heartbeat = 2;
+    ConnectionStateEvent connection = 3;
+    IncomingMessageEvent incoming_message = 4;
+    ConversationChangedEvent conversation_changed = 5;
+    MessageUpdatedEvent message_updated = 6;
+    ContactChangedEvent contact_changed = 7;
+    GroupChangedEvent group_changed = 8;
+    TransferProgressEvent transfer_progress = 9;
+    IdentityKeyChangedEvent key_changed = 10;
+    ToastEvent toast = 11;
+    LoggedOutEvent logged_out = 12;
+    ConversationRemovedEvent conversation_removed = 13;
+    ContactGroupsChangedEvent contact_groups_changed = 14;
+  }
+}
+
+message CoreReadyEvent {
+  string data_dir = 1;
+  string ipc_endpoint = 2;
+}
+
+message HeartbeatEvent {
+  int64 core_timestamp_ms = 1;
+  uint64 uptime_secs = 2;
+}
+
+message ConnectionStateEvent {
+  string state = 1; // offline / connecting / online / error
+  string detail = 2;
+}
+
+message IncomingMessageEvent {
+  Message message = 1;
+  Conversation conversation = 2;
+}
+
+message ConversationChangedEvent {
+  Conversation conversation = 1;
+}
+
+message ConversationRemovedEvent {
+  string conv_id = 1;
+}
+
+message MessageUpdatedEvent {
+  Message message = 1;
+}
+
+message ContactChangedEvent {
+  Contact contact = 1;
+}
+
+message GroupChangedEvent {
+  Group group = 1;
+}
+
+message TransferProgressEvent {
+  string attachment_id = 1;
+  string msg_uuid = 2;
+  uint64 transferred = 3;
+  uint64 total = 4;
+  string state = 5;
+  string error = 6;
+}
+
+message IdentityKeyChangedEvent {
+  string peer_id = 1;
+  string display_name = 2;
+}
+
+message ToastEvent {
+  string text = 1;
+  int32 level = 2;
+}
+
+message LoggedOutEvent {
+  string reason = 1;
+}
+
+message ContactGroupsChangedEvent {
+  ContactGroupList groups = 1;
+}

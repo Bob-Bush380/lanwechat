@@ -1,0 +1,689 @@
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::Duration;
+
+use bytes::Bytes;
+use crypto_e2ee::identity::IdentityKeyPair;
+use futures_util::{SinkExt, StreamExt};
+use http_body_util::{BodyExt, Full};
+use hyper::body::Incoming;
+use hyper::client::conn::http1::SendRequest;
+use hyper::{Method, Request, StatusCode};
+use hyper_util::rt::TokioIo;
+use prost::Message as ProstMessage;
+use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
+use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
+use rustls::{ClientConfig, DigitallySignedStruct, Error as RustlsError, SignatureScheme};
+use sha2::{Digest, Sha256};
+use shared_proto::relay::{
+    server_envelope, AuthResponse, ServerEnvelope, TargetType,
+};
+use tokio::net::TcpStream;
+use tokio::sync::{broadcast, mpsc, oneshot};
+use tokio::task::JoinHandle;
+use tokio_rustls::client::TlsStream;
+use tokio_rustls::TlsConnector;
+use tokio_tungstenite::tungstenite::Message as WsMessage;
+use tracing::{debug, warn};
+
+/// TOFU (Trust On First Use) TLS 1.3 Server Certificate Fingerprint Verifier.
+#[derive(Debug)]
+pub struct PinnedFingerprintVerifier {
+    expected_sha256_hex: String,
+}
+
+impl PinnedFingerprintVerifier {
+    pub fn new(expected_sha256_hex: String) -> Self {
+        Self {
+            expected_sha256_hex: expected_sha256_hex.to_lowercase(),
+        }
+    }
+}
+
+impl ServerCertVerifier for PinnedFingerprintVerifier {
+    fn verify_server_cert(
+        &self,
+        end_entity: &CertificateDer<'_>,
+        _intermediates: &[CertificateDer<'_>],
+        _server_name: &ServerName<'_>,
+        _ocsp_response: &[u8],
+        _now: UnixTime,
+    ) -> Result<ServerCertVerified, RustlsError> {
+        let fp = hex::encode(Sha256::digest(end_entity.as_ref()));
+        if fp == self.expected_sha256_hex {
+            Ok(ServerCertVerified::assertion())
+        } else {
+            Err(RustlsError::General(format!(
+                "TLS server fingerprint mismatch: expected {}, got {fp}",
+                self.expected_sha256_hex
+            )))
+        }
+    }
+
+    fn verify_tls12_signature(
+        &self,
+        _message: &[u8],
+        _cert: &CertificateDer<'_>,
+        _dss: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, RustlsError> {
+        Ok(HandshakeSignatureValid::assertion())
+    }
+
+    fn verify_tls13_signature(
+        &self,
+        _message: &[u8],
+        _cert: &CertificateDer<'_>,
+        _dss: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, RustlsError> {
+        Ok(HandshakeSignatureValid::assertion())
+    }
+
+    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+        vec![
+            SignatureScheme::ECDSA_NISTP256_SHA256,
+            SignatureScheme::ECDSA_NISTP384_SHA384,
+            SignatureScheme::ED25519,
+            SignatureScheme::RSA_PSS_SHA256,
+            SignatureScheme::RSA_PKCS1_SHA256,
+        ]
+    }
+}
+
+pub fn build_pinned_tls_config(expected_sha256_hex: String) -> Arc<ClientConfig> {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let cfg = ClientConfig::builder()
+        .dangerous()
+        .with_custom_certificate_verifier(Arc::new(PinnedFingerprintVerifier::new(
+            expected_sha256_hex,
+        )))
+        .with_no_client_auth();
+    Arc::new(cfg)
+}
+
+/// Probe a relay's certificate to learn its SHA-256 fingerprint before pinning.
+/// Used only for first-use discovery / a manually entered address.
+#[derive(Debug)]
+struct AcceptAnyCertVerifier;
+
+impl ServerCertVerifier for AcceptAnyCertVerifier {
+    fn verify_server_cert(
+        &self,
+        _end_entity: &CertificateDer<'_>,
+        _intermediates: &[CertificateDer<'_>],
+        _server_name: &ServerName<'_>,
+        _ocsp_response: &[u8],
+        _now: UnixTime,
+    ) -> Result<ServerCertVerified, RustlsError> {
+        Ok(ServerCertVerified::assertion())
+    }
+
+    fn verify_tls12_signature(
+        &self,
+        _message: &[u8],
+        _cert: &CertificateDer<'_>,
+        _dss: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, RustlsError> {
+        Ok(HandshakeSignatureValid::assertion())
+    }
+
+    fn verify_tls13_signature(
+        &self,
+        _message: &[u8],
+        _cert: &CertificateDer<'_>,
+        _dss: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, RustlsError> {
+        Ok(HandshakeSignatureValid::assertion())
+    }
+
+    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+        vec![
+            SignatureScheme::ECDSA_NISTP256_SHA256,
+            SignatureScheme::ECDSA_NISTP384_SHA384,
+            SignatureScheme::ED25519,
+            SignatureScheme::RSA_PSS_SHA256,
+            SignatureScheme::RSA_PKCS1_SHA256,
+        ]
+    }
+}
+
+pub async fn probe_server_fingerprint(addr: &str) -> anyhow::Result<String> {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let cfg = ClientConfig::builder()
+        .dangerous()
+        .with_custom_certificate_verifier(Arc::new(AcceptAnyCertVerifier))
+        .with_no_client_auth();
+    let tls = tls_connect(addr, Arc::new(cfg)).await?;
+    let (_, conn) = tls.get_ref();
+    let cert = conn
+        .peer_certificates()
+        .and_then(|certs| certs.first())
+        .ok_or_else(|| anyhow::anyhow!("服务器未提供证书"))?;
+    Ok(hex::encode(Sha256::digest(cert.as_ref())))
+}
+
+async fn tls_connect(
+    addr: &str,
+    cfg: Arc<ClientConfig>,
+) -> anyhow::Result<TlsStream<TcpStream>> {
+    let tcp = TcpStream::connect(addr).await?;
+    let connector = TlsConnector::from(cfg);
+    // The custom verifier pins the exact certificate; SNI value is irrelevant.
+    let server_name = ServerName::try_from("localhost".to_string())?;
+    Ok(connector.connect(server_name, tcp).await?)
+}
+
+/// One reusable HTTP/1.1-over-TLS connection (chunk uploads / downloads).
+pub struct HttpsClient {
+    sender: SendRequest<Full<Bytes>>,
+    conn_task: JoinHandle<()>,
+}
+
+impl HttpsClient {
+    pub async fn connect(addr: &str, cfg: Arc<ClientConfig>) -> anyhow::Result<Self> {
+        let tls = tls_connect(addr, cfg).await?;
+        let (sender, conn) = hyper::client::conn::http1::handshake(TokioIo::new(tls)).await?;
+        let conn_task = tokio::spawn(async move {
+            let _ = conn.await;
+        });
+        Ok(Self { sender, conn_task })
+    }
+
+    pub async fn request(
+        &mut self,
+        method: Method,
+        path: &str,
+        host: &str,
+        extra_headers: &[(&str, String)],
+        body: Vec<u8>,
+    ) -> anyhow::Result<(StatusCode, Bytes)> {
+        let mut builder = Request::builder()
+            .method(method)
+            .uri(path)
+            .header("Host", host);
+        for (k, v) in extra_headers {
+            builder = builder.header(*k, v);
+        }
+        let req = builder.body(Full::new(Bytes::from(body)))?;
+        let resp = self.sender.send_request(req).await?;
+        let status = resp.status();
+        let bytes = resp.into_body().collect().await?.to_bytes();
+        Ok((status, bytes))
+    }
+
+    pub fn close(self) {
+        self.conn_task.abort();
+    }
+}
+
+pub struct DirectoryUser {
+    pub user_id: String,
+    pub display_name: String,
+    pub ik_sign_pub_hex: String,
+}
+
+pub async fn fetch_directory(
+    addr: &str,
+    cfg: Arc<ClientConfig>,
+    query: &str,
+) -> anyhow::Result<Vec<DirectoryUser>> {
+    let mut client = HttpsClient::connect(addr, cfg).await?;
+    let path = if query.is_empty() {
+        "/api/v1/directory".to_string()
+    } else {
+        format!(
+            "/api/v1/directory?q={}",
+            urlencode(query)
+        )
+    };
+    let (status, body) = client
+        .request(Method::GET, &path, addr, &[], Vec::new())
+        .await?;
+    client.close();
+    if !status.is_success() {
+        anyhow::bail!("directory request failed with {status}");
+    }
+    let list: Vec<serde_json::Value> = serde_json::from_slice(&body)?;
+    Ok(list
+        .into_iter()
+        .filter_map(|v| {
+            Some(DirectoryUser {
+                user_id: v.get("user_id")?.as_str()?.to_string(),
+                display_name: v
+                    .get("display_name")
+                    .and_then(|s| s.as_str())
+                    .unwrap_or_default()
+                    .to_string(),
+                ik_sign_pub_hex: v
+                    .get("ik_sign_pub_hex")
+                    .and_then(|s| s.as_str())
+                    .unwrap_or_default()
+                    .to_string(),
+            })
+        })
+        .collect())
+}
+
+fn urlencode(s: &str) -> String {
+    let mut out = String::new();
+    for b in s.as_bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(*b as char)
+            }
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
+}
+
+pub async fn register_http(
+    addr: &str,
+    tls_cfg: Arc<ClientConfig>,
+    user_id: &str,
+    display_name: &str,
+    id: &IdentityKeyPair,
+    spk: &crypto_e2ee::identity::SignedPreKey,
+    opks: &[crypto_e2ee::identity::OneTimePreKey],
+) -> anyhow::Result<()> {
+    let mut client = HttpsClient::connect(addr, tls_cfg).await?;
+    let body_json = serde_json::json!({
+        "user_id": user_id,
+        "display_name": display_name,
+        "ik_sign_pub_hex": hex::encode(id.sign_public),
+        "ik_dh_pub_hex": hex::encode(id.dh_public),
+        "identity_binding_sig_hex": hex::encode(&id.binding_signature),
+        "spk_id": spk.spk_id,
+        "spk_pub_hex": hex::encode(spk.public),
+        "spk_sig_hex": hex::encode(&spk.signature),
+        "opks": opks.iter().map(|o| serde_json::json!({
+            "opk_id": o.opk_id,
+            "opk_pub_hex": hex::encode(o.public),
+        })).collect::<Vec<_>>(),
+    });
+    let (status, bytes) = client
+        .request(
+            Method::POST,
+            "/api/v1/register",
+            addr,
+            &[("Content-Type", "application/json".to_string())],
+            serde_json::to_vec(&body_json)?,
+        )
+        .await?;
+    client.close();
+    if !status.is_success() {
+        anyhow::bail!(
+            "register failed ({status}): {}",
+            String::from_utf8_lossy(&bytes)
+        );
+    }
+    Ok(())
+}
+
+#[derive(Clone, Debug)]
+pub struct DiscoveredServer {
+    pub name: String,
+    pub host: String,
+    pub port: u16,
+    pub fp_prefix: String,
+    pub fp_full: String,
+}
+
+pub async fn discover_lan_servers(timeout: Duration) -> anyhow::Result<Vec<DiscoveredServer>> {
+    let mdns = mdns_sd::ServiceDaemon::new()?;
+    let rx = mdns.browse("_lanwechat._tcp.local.")?;
+    let mut found = Vec::new();
+    let deadline = tokio::time::Instant::now() + timeout;
+
+    while tokio::time::Instant::now() < deadline {
+        match tokio::time::timeout(Duration::from_millis(150), async { rx.try_recv() }).await {
+            Ok(Ok(mdns_sd::ServiceEvent::ServiceResolved(info))) => {
+                if let Some(ip) = info.get_addresses().iter().next() {
+                    let fp_full = info
+                        .get_properties()
+                        .get_property_val_str("fp")
+                        .unwrap_or("")
+                        .to_string();
+                    let fp_prefix = if fp_full.len() >= 64 {
+                        fp_full[..16].to_string()
+                    } else {
+                        info.get_properties()
+                            .get_property_val_str("fp16")
+                            .unwrap_or("")
+                            .to_string()
+                    };
+                    let display = info
+                        .get_properties()
+                        .get_property_val_str("name")
+                        .unwrap_or(info.get_fullname())
+                        .to_string();
+                    if !found.iter().any(|s: &DiscoveredServer| {
+                        s.host == ip.to_string() && s.port == info.get_port()
+                    }) {
+                        found.push(DiscoveredServer {
+                            name: display,
+                            host: ip.to_string(),
+                            port: info.get_port(),
+                            fp_prefix,
+                            fp_full,
+                        });
+                    }
+                }
+            }
+            _ => tokio::time::sleep(Duration::from_millis(50)).await,
+        }
+    }
+    let _ = mdns.shutdown();
+    // Prefer a real LAN IPv4 address: 192.168.x.x, then 10.x.x.x, then
+    // 172.16-31.x.x. Hyper-V/WSL virtual adapters often advertise addresses
+    // such as 172.28.x.x that other machines cannot reach.
+    fn rank(host: &str) -> u8 {
+        match host.parse::<std::net::Ipv4Addr>() {
+            Ok(ip) => {
+                let o = ip.octets();
+                if o[0] == 192 && o[1] == 168 {
+                    0
+                } else if o[0] == 10 {
+                    1
+                } else if o[0] == 172 && (16..=31).contains(&o[1]) {
+                    2
+                } else {
+                    3
+                }
+            }
+            Err(_) => 4,
+        }
+    }
+    found.sort_by_key(|s: &DiscoveredServer| rank(&s.host));
+    Ok(found)
+}
+
+#[derive(Clone, Debug)]
+pub enum NetEvent {
+    Connected,
+    Disconnected(String),
+    AuthFailed(String),
+    Kicked(String),
+    Delivered(shared_proto::relay::DeliverCipherMessage),
+    GroupStatePushed(shared_proto::relay::GroupStateSync),
+    ContactGroupsPushed(shared_proto::relay::ContactGroupSnapshot),
+    Toast(String),
+}
+
+pub enum NetCmd {
+    Request {
+        envelope: ServerEnvelope,
+        reply: oneshot::Sender<Result<ServerEnvelope, String>>,
+    },
+    Fire(ServerEnvelope),
+    Shutdown,
+}
+
+#[derive(Clone)]
+pub struct NetHandle {
+    tx: mpsc::Sender<NetCmd>,
+}
+
+impl NetHandle {
+    pub async fn request(
+        &self,
+        envelope: ServerEnvelope,
+        timeout: Duration,
+    ) -> anyhow::Result<ServerEnvelope> {
+        let (tx, rx) = oneshot::channel();
+        self.tx
+            .send(NetCmd::Request {
+                envelope,
+                reply: tx,
+            })
+            .await
+            .map_err(|_| anyhow::anyhow!("network task stopped"))?;
+        match tokio::time::timeout(timeout, rx).await {
+            Ok(Ok(Ok(env))) => Ok(env),
+            Ok(Ok(Err(e))) => Err(anyhow::anyhow!(e)),
+            Ok(Err(_)) => Err(anyhow::anyhow!("network request cancelled")),
+            Err(_) => Err(anyhow::anyhow!("network request timed out")),
+        }
+    }
+
+    pub async fn fire(&self, envelope: ServerEnvelope) -> anyhow::Result<()> {
+        self.tx
+            .send(NetCmd::Fire(envelope))
+            .await
+            .map_err(|_| anyhow::anyhow!("network task stopped"))
+    }
+
+    pub async fn shutdown(&self) {
+        let _ = self.tx.send(NetCmd::Shutdown).await;
+    }
+}
+
+pub struct NetSession {
+    pub handle: NetHandle,
+    pub events: broadcast::Receiver<NetEvent>,
+}
+
+/// Spawns the WS client supervisor. Reconnects with exponential backoff.
+pub fn spawn_net(
+    addr: String,
+    fingerprint: String,
+    user_id: String,
+    identity: IdentityKeyPair,
+) -> NetSession {
+    let (cmd_tx, cmd_rx) = mpsc::channel::<NetCmd>(512);
+    let (ev_tx, ev_rx) = broadcast::channel::<NetEvent>(1024);
+    tokio::spawn(supervisor(addr, fingerprint, user_id, identity, cmd_rx, ev_tx));
+    NetSession {
+        handle: NetHandle { tx: cmd_tx },
+        events: ev_rx,
+    }
+}
+
+async fn supervisor(
+    addr: String,
+    fingerprint: String,
+    user_id: String,
+    identity: IdentityKeyPair,
+    mut cmd_rx: mpsc::Receiver<NetCmd>,
+    events: broadcast::Sender<NetEvent>,
+) {
+    let tls_cfg = build_pinned_tls_config(fingerprint);
+    let mut backoff = 2u64;
+    let mut first = true;
+
+    loop {
+        if first {
+            first = false;
+        } else {
+            let _ = events.send(NetEvent::Disconnected("连接已断开，正在重连…".into()));
+            tokio::time::sleep(Duration::from_secs(backoff)).await;
+            backoff = (backoff * 2).min(30);
+        }
+
+        // Drain a pending shutdown before connecting.
+        match cmd_rx.try_recv() {
+            Ok(NetCmd::Shutdown) | Err(mpsc::error::TryRecvError::Disconnected) => return,
+            _ => {}
+        }
+
+        let connected = async {
+            let tcp = TcpStream::connect(&addr).await?;
+            let connector = TlsConnector::from(tls_cfg.clone());
+            let server_name = ServerName::try_from("localhost".to_string())?;
+            let tls = connector.connect(server_name, tcp).await?;
+            let url = format!("wss://{addr}/ws/v1");
+            let (ws, _) = tokio_tungstenite::client_async(url, tls).await?;
+            login_ws(ws, &user_id, &identity).await
+        }
+        .await;
+
+        match connected {
+            Ok(ws) => {
+                backoff = 2;
+                let _ = events.send(NetEvent::Connected);
+                match serve(ws, &mut cmd_rx, &events).await {
+                    ServeExit::Shutdown => return,
+                    ServeExit::Closed(reason) => {
+                        debug!(reason = %reason, "websocket closed");
+                    }
+                }
+            }
+            Err(e) => {
+                let msg = e.to_string();
+                let _ = events.send(NetEvent::AuthFailed(msg.clone()));
+                // Permanent failures (unknown user, fingerprint mismatch) should not spin.
+                if msg.contains("fingerprint") || msg.contains("login rejected") {
+                    let _ = events.send(NetEvent::Disconnected(msg));
+                    return;
+                }
+            }
+        }
+    }
+}
+
+type WsStream =
+    tokio_tungstenite::WebSocketStream<tokio_rustls::client::TlsStream<TcpStream>>;
+
+async fn login_ws(
+    mut ws: WsStream,
+    user_id: &str,
+    identity: &IdentityKeyPair,
+) -> anyhow::Result<WsStream> {
+    let challenge_bytes = match ws.next().await {
+        Some(Ok(WsMessage::Binary(b))) => b,
+        other => anyhow::bail!("expected AuthChallenge, got {other:?}"),
+    };
+    let env = ServerEnvelope::decode(challenge_bytes.as_ref())?;
+    let nonce = match env.payload {
+        Some(server_envelope::Payload::AuthChallenge(c)) => c.nonce,
+        _ => anyhow::bail!("unexpected first server envelope"),
+    };
+    let sig = identity.sign(&nonce);
+    let auth_resp = ServerEnvelope {
+        seq_id: 1,
+        payload: Some(server_envelope::Payload::AuthResponse(AuthResponse {
+            user_id: user_id.to_string(),
+            device_id: 1,
+            signature: sig,
+        })),
+    };
+    ws.send(WsMessage::Binary(auth_resp.encode_to_vec().into()))
+        .await?;
+
+    let res_bytes = match ws.next().await {
+        Some(Ok(WsMessage::Binary(b))) => b,
+        other => anyhow::bail!("expected AuthResult, got {other:?}"),
+    };
+    let res_env = ServerEnvelope::decode(res_bytes.as_ref())?;
+    match res_env.payload {
+        Some(server_envelope::Payload::AuthResult(r)) if r.ok => Ok(ws),
+        Some(server_envelope::Payload::AuthResult(r)) => {
+            anyhow::bail!("login rejected: {}", r.error_message)
+        }
+        _ => anyhow::bail!("unexpected auth result"),
+    }
+}
+
+enum ServeExit {
+    Shutdown,
+    Closed(String),
+}
+
+async fn serve(
+    mut ws: WsStream,
+    cmd_rx: &mut mpsc::Receiver<NetCmd>,
+    events: &broadcast::Sender<NetEvent>,
+) -> ServeExit {
+    let mut pending: HashMap<u64, oneshot::Sender<Result<ServerEnvelope, String>>> = HashMap::new();
+    let mut next_seq = 100u64;
+
+    loop {
+        tokio::select! {
+            cmd = cmd_rx.recv() => {
+                match cmd {
+                    None => return ServeExit::Shutdown,
+                    Some(NetCmd::Shutdown) => {
+                        let _ = ws.close(None).await;
+                        return ServeExit::Shutdown;
+                    }
+                    Some(NetCmd::Fire(mut env)) => {
+                        if env.seq_id == 0 {
+                            next_seq += 1;
+                            env.seq_id = next_seq;
+                        }
+                        if ws.send(WsMessage::Binary(env.encode_to_vec().into())).await.is_err() {
+                            return ServeExit::Closed("send failed".into());
+                        }
+                    }
+                    Some(NetCmd::Request { mut envelope, reply }) => {
+                        next_seq += 1;
+                        envelope.seq_id = next_seq;
+                        pending.insert(next_seq, reply);
+                        if ws.send(WsMessage::Binary(envelope.encode_to_vec().into())).await.is_err() {
+                            if let Some(tx) = pending.remove(&next_seq) {
+                                let _ = tx.send(Err("connection lost".into()));
+                            }
+                            return ServeExit::Closed("send failed".into());
+                        }
+                    }
+                }
+            }
+            incoming = ws.next() => {
+                match incoming {
+                    Some(Ok(WsMessage::Binary(bytes))) => {
+                        let Ok(env) = ServerEnvelope::decode(bytes.as_ref()) else {
+                            continue;
+                        };
+                        if env.seq_id != 0 {
+                            if let Some(tx) = pending.remove(&env.seq_id) {
+                                let _ = tx.send(Ok(env));
+                                continue;
+                            }
+                        }
+                        match env.payload {
+                            Some(server_envelope::Payload::DeliverCipherMessage(d)) => {
+                                let _ = events.send(NetEvent::Delivered(d));
+                            }
+                            Some(server_envelope::Payload::GroupStateSync(g)) => {
+                                let _ = events.send(NetEvent::GroupStatePushed(g));
+                            }
+                            Some(server_envelope::Payload::ContactGroups(snapshot)) => {
+                                let _ = events.send(NetEvent::ContactGroupsPushed(snapshot));
+                            }
+                            Some(server_envelope::Payload::AuthResult(r)) if !r.ok => {
+                                let reason = if r.error_message.contains("其他设备") {
+                                    r.error_message.clone()
+                                } else {
+                                    format!("登录失败：{}", r.error_message)
+                                };
+                                let _ = events.send(NetEvent::Kicked(reason.clone()));
+                                return ServeExit::Closed(reason);
+                            }
+                            _ => {}
+                        }
+                    }
+                    Some(Ok(WsMessage::Close(frame))) => {
+                        return ServeExit::Closed(format!("closed: {frame:?}"));
+                    }
+                    Some(Ok(_)) => {}
+                    Some(Err(e)) => {
+                        warn!(error = %e, "websocket error");
+                        for (_, tx) in pending.drain() {
+                            let _ = tx.send(Err("connection lost".into()));
+                        }
+                        return ServeExit::Closed(e.to_string());
+                    }
+                    None => {
+                        for (_, tx) in pending.drain() {
+                            let _ = tx.send(Err("connection closed".into()));
+                        }
+                        return ServeExit::Closed("stream ended".into());
+                    }
+                }
+            }
+        }
+    }
+}
+
+pub fn direct_target(peer_id: &str) -> (TargetType, String) {
+    (TargetType::Direct, peer_id.to_string())
+}

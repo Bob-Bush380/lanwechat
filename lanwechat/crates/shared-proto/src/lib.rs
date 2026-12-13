@@ -1,0 +1,86 @@
+use bytes::{Buf, BufMut, BytesMut};
+use prost::Message;
+use thiserror::Error;
+
+pub mod ipc {
+    include!(concat!(env!("OUT_DIR"), "/lanwechat.ipc.rs"));
+}
+
+pub mod relay {
+    include!(concat!(env!("OUT_DIR"), "/lanwechat.relay.rs"));
+}
+
+/// Maximum IPC frame size (16 MiB). Large files/images must pass local paths, never raw bytes.
+pub const MAX_IPC_FRAME_BYTES: usize = 16 * 1024 * 1024;
+pub const IPC_PROTOCOL_VERSION: u32 = 1;
+
+#[derive(Debug, Error)]
+pub enum FrameCodecError {
+    #[error("frame too large: {0} bytes (max {MAX_IPC_FRAME_BYTES})")]
+    FrameTooLarge(usize),
+    #[error("protobuf decode error: {0}")]
+    Decode(#[from] prost::DecodeError),
+    #[error("protobuf encode error: {0}")]
+    Encode(#[from] prost::EncodeError),
+}
+
+/// Encode a Prost message into a 4-byte Big-Endian length-prefixed frame.
+pub fn encode_length_prefixed<M: Message>(msg: &M) -> Result<Vec<u8>, FrameCodecError> {
+    let body_len = msg.encoded_len();
+    if body_len > MAX_IPC_FRAME_BYTES {
+        return Err(FrameCodecError::FrameTooLarge(body_len));
+    }
+    let mut buf = Vec::with_capacity(4 + body_len);
+    buf.put_u32(body_len as u32);
+    msg.encode(&mut buf)?;
+    Ok(buf)
+}
+
+/// Try to decode one 4-byte Big-Endian length-prefixed frame from a mutable buffer.
+/// Returns `Ok(None)` when more bytes are needed.
+pub fn try_decode_length_prefixed<M: Message + Default>(
+    buf: &mut BytesMut,
+) -> Result<Option<M>, FrameCodecError> {
+    if buf.len() < 4 {
+        return Ok(None);
+    }
+    let mut len_bytes = [0u8; 4];
+    len_bytes.copy_from_slice(&buf[..4]);
+    let frame_len = u32::from_be_bytes(len_bytes) as usize;
+    if frame_len > MAX_IPC_FRAME_BYTES {
+        return Err(FrameCodecError::FrameTooLarge(frame_len));
+    }
+    if buf.len() < 4 + frame_len {
+        return Ok(None);
+    }
+    buf.advance(4);
+    let body = buf.split_to(frame_len);
+    let msg = M::decode(body)?;
+    Ok(Some(msg))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn roundtrip_ipc_ping_packet() {
+        let pkt = ipc::IpcPacket {
+            request_id: 42,
+            payload: Some(ipc::ipc_packet::Payload::Ping(ipc::PingRequest {
+                client_timestamp_ms: 1733750000000,
+                echo_payload: "hello-qt-rust".to_string(),
+            })),
+        };
+        let encoded = encode_length_prefixed(&pkt).unwrap();
+        let mut buf = BytesMut::from(&encoded[..]);
+        let decoded: ipc::IpcPacket = try_decode_length_prefixed(&mut buf).unwrap().unwrap();
+        assert_eq!(decoded.request_id, 42);
+        match decoded.payload {
+            Some(ipc::ipc_packet::Payload::Ping(p)) => {
+                assert_eq!(p.echo_payload, "hello-qt-rust");
+            }
+            _ => panic!("unexpected payload"),
+        }
+    }
+}

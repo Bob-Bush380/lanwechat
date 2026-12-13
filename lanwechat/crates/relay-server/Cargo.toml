@@ -1,0 +1,37 @@
+[package]
+name = "relay-server"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+shared-proto = { path = "../shared-proto" }
+crypto-e2ee = { path = "../crypto-e2ee" }
+tokio.workspace = true
+tokio-rustls = "0.26"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-pemfile = "2.2"
+rcgen = "0.13"
+axum = { version = "0.8", features = ["ws"] }
+hyper = { version = "1", features = ["full"] }
+hyper-util = { version = "0.1", features = ["tokio", "server-auto", "http1", "http2"] }
+tower = "0.5"
+tokio-util = { version = "0.7", features = ["io"] }
+rusqlite = { version = "0.32", features = ["bundled"] }
+mdns-sd = "0.13"
+toml = "1.2"
+ed25519-dalek.workspace = true
+prost.workspace = true
+bytes.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+hex.workspace = true
+rand.workspace = true
+uuid.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+anyhow.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile = "3"

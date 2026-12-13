@@ -1,0 +1,3736 @@
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, RwLock};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use anyhow::Context;
+use crypto_e2ee::chunk_aead::FileCryptoHeader;
+use crypto_e2ee::double_ratchet::DoubleRatchetSession;
+use crypto_e2ee::identity::{
+    compute_safety_number, IdentityKeyPair, OneTimePreKey, PreKeyBundle, SignedPreKey,
+};
+use crypto_e2ee::sender_keys::{
+    GroupMemberEntry, GroupRole, GroupState, SenderKeyRecord, SenderKeyState,
+};
+use crypto_e2ee::x3dh;
+use prost::Message as ProstMessage;
+use rand::rngs::OsRng;
+use rand::RngCore;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use shared_proto::ipc;
+use shared_proto::relay::{
+    server_envelope, ContactGroupSnapshot, DeliverCipherMessage, DeliveryAck, GroupStateFetchReq,
+    GroupStateSync, ListGroupsReq, PreKeyFetchReq, PreKeyUpload, PresenceQueryReq,
+    PresenceQueryResp, SendCipherMessage, ServerEnvelope, TargetType,
+};
+use tokio::sync::{broadcast, Mutex as AsyncMutex};
+use tokio::task::JoinHandle;
+use tracing::warn;
+use uuid::Uuid;
+
+use crate::attachments::{
+    self, bitmap_len, chunk_count, DownloadOutcome, TransferDecision, UploadOutcome,
+    UPLOAD_CHUNK_SIZE,
+};
+use crate::local_db::{
+    AttachmentRecord, ContactRecord, ConversationRecord, LocalDb, StoredMessage,
+    VaultKey,
+};
+use crate::net_client::{self, build_pinned_tls_config, HttpsClient, NetEvent, NetHandle};use crate::vault;
+use crate::wire::{
+    AttachmentDescriptor, ContentPayload, DirectWire, GroupWire, PreKeyHeader,
+};
+
+const PAGE_SIZE: usize = 40;
+const REVOKE_WINDOW_MS: i64 = 120_000;
+
+#[derive(Clone)]
+pub struct Account {
+    pub user_id: String,
+    pub nickname: String,
+    pub identity: IdentityKeyPair,
+    pub spk: SignedPreKey,
+    pub opks: Vec<OneTimePreKey>,
+}
+
+#[derive(Clone, Debug)]
+pub struct SettingsData {
+    pub theme: String,
+    pub enter_sends: bool,
+    pub close_to_tray: bool,
+    pub notifications: bool,
+    pub server_addr: String,
+    pub server_fingerprint: String,
+}
+
+/// Serialized form of a group delivery that arrived before the sender's key
+/// distribution. Stored in `pending_group_inbox` and replayed verbatim.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct PendingGroupDelivery {
+    offline_id: u64,
+    msg_uuid: String,
+    target_type: i32,
+    sender_id: String,
+    target_id: String,
+    group_epoch: u64,
+    ciphertext_payload: Vec<u8>,
+    sender_timestamp_ms: i64,
+}
+
+impl PendingGroupDelivery {
+    fn from_delivery(d: &DeliverCipherMessage) -> Self {
+        Self {
+            offline_id: d.offline_id,
+            msg_uuid: d.msg_uuid.clone(),
+            target_type: d.target_type,
+            sender_id: d.sender_id.clone(),
+            target_id: d.target_id.clone(),
+            group_epoch: d.group_epoch,
+            ciphertext_payload: d.ciphertext_payload.clone(),
+            sender_timestamp_ms: d.sender_timestamp_ms,
+        }
+    }
+
+    fn into_delivery(self) -> DeliverCipherMessage {
+        DeliverCipherMessage {
+            offline_id: self.offline_id,
+            msg_uuid: self.msg_uuid,
+            target_type: self.target_type,
+            sender_id: self.sender_id,
+            target_id: self.target_id,
+            group_epoch: self.group_epoch,
+            ciphertext_payload: self.ciphertext_payload,
+            sender_timestamp_ms: self.sender_timestamp_ms,
+        }
+    }
+}
+
+impl Default for SettingsData {
+    fn default() -> Self {
+        Self {
+            theme: "light".into(),
+            enter_sends: true,
+            close_to_tray: true,
+            notifications: true,
+            server_addr: String::new(),
+            server_fingerprint: String::new(),
+        }
+    }
+}
+
+pub struct AppCore {
+    pub data_dir: PathBuf,
+    pub db: Mutex<LocalDb>,
+    pub vault: VaultKey,
+    account: RwLock<Option<Account>>,
+    net: AsyncMutex<Option<NetHandle>>,
+    pub events: broadcast::Sender<ipc::CoreEvent>,
+    connection: RwLock<String>,
+    logged_in: AtomicBool,
+    settings: RwLock<SettingsData>,
+    presence: RwLock<HashMap<String, bool>>,
+    tasks: AsyncMutex<HashMap<String, JoinHandle<()>>>,
+    crypto_lock: AsyncMutex<()>,
+}
+
+impl AppCore {
+    pub fn new(data_dir: PathBuf, events: broadcast::Sender<ipc::CoreEvent>) -> anyhow::Result<Arc<Self>> {
+        std::fs::create_dir_all(&data_dir)?;
+        let vault = vault::load_or_create_vault_key(&data_dir)?;
+        let db = LocalDb::open(&data_dir.join("messages.db"), vault.clone())?;
+
+        let mut settings = SettingsData {
+            theme: db.get_setting("theme")?.unwrap_or_else(|| "light".into()),
+            enter_sends: db
+                .get_setting("enter_sends")?
+                .map(|v| v != "0")
+                .unwrap_or(true),
+            close_to_tray: db
+                .get_setting("close_to_tray")?
+                .map(|v| v != "0")
+                .unwrap_or(true),
+            notifications: db
+                .get_setting("notifications")?
+                .map(|v| v != "0")
+                .unwrap_or(true),
+            server_addr: db.get_setting("server_addr")?.unwrap_or_default(),
+            server_fingerprint: db.get_setting("server_fingerprint")?.unwrap_or_default(),
+        };
+        if settings.server_addr.is_empty() {
+            if let Some(addr) = db.get_setting("relay_addr")? {
+                settings.server_addr = addr;
+            }
+        }
+
+        let account = db.load_identity()?.map(|(uid, nick, id, spk, opks)| Account {
+            user_id: uid,
+            nickname: nick,
+            identity: id,
+            spk,
+            opks,
+        });
+
+        Ok(Arc::new(Self {
+            data_dir,
+            db: Mutex::new(db),
+            vault,
+            account: RwLock::new(account),
+            net: AsyncMutex::new(None),
+            events,
+            connection: RwLock::new("offline".into()),
+            logged_in: AtomicBool::new(false),
+            settings: RwLock::new(settings),
+            presence: RwLock::new(HashMap::new()),
+            tasks: AsyncMutex::new(HashMap::new()),
+            crypto_lock: AsyncMutex::new(()),
+        }))
+    }
+
+    // ---- helpers --------------------------------------------------------
+    pub fn emit(&self, event: ipc::CoreEvent) {
+        let _ = self.events.send(event);
+    }
+
+    fn toast(&self, text: impl Into<String>, level: i32) {
+        self.emit(ipc::CoreEvent {
+            kind: Some(ipc::core_event::Kind::Toast(ipc::ToastEvent {
+                text: text.into(),
+                level,
+            })),
+        });
+    }
+
+    pub fn settings_data(&self) -> SettingsData {
+        self.settings.read().unwrap().clone()
+    }
+
+    pub fn settings_proto(&self) -> ipc::Settings {
+        let s = self.settings_data();
+        ipc::Settings {
+            theme: s.theme,
+            enter_sends: s.enter_sends,
+            close_to_tray: s.close_to_tray,
+            notifications: s.notifications,
+            server_addr: display_addr(&s.server_addr),
+            server_fingerprint: s.server_fingerprint,
+        }
+    }
+
+    pub fn account_summary(&self) -> Option<(String, String)> {
+        self.account
+            .read()
+            .unwrap()
+            .as_ref()
+            .map(|a| (a.user_id.clone(), a.nickname.clone()))
+    }
+
+    pub fn is_logged_in(&self) -> bool {
+        self.logged_in.load(Ordering::SeqCst)
+    }
+
+    pub fn connection_state(&self) -> String {
+        self.connection.read().unwrap().clone()
+    }
+
+    pub fn app_state_proto(&self) -> ipc::AppState {
+        let s = self.settings_data();
+        let acc = self.account.read().unwrap().clone();
+        ipc::AppState {
+            account_exists: acc.is_some(),
+            logged_in: self.is_logged_in(),
+            user_id: acc.as_ref().map(|a| a.user_id.clone()).unwrap_or_default(),
+            nickname: acc.as_ref().map(|a| a.nickname.clone()).unwrap_or_default(),
+            server_addr: display_addr(&s.server_addr),
+            server_fingerprint: s.server_fingerprint,
+            theme: s.theme,
+            enter_sends: s.enter_sends,
+            connection_state: self.connection_state(),
+            password_set: self.password_is_set(),
+        }
+    }
+
+    fn password_is_set(&self) -> bool {
+        self.db
+            .lock()
+            .unwrap()
+            .get_setting("login_password_hash")
+            .ok()
+            .flatten()
+            .is_some_and(|v| !v.is_empty())
+    }
+
+    fn require_account(&self) -> anyhow::Result<Account> {
+        self.account
+            .read()
+            .unwrap()
+            .clone()
+            .ok_or_else(|| anyhow::anyhow!("尚未创建或登录账号"))
+    }
+
+    fn set_connection(&self, state: &str, detail: &str) {
+        *self.connection.write().unwrap() = state.to_string();
+        self.emit(ipc::CoreEvent {
+            kind: Some(ipc::core_event::Kind::Connection(ipc::ConnectionStateEvent {
+                state: state.into(),
+                detail: detail.into(),
+            })),
+        });
+    }
+
+    async fn net_handle(&self) -> Option<NetHandle> {
+        self.net.lock().await.clone()
+    }
+
+    fn tls_cfg(&self) -> Arc<rustls::ClientConfig> {
+        build_pinned_tls_config(self.settings_data().server_fingerprint)
+    }
+
+    fn server_addr(&self) -> anyhow::Result<String> {
+        let s = self.settings_data();
+        if s.server_addr.is_empty() {
+            anyhow::bail!("尚未配置服务器");
+        }
+        Ok(s.server_addr)
+    }
+
+    // ---- server / account ----------------------------------------------
+    pub async fn discover_servers(&self, timeout_ms: u32) -> anyhow::Result<Vec<ipc::ServerInfo>> {
+        let timeout = Duration::from_millis(u64::from(timeout_ms.clamp(200, 5000)));
+        let list = net_client::discover_lan_servers(timeout).await?;
+        let mut out = Vec::new();
+        for s in list {
+            let mut fp_full = s.fp_full;
+            let addr = format!("{}:{}", s.host, s.port);
+            if fp_full.len() != 64 {
+                // Older relays advertise only a 16-char prefix. Probe the
+                // certificate once so the client can still auto-pin safely.
+                fp_full = net_client::probe_server_fingerprint(&addr)
+                    .await
+                    .unwrap_or_default();
+            }
+            let fp_prefix = if fp_full.len() >= 16 {
+                fp_full[..16].to_string()
+            } else {
+                s.fp_prefix
+            };
+            out.push(ipc::ServerInfo {
+                name: s.name,
+                host: s.host,
+                port: u32::from(s.port),
+                fp_prefix,
+                fp_full,
+            });
+        }
+        Ok(out)
+    }
+
+    pub async fn set_server_auto(&self, addr: &str, fingerprint: &str) -> anyhow::Result<()> {
+        let normalized = normalize_addr(addr);
+        if normalized.is_empty() {
+            anyhow::bail!("服务器地址不能为空");
+        }
+        let fp = if fingerprint.trim().is_empty() {
+            net_client::probe_server_fingerprint(&normalized).await?
+        } else {
+            fingerprint.trim().to_lowercase()
+        };
+        self.set_server(&normalized, &fp)
+    }
+
+    pub fn set_server(&self, addr: &str, fingerprint: &str) -> anyhow::Result<()> {
+        let normalized = normalize_addr(addr);
+        if normalized.is_empty() {
+            anyhow::bail!("服务器地址不能为空");
+        }
+        {
+            let mut s = self.settings.write().unwrap();
+            s.server_addr = normalized.clone();
+            if !fingerprint.is_empty() {
+                s.server_fingerprint = fingerprint.to_lowercase();
+            }
+        }
+        let db = self.db.lock().unwrap();
+        db.set_setting("server_addr", &normalized)?;
+        db.set_setting("relay_addr", &normalized)?;
+        if !fingerprint.is_empty() {
+            db.set_setting("server_fingerprint", &fingerprint.to_lowercase())?;
+        }
+        Ok(())
+    }
+
+    pub async fn register_account(
+        self: &Arc<Self>,
+        user_id: &str,
+        nickname: &str,
+        addr: &str,
+        fingerprint: &str,
+        password: &str,
+    ) -> anyhow::Result<ipc::Account> {
+        let uid = user_id.trim();
+        if uid.len() < 2 || uid.len() > 32 || !uid.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') {
+            anyhow::bail!("账号需为 2–32 位字母、数字、下划线或短横线");
+        }
+        if nickname.trim().is_empty() {
+            anyhow::bail!("昵称不能为空");
+        }
+        if password.chars().count() < 6 {
+            anyhow::bail!("密码至少 6 位");
+        }
+        let normalized_addr = normalize_addr(addr);
+        if normalized_addr.is_empty() {
+            anyhow::bail!("服务器地址不能为空");
+        }
+        let fp = if fingerprint.trim().is_empty() {
+            net_client::probe_server_fingerprint(&normalized_addr).await?
+        } else {
+            fingerprint.trim().to_lowercase()
+        };
+        self.set_server(&normalized_addr, &fp)?;
+
+        // Reuse the local identity if the same account is being re-registered;
+        // never silently rotate keys for an existing local profile.
+        let existing = self.account.read().unwrap().clone();
+        let (id, spk, opks) = match existing {
+            Some(a) if a.user_id == uid => (a.identity, a.spk, a.opks),
+            Some(_) => anyhow::bail!("本机已有其他账号，请先备份并清除旧数据"),
+            None => {
+                let id = IdentityKeyPair::generate();
+                let spk = SignedPreKey::generate(1, &id);
+                let opks: Vec<OneTimePreKey> = (1..=20).map(OneTimePreKey::generate).collect();
+                (id, spk, opks)
+            }
+        };
+
+        let cfg = build_pinned_tls_config(self.settings_data().server_fingerprint);
+        net_client::register_http(
+            &normalize_addr(addr),
+            cfg,
+            uid,
+            nickname.trim(),
+            &id,
+            &spk,
+            &opks,
+        )
+        .await?;
+
+        {
+            let db = self.db.lock().unwrap();
+            db.save_identity(uid, nickname.trim(), &id, &spk, &opks)?;
+            db.set_setting("nickname", nickname.trim())?;
+            store_login_password(&db, password)?;
+        }
+        {
+            let mut acc = self.account.write().unwrap();
+            *acc = Some(Account {
+                user_id: uid.to_string(),
+                nickname: nickname.trim().to_string(),
+                identity: id,
+                spk,
+                opks,
+            });
+        }
+        self.login(uid, password).await
+    }
+
+    pub async fn login(self: &Arc<Self>, user_id: &str, password: &str) -> anyhow::Result<ipc::Account> {
+        let acc = self.require_account()?;
+        if acc.user_id != user_id && !user_id.is_empty() {
+            anyhow::bail!("本机账号为 {}，无法登录 {}", acc.user_id, user_id);
+        }
+        {
+            let db = self.db.lock().unwrap();
+            let salt = db.get_setting("login_password_salt")?.unwrap_or_default();
+            let hash = db.get_setting("login_password_hash")?.unwrap_or_default();
+            if hash.is_empty() {
+                // Legacy profile: the first successful login establishes the
+                // local unlock password, so no existing account is locked out.
+                if password.chars().count() < 6 {
+                    anyhow::bail!("首次登录请设置至少 6 位本机密码");
+                }
+                store_login_password(&db, password)?;
+            } else if !verify_login_password(&salt, &hash, password) {
+                anyhow::bail!("密码错误");
+            }
+        }
+        self.server_addr()?;
+
+        if let Some(old) = self.net.lock().await.take() {
+            old.shutdown().await;
+        }
+        let session = net_client::spawn_net(
+            self.settings_data().server_addr,
+            self.settings_data().server_fingerprint,
+            acc.user_id.clone(),
+            acc.identity.clone(),
+        );
+        *self.net.lock().await = Some(session.handle);
+        self.logged_in.store(true, Ordering::SeqCst);
+        *self.connection.write().unwrap() = "connecting".into();
+        self.emit(ipc::CoreEvent {
+            kind: Some(ipc::core_event::Kind::Connection(ipc::ConnectionStateEvent {
+                state: "connecting".into(),
+                detail: "正在连接中继服务器".into(),
+            })),
+        });
+        let core = self.clone();
+        tokio::spawn(async move { core.run_event_loop(session.events).await });
+        Ok(account_proto(&acc, &self.settings_data()))
+    }
+
+    pub async fn logout(&self) {
+        if let Some(net) = self.net.lock().await.take() {
+            net.shutdown().await;
+        }
+        self.logged_in.store(false, Ordering::SeqCst);
+        *self.connection.write().unwrap() = "offline".into();
+        self.emit(ipc::CoreEvent {
+            kind: Some(ipc::core_event::Kind::LoggedOut(ipc::LoggedOutEvent {
+                reason: "已退出登录".into(),
+            })),
+        });
+    }
+
+    async fn run_event_loop(self: Arc<Self>, mut rx: broadcast::Receiver<NetEvent>) {
+        loop {
+            match rx.recv().await {
+                Ok(NetEvent::Connected) => {
+                    self.set_connection("online", "已连接");
+                    if let Err(e) = self.flush_outbox().await {
+                        warn!(error = %e, "flush outbox failed");
+                    }
+                    if let Err(e) = self.sync_groups().await {
+                        warn!(error = %e, "sync groups failed");
+                    }
+                    if let Err(e) = self.replenish_opks().await {
+                        warn!(error = %e, "replenish opks failed");
+                    }
+                    if let Err(e) = self.resume_transfers().await {
+                        warn!(error = %e, "resume transfers failed");
+                    }
+                    let contact_ids = self
+                        .db
+                        .lock()
+                        .unwrap()
+                        .list_contacts()
+                        .map(|v| v.into_iter().map(|c| c.user_id).collect::<Vec<_>>())
+                        .unwrap_or_default();
+                    self.refresh_presence(contact_ids).await;
+                    self.emit(ipc::CoreEvent {
+                        kind: Some(ipc::core_event::Kind::Connection(ipc::ConnectionStateEvent {
+                            state: "online".into(),
+                            detail: "已连接".into(),
+                        })),
+                    });
+                }
+                Ok(NetEvent::Disconnected(detail)) => {
+                    self.set_connection("offline", &detail);
+                }
+                Ok(NetEvent::AuthFailed(detail)) => {
+                    self.set_connection("error", &detail);
+                }
+                Ok(NetEvent::Kicked(reason)) => {
+                    self.logged_in.store(false, Ordering::SeqCst);
+                    self.set_connection("offline", &reason);
+                    self.emit(ipc::CoreEvent {
+                        kind: Some(ipc::core_event::Kind::LoggedOut(ipc::LoggedOutEvent { reason })),
+                    });
+                    break;
+                }
+                Ok(NetEvent::Delivered(deliver)) => {
+                    if let Err(e) = self.handle_delivery(deliver).await {
+                        warn!(error = %e, "incoming delivery handling failed");
+                        let _ = self.ack(&[]).await;
+                    }
+                }
+                Ok(NetEvent::GroupStatePushed(sync)) => {
+                    if let Err(e) = self.handle_group_state_push(sync).await {
+                        warn!(error = %e, "group state push failed");
+                    }
+                }
+                Ok(NetEvent::ContactGroupsPushed(snapshot)) => {
+                    self.handle_contact_groups_push(snapshot).await;
+                }
+                Ok(NetEvent::Toast(t)) => self.toast(t, 1),
+                Err(broadcast::error::RecvError::Closed) => break,
+                Err(broadcast::error::RecvError::Lagged(_)) => continue,
+            }
+        }
+    }
+
+    async fn ack(&self, uuids: &[String]) -> anyhow::Result<()> {
+        if uuids.is_empty() {
+            return Ok(());
+        }
+        if let Some(net) = self.net_handle().await {
+            let _ = net
+                .fire(ServerEnvelope {
+                    seq_id: 0,
+                    payload: Some(server_envelope::Payload::DeliveryAck(DeliveryAck {
+                        msg_uuids: uuids.to_vec(),
+                    })),
+                })
+                .await;
+        }
+        Ok(())
+    }
+
+    async fn flush_outbox(&self) -> anyhow::Result<()> {
+        let rows = { self.db.lock().unwrap().list_pending_outbox()? };
+        for (msg_uuid, _conv, target_type, target_id, epoch, wire) in rows {
+            let (tt, target_id_parsed) = match target_type {
+                1 => (TargetType::Direct, target_id.clone()),
+                2 => (TargetType::Group, target_id.clone()),
+                _ => continue,
+            };
+            let envelope = ServerEnvelope {
+                seq_id: 0,
+                payload: Some(server_envelope::Payload::SendCipherMessage(SendCipherMessage {
+                    msg_uuid: msg_uuid.clone(),
+                    target_type: tt as i32,
+                    target_id: target_id_parsed,
+                    group_epoch: epoch,
+                    ciphertext_payload: wire,
+                    sender_timestamp_ms: now_ms(),
+                })),
+            };
+            if let Some(net) = self.net_handle().await {
+                if net.fire(envelope).await.is_ok() {
+                    let db = self.db.lock().unwrap();
+                    db.remove_outbox(&msg_uuid)?;
+                    db.update_message_status(&msg_uuid, "Sent")?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    async fn replenish_opks(&self) -> anyhow::Result<()> {
+        let acc = self.require_account()?;
+        if acc.opks.len() >= 5 {
+            return Ok(());
+        }
+        let db = self.db.lock().unwrap();
+        let max_id = acc.opks.iter().map(|o| o.opk_id).max().unwrap_or(0);
+        drop(db);
+        let new_opks: Vec<OneTimePreKey> = (1..=20)
+            .map(|i| OneTimePreKey::generate(max_id + i))
+            .collect();
+        let upload = PreKeyUpload {
+            ik_sign_pub: acc.identity.sign_public.to_vec(),
+            ik_dh_pub: acc.identity.dh_public.to_vec(),
+            identity_binding_sig: acc.identity.binding_signature.clone(),
+            spk_id: acc.spk.spk_id,
+            spk_pub: acc.spk.public.to_vec(),
+            spk_sig: acc.spk.signature.clone(),
+            one_time_prekeys: new_opks
+                .iter()
+                .map(|o| shared_proto::relay::OneTimePreKey {
+                    opk_id: o.opk_id,
+                    opk_pub: o.public.to_vec(),
+                })
+                .collect(),
+        };
+        if let Some(net) = self.net_handle().await {
+            let _ = net
+                .fire(ServerEnvelope {
+                    seq_id: 0,
+                    payload: Some(server_envelope::Payload::PrekeyUpload(upload)),
+                })
+                .await;
+            let db = self.db.lock().unwrap();
+            db.save_opks(&new_opks)?;
+            drop(db);
+            let mut acc = self.account.write().unwrap();
+            if let Some(a) = acc.as_mut() {
+                a.opks = new_opks;
+            }
+        }
+        Ok(())
+    }
+
+    // ---- directory / contacts ------------------------------------------
+    pub async fn list_directory(&self, query: &str) -> anyhow::Result<Vec<ipc::Contact>> {
+        let addr = self.server_addr()?;
+        let cfg = self.tls_cfg();
+        let users = net_client::fetch_directory(&addr, cfg, query).await?;
+        let mut out = Vec::new();
+        for u in users {
+            if self.account_summary().map(|(id, _)| id) == Some(u.user_id.clone()) {
+                continue;
+            }
+            let db = self.db.lock().unwrap();
+            db.upsert_profile(&u.user_id, &u.display_name)?;
+            let existing = db.get_contact(&u.user_id)?;
+            drop(db);
+            let mut c = existing.unwrap_or_else(|| ContactRecord {
+                user_id: u.user_id.clone(),
+                ..Default::default()
+            });
+            if c.nickname.is_empty() {
+                c.nickname = u.display_name;
+            }
+            out.push(contact_proto(&c, self.is_online(&c.user_id)));
+        }
+        Ok(out)
+    }
+
+    pub async fn add_contact(
+        self: &Arc<Self>,
+        user_id: &str,
+        nickname: &str,
+    ) -> anyhow::Result<ipc::Contact> {
+        let acc = self.require_account()?;
+        if user_id == acc.user_id {
+            anyhow::bail!("不能添加自己为联系人");
+        }
+        if let Some(c) = { self.db.lock().unwrap().get_contact(user_id)? } {
+            return Ok(contact_proto(&c, self.is_online(user_id)));
+        }
+        let bundle = self.fetch_bundle(user_id).await?;
+        let c = ContactRecord {
+            user_id: user_id.to_string(),
+            remark_name: String::new(),
+            nickname: nickname.to_string(),
+            ik_sign_pub: bundle.ik_sign_pub.to_vec(),
+            ik_dh_pub: bundle.ik_dh_pub.to_vec(),
+            safety_verified: false,
+            key_changed_unacked: false,
+            blocked: false,
+        };
+        {
+            let db = self.db.lock().unwrap();
+            db.upsert_contact(&c)?;
+            db.upsert_profile(user_id, nickname)?;
+            db.ensure_conversation(&format!("direct:{user_id}"), "direct", user_id, nickname)?;
+        }
+        self.query_presence(&[user_id.to_string()]).await;
+        let online = self.is_online(user_id);
+        self.emit(ipc::CoreEvent {
+            kind: Some(ipc::core_event::Kind::ContactChanged(ipc::ContactChangedEvent {
+                contact: Some(contact_proto(&c, online)),
+            })),
+        });
+        Ok(contact_proto(&c, online))
+    }
+
+    async fn fetch_bundle(&self, peer_id: &str) -> anyhow::Result<PreKeyBundle> {
+        let net = self
+            .net_handle()
+            .await
+            .ok_or_else(|| anyhow::anyhow!("网络未连接，无法获取对方密钥"))?;
+        let resp = net
+            .request(
+                ServerEnvelope {
+                    seq_id: 0,
+                    payload: Some(server_envelope::Payload::PrekeyFetchReq(PreKeyFetchReq {
+                        target_user_id: peer_id.to_string(),
+                    })),
+                },
+                Duration::from_secs(12),
+            )
+            .await?;
+        let fetch = match resp.payload {
+            Some(server_envelope::Payload::PrekeyFetchResp(r)) if r.found => r,
+            _ => anyhow::bail!("服务器上没有 {} 的预密钥", peer_id),
+        };
+        let take32 = |v: &[u8]| -> anyhow::Result<[u8; 32]> {
+            v.try_into().map_err(|_| anyhow::anyhow!("密钥长度错误"))
+        };
+        let bundle = PreKeyBundle {
+            ik_sign_pub: take32(&fetch.ik_sign_pub)?,
+            ik_dh_pub: take32(&fetch.ik_dh_pub)?,
+            identity_binding_sig: fetch.identity_binding_sig,
+            spk_id: fetch.spk_id,
+            spk_pub: take32(&fetch.spk_pub)?,
+            spk_sig: fetch.spk_sig,
+            opk: if fetch.has_opk {
+                Some((fetch.opk_id, take32(&fetch.opk_pub)?))
+            } else {
+                None
+            },
+        };
+        bundle.verify()?;
+        Ok(bundle)
+    }
+
+    pub fn list_contacts(&self) -> anyhow::Result<Vec<ipc::Contact>> {
+        let list = self.db.lock().unwrap().list_contacts()?;
+        Ok(list
+            .iter()
+            .map(|c| contact_proto(c, self.is_online(&c.user_id)))
+            .collect())
+    }
+
+    pub async fn list_contacts_refreshed(&self) -> anyhow::Result<Vec<ipc::Contact>> {
+        let ids = self
+            .db
+            .lock()
+            .unwrap()
+            .list_contacts()?
+            .into_iter()
+            .map(|c| c.user_id)
+            .collect::<Vec<_>>();
+        self.query_presence(&ids).await;
+        self.list_contacts()
+    }
+
+    fn is_online(&self, user_id: &str) -> bool {
+        self.presence
+            .read()
+            .unwrap()
+            .get(user_id)
+            .copied()
+            .unwrap_or(false)
+    }
+
+    async fn query_presence(&self, ids: &[String]) -> Vec<ContactRecord> {
+        if ids.is_empty() {
+            return Vec::new();
+        }
+        let Some(net) = self.net_handle().await else {
+            return Vec::new();
+        };
+        let resp = net
+            .request(
+                ServerEnvelope {
+                    seq_id: 0,
+                    payload: Some(server_envelope::Payload::PresenceQueryReq(
+                        PresenceQueryReq {
+                            user_ids: ids.to_vec(),
+                        },
+                    )),
+                },
+                Duration::from_secs(6),
+            )
+            .await;
+        let online_ids = match resp {
+            Ok(env) => match env.payload {
+                Some(server_envelope::Payload::PresenceQueryResp(PresenceQueryResp {
+                    online_user_ids,
+                })) => online_user_ids,
+                _ => return Vec::new(),
+            },
+            Err(e) => {
+                warn!(error = %e, "presence query failed");
+                return Vec::new();
+            }
+        };
+        {
+            let mut presence = self.presence.write().unwrap();
+            for id in ids {
+                presence.insert(id.clone(), online_ids.iter().any(|u| u == id));
+            }
+        }
+        let contacts = self.db.lock().unwrap().list_contacts().unwrap_or_default();
+        contacts
+            .into_iter()
+            .filter(|c| ids.iter().any(|id| id == &c.user_id))
+            .collect()
+    }
+
+    async fn refresh_presence(&self, ids: Vec<String>) {
+        let contacts = self.query_presence(&ids).await;
+        for c in contacts {
+            self.emit(ipc::CoreEvent {
+                kind: Some(ipc::core_event::Kind::ContactChanged(ipc::ContactChangedEvent {
+                    contact: Some(contact_proto(&c, self.is_online(&c.user_id))),
+                })),
+            });
+        }
+    }
+
+    pub fn update_contact(&self, peer_id: &str, remark: Option<&str>, blocked: Option<bool>) -> anyhow::Result<()> {
+        let db = self.db.lock().unwrap();
+        db.update_contact_fields(peer_id, remark, blocked)?;
+        if let Some(r) = remark {
+            if !r.is_empty() {
+                db.set_conversation_title(&format!("direct:{peer_id}"), r)?;
+            }
+        }
+        Ok(())
+    }
+
+    pub fn contact_groups(&self) -> ipc::ContactGroupList {
+        let raw = self
+            .db
+            .lock()
+            .unwrap()
+            .get_setting("contact_groups_hex")
+            .ok()
+            .flatten()
+            .unwrap_or_default();
+        let Ok(bytes) = hex::decode(raw) else {
+            return ipc::ContactGroupList::default();
+        };
+        ipc::ContactGroupList::decode(bytes.as_slice()).unwrap_or_default()
+    }
+
+    pub async fn save_contact_groups(
+        self: &Arc<Self>,
+        groups: Vec<ipc::ContactGroup>,
+    ) -> anyhow::Result<ipc::ContactGroupList> {
+        let mut seen_groups = std::collections::HashSet::new();
+        let mut normalized = Vec::new();
+        for mut group in groups.into_iter().take(50) {
+            group.name = group.name.trim().to_string();
+            if group.name.is_empty() {
+                continue;
+            }
+            if group.name.chars().count() > 40 {
+                group.name = group.name.chars().take(40).collect();
+            }
+            if group.group_id.is_empty() || !seen_groups.insert(group.group_id.clone()) {
+                group.group_id = Uuid::new_v4().to_string();
+                seen_groups.insert(group.group_id.clone());
+            }
+            let mut members = std::collections::HashSet::new();
+            group.member_ids = group
+                .member_ids
+                .into_iter()
+                .filter(|id| !id.is_empty() && members.insert(id.clone()))
+                .take(500)
+                .collect();
+            normalized.push(group);
+        }
+        let list = ipc::ContactGroupList { groups: normalized };
+        {
+            let db = self.db.lock().unwrap();
+            db.set_setting("contact_groups_hex", &hex::encode(list.encode_to_vec()))?;
+            db.set_setting("contact_groups_dirty", "1")?;
+        }
+        self.emit(ipc::CoreEvent {
+            kind: Some(ipc::core_event::Kind::ContactGroupsChanged(
+                ipc::ContactGroupsChangedEvent {
+                    groups: Some(list.clone()),
+                },
+            )),
+        });
+        self.push_contact_groups(&list).await;
+        Ok(list)
+    }
+
+    async fn push_contact_groups(&self, list: &ipc::ContactGroupList) {
+        let Some(net) = self.net_handle().await else {
+            return;
+        };
+        let snapshot = ContactGroupSnapshot {
+            groups: list
+                .groups
+                .iter()
+                .map(|g| shared_proto::relay::ContactGroup {
+                    group_id: g.group_id.clone(),
+                    name: g.name.clone(),
+                    member_ids: g.member_ids.clone(),
+                })
+                .collect(),
+            updated_by: String::new(),
+            updated_at_ms: now_ms(),
+        };
+        let _ = net
+            .fire(ServerEnvelope {
+                seq_id: 0,
+                payload: Some(server_envelope::Payload::ContactGroups(snapshot)),
+            })
+            .await;
+    }
+
+    async fn handle_contact_groups_push(&self, snapshot: ContactGroupSnapshot) {
+        let list = ipc::ContactGroupList {
+            groups: snapshot
+                .groups
+                .into_iter()
+                .map(|g| ipc::ContactGroup {
+                    group_id: g.group_id,
+                    name: g.name,
+                    member_ids: g.member_ids,
+                })
+                .collect(),
+        };
+        let db = self.db.lock().unwrap();
+        let _ = db.set_setting("contact_groups_hex", &hex::encode(list.encode_to_vec()));
+        let _ = db.set_setting("contact_groups_dirty", "0");
+        drop(db);
+        self.emit(ipc::CoreEvent {
+            kind: Some(ipc::core_event::Kind::ContactGroupsChanged(
+                ipc::ContactGroupsChangedEvent {
+                    groups: Some(list),
+                },
+            )),
+        });
+    }
+
+    pub fn safety_number(&self, peer_id: &str) -> anyhow::Result<ipc::SafetyInfo> {
+        let acc = self.require_account()?;
+        let contact = self
+            .db
+            .lock()
+            .unwrap()
+            .get_contact(peer_id)?
+            .ok_or_else(|| anyhow::anyhow!("联系人不存在"))?;
+        if contact.ik_sign_pub.len() != 32 || contact.ik_dh_pub.len() != 32 {
+            anyhow::bail!("对方身份密钥不完整，请重新添加联系人");
+        }
+        let mut a_sign = [0u8; 32];
+        let mut a_dh = [0u8; 32];
+        a_sign.copy_from_slice(&contact.ik_sign_pub);
+        a_dh.copy_from_slice(&contact.ik_dh_pub);
+        let digits = compute_safety_number(
+            &acc.user_id,
+            &acc.identity.sign_public,
+            &acc.identity.dh_public,
+            &contact.user_id,
+            &a_sign,
+            &a_dh,
+        );
+        let qr = serde_json::json!({
+            "v": 1,
+            "user": acc.user_id,
+            "sign": hex::encode(acc.identity.sign_public),
+            "dh": hex::encode(acc.identity.dh_public),
+            "peer": peer_id,
+        })
+        .to_string();
+        Ok(ipc::SafetyInfo {
+            digits,
+            qr_payload: qr,
+            verified: contact.safety_verified,
+            peer_id: peer_id.to_string(),
+        })
+    }
+
+    pub fn set_verified(&self, peer_id: &str, verified: bool) -> anyhow::Result<()> {
+        self.db
+            .lock()
+            .unwrap()
+            .set_contact_verified(peer_id, verified)?;
+        Ok(())
+    }
+
+    // ---- conversations / messages --------------------------------------
+    pub fn list_conversations(&self) -> anyhow::Result<Vec<ipc::Conversation>> {
+        let list = self.db.lock().unwrap().list_conversations()?;
+        Ok(list.iter().map(|c| self.conversation_proto(c)).collect())
+    }
+
+    fn conversation_proto(&self, c: &ConversationRecord) -> ipc::Conversation {
+        let mut title = c.title.clone();
+        if title.is_empty() {
+            if c.conv_type == "direct" {
+                title = self.display_name(&c.peer_id);
+            } else {
+                title = "群聊".into();
+            }
+        }
+        ipc::Conversation {
+            conv_id: c.conv_id.clone(),
+            conv_type: c.conv_type.clone(),
+            peer_id: c.peer_id.clone(),
+            title,
+            last_msg_preview: c.last_msg_preview.clone(),
+            last_msg_at_ms: c.last_msg_at_ms,
+            unread_count: c.unread_count,
+            at_me_count: c.at_me_count,
+            pinned: c.is_pinned,
+            muted: c.is_muted,
+            draft: c.draft_text.clone(),
+            member_ids: c.member_ids.clone(),
+        }
+    }
+
+    pub fn display_name(&self, user_id: &str) -> String {
+        if let Some((uid, _)) = self.account_summary() {
+            if uid == user_id {
+                return self.account_summary().map(|(_, n)| n).unwrap_or(uid);
+            }
+        }
+        if let Ok(db) = self.db.lock() {
+            if let Ok(Some(c)) = db.get_contact(user_id) {
+                if !c.remark_name.is_empty() {
+                    return c.remark_name;
+                }
+                if !c.nickname.is_empty() {
+                    return c.nickname;
+                }
+            }
+            if let Ok(n) = db.get_profile(user_id) {
+                if !n.is_empty() {
+                    return n;
+                }
+            }
+        }
+        user_id.to_string()
+    }
+
+    pub fn list_messages(
+        &self,
+        conv_id: &str,
+        before_local_id: i64,
+        limit: u32,
+    ) -> anyhow::Result<(Vec<ipc::Message>, bool)> {
+        let lim = if limit == 0 { PAGE_SIZE } else { limit as usize };
+        let (rows, has_more) = self
+            .db
+            .lock()
+            .unwrap()
+            .list_messages(conv_id, before_local_id, lim.min(200))?;
+        let mut msgs = Vec::new();
+        for m in &rows {
+            if let Ok(dto) = self.message_proto(m) {
+                msgs.push(dto);
+            }
+        }
+        Ok((msgs, has_more))
+    }
+
+    fn message_proto(&self, m: &StoredMessage) -> anyhow::Result<ipc::Message> {
+        let payload: ContentPayload = serde_json::from_str(&m.content_json).unwrap_or_default();
+        let acc_id = self.account_summary().map(|(id, _)| id).unwrap_or_default();
+        let is_mine = m.sender_id == acc_id;
+
+        let mut text = payload.text.clone();
+        if m.is_revoked && !is_mine {
+            text.clear();
+        }
+
+        let attachment = if let Some(aid) = &m.attachment_id {
+            self.db.lock().unwrap().get_attachment(aid)?.map(|a| attachment_proto(&a))
+        } else {
+            None
+        };
+
+        let reply_preview = match &m.reply_to_msg_uuid {
+            Some(uuid) => self
+                .db
+                .lock()
+                .unwrap()
+                .get_message(uuid)
+                .ok()
+                .flatten()
+                .map(|orig| {
+                    let p: ContentPayload =
+                        serde_json::from_str(&orig.content_json).unwrap_or_default();
+                    let s = p.preview();
+                    if s.chars().count() > 40 {
+                        format!("{}…", s.chars().take(40).collect::<String>())
+                    } else {
+                        s
+                    }
+                })
+                .unwrap_or_default(),
+            None => String::new(),
+        };
+
+        Ok(ipc::Message {
+            local_id: m.local_id.max(0) as u64,
+            msg_uuid: m.msg_uuid.clone(),
+            conv_id: m.conv_id.clone(),
+            sender_id: m.sender_id.clone(),
+            sender_name: if is_mine {
+                self.account_summary().map(|(_, n)| n).unwrap_or_default()
+            } else {
+                self.display_name(&m.sender_id)
+            },
+            msg_type: m.msg_type.clone(),
+            text,
+            reply_to_uuid: m.reply_to_msg_uuid.clone().unwrap_or_default(),
+            reply_preview,
+            send_status: m.send_status.clone(),
+            created_at_ms: m.created_at_ms,
+            is_revoked: m.is_revoked,
+            is_mine,
+            mentioned_ids: payload.mentions.clone(),
+            at_all: payload.at_all,
+            attachment,
+        })
+    }
+
+    fn build_conversation(&self, conv_id: &str) -> anyhow::Result<ipc::Conversation> {
+        let c = self
+            .db
+            .lock()
+            .unwrap()
+            .get_conversation(conv_id)?
+            .ok_or_else(|| anyhow::anyhow!("会话不存在"))?;
+        Ok(self.conversation_proto(&c))
+    }
+
+    // ---- sending --------------------------------------------------------
+    pub async fn send_text(
+        self: &Arc<Self>,
+        req: &ipc::SendText,
+    ) -> anyhow::Result<ipc::SendResult> {
+        let acc = self.require_account()?;
+        let conv = self
+            .db
+            .lock()
+            .unwrap()
+            .get_conversation(&req.conv_id)?
+            .ok_or_else(|| anyhow::anyhow!("会话不存在"))?;
+        if self
+            .db
+            .lock()
+            .unwrap()
+            .get_contact(&conv.peer_id)
+            .ok()
+            .flatten()
+            .map(|c| c.blocked)
+            .unwrap_or(false)
+        {
+            anyhow::bail!("已屏蔽该联系人");
+        }
+        let text = req.text.trim_end().to_string();
+        if text.is_empty() {
+            anyhow::bail!("消息不能为空");
+        }
+        if text.chars().count() > 20_000 {
+            anyhow::bail!("消息过长");
+        }
+        let payload = ContentPayload {
+            text: text.clone(),
+            reply_to: if req.reply_to_uuid.is_empty() {
+                None
+            } else {
+                Some(req.reply_to_uuid.clone())
+            },
+            mentions: req.mentioned_ids.clone(),
+            at_all: req.at_all,
+            nickname: Some(acc.nickname.clone()),
+            sent_at_ms: now_ms(),
+            ..Default::default()
+        };
+        let uuid = Uuid::new_v4().to_string();
+        let msg = StoredMessage {
+            local_id: 0,
+            msg_uuid: uuid.clone(),
+            conv_id: conv.conv_id.clone(),
+            sender_id: acc.user_id.clone(),
+            sender_name: acc.nickname.clone(),
+            msg_type: "Text".into(),
+            content_json: serde_json::to_string(&payload)?,
+            reply_to_msg_uuid: payload.reply_to.clone(),
+            send_status: "Sending".into(),
+            created_at_ms: now_ms(),
+            is_revoked: false,
+            attachment_id: None,
+        };
+        let preview = payload.preview();
+
+        if conv.conv_type == "group" {
+            self.ensure_my_group_key(&conv.peer_id).await?;
+            let _guard = self.crypto_lock.lock().await;
+            let (wire, sk) = self.seal_group(&acc, &conv.peer_id, &payload)?;
+            let local_id = self
+                .db
+                .lock()
+                .unwrap()
+                .commit_outgoing_group_message(&sk, &msg, &preview)?;
+            drop(_guard);
+            let sent = self
+                .transmit(&uuid, &conv.conv_id, TargetType::Group, &conv.peer_id, sk.epoch, &wire)
+                .await;
+            self.finish_send(&uuid, sent)?;
+            if let Ok(conv_proto) = self.build_conversation(&conv.conv_id) {
+                self.emit(ipc::CoreEvent {
+                    kind: Some(ipc::core_event::Kind::ConversationChanged(
+                        ipc::ConversationChangedEvent {
+                            conversation: Some(conv_proto),
+                        },
+                    )),
+                });
+            }
+            Ok(ipc::SendResult {
+                msg_uuid: uuid,
+                local_id: local_id.max(0) as u64,
+            })
+        } else {
+            let _guard = self.crypto_lock.lock().await;
+            let (wire, session) = self.seal_direct(&acc, &conv.peer_id, &uuid, &payload).await?;
+            let local_id = self.db.lock().unwrap().commit_message_and_ratchet(
+                &conv.peer_id,
+                &session,
+                &msg,
+                &preview,
+                false,
+                false,
+            )?;
+            drop(_guard);
+            let sent = self
+                .transmit(&uuid, &conv.conv_id, TargetType::Direct, &conv.peer_id, 0, &wire)
+                .await;
+            self.finish_send(&uuid, sent)?;
+            let conv_proto = self.build_conversation(&conv.conv_id)?;
+            self.emit(ipc::CoreEvent {
+                kind: Some(ipc::core_event::Kind::ConversationChanged(
+                    ipc::ConversationChangedEvent {
+                        conversation: Some(conv_proto),
+                    },
+                )),
+            });
+            Ok(ipc::SendResult {
+                msg_uuid: uuid,
+                local_id: local_id.max(0) as u64,
+            })
+        }
+    }
+
+    fn finish_send(&self, uuid: &str, sent: bool) -> anyhow::Result<()> {
+        let msg = {
+            let db = self.db.lock().unwrap();
+            db.update_message_status(uuid, if sent { "Sent" } else { "Pending" })?;
+            db.get_message(uuid)?
+        };
+        if let Some(m) = msg {
+            if let Ok(dto) = self.message_proto(&m) {
+                self.emit(ipc::CoreEvent {
+                    kind: Some(ipc::core_event::Kind::MessageUpdated(ipc::MessageUpdatedEvent {
+                        message: Some(dto),
+                    })),
+                });
+            }
+        }
+        Ok(())
+    }
+
+    async fn transmit(
+        &self,
+        msg_uuid: &str,
+        conv_id: &str,
+        target: TargetType,
+        target_id: &str,
+        epoch: u64,
+        wire: &[u8],
+    ) -> bool {
+        let online = self.connection_state() == "online";
+        if let Some(net) = self.net_handle().await {
+            if online {
+                let env = ServerEnvelope {
+                    seq_id: 0,
+                    payload: Some(server_envelope::Payload::SendCipherMessage(SendCipherMessage {
+                        msg_uuid: msg_uuid.to_string(),
+                        target_type: target as i32,
+                        target_id: target_id.to_string(),
+                        group_epoch: epoch,
+                        ciphertext_payload: wire.to_vec(),
+                        sender_timestamp_ms: now_ms(),
+                    })),
+                };
+                if net.fire(env).await.is_ok() {
+                    return true;
+                }
+            }
+        }
+        let _ = self.db.lock().unwrap().add_outbox(
+            msg_uuid,
+            conv_id,
+            target as i32,
+            target_id,
+            epoch,
+            wire,
+        );
+        false
+    }
+
+    async fn seal_direct(
+        &self,
+        acc: &Account,
+        peer_id: &str,
+        msg_uuid: &str,
+        payload: &ContentPayload,
+    ) -> anyhow::Result<(Vec<u8>, DoubleRatchetSession)> {
+        let plaintext = serde_json::to_vec(payload)?;
+        let mut header = None;
+        let loaded_session = { self.db.lock().unwrap().load_ratchet_session(peer_id)? };
+        let mut session = match loaded_session {
+            Some(s) => s,
+            None => {
+                let bundle = self.fetch_bundle(peer_id).await?;
+                let init = x3dh::x3dh_initiate(&acc.identity, &bundle)?;
+                header = Some(PreKeyHeader {
+                    sender_ik_dh_pub: acc.identity.dh_public,
+                    ephemeral_pub: init.ephemeral_pub,
+                    spk_id: init.used_spk_id,
+                    opk_id: init.used_opk_id,
+                });
+                DoubleRatchetSession::init_alice(
+                    init.root_key,
+                    bundle.spk_pub,
+                    init.associated_data,
+                )?
+            }
+        };
+        let ratchet_msg = session.encrypt(&plaintext, msg_uuid.as_bytes())?;
+        let wire = DirectWire {
+            prekey_header: header,
+            ratchet_msg,
+        };
+        Ok((serde_json::to_vec(&wire)?, session))
+    }
+
+    async fn send_direct_payload(
+        self: &Arc<Self>,
+        peer_id: &str,
+        payload: &ContentPayload,
+    ) -> anyhow::Result<()> {
+        let acc = self.require_account()?;
+        let uuid = Uuid::new_v4().to_string();
+        let _guard = self.crypto_lock.lock().await;
+        let (wire, session) = self.seal_direct(&acc, peer_id, &uuid, payload).await?;
+        self.db
+            .lock()
+            .unwrap()
+            .save_ratchet_session(peer_id, &session)?;
+        drop(_guard);
+        let mut delivered = false;
+        if let Some(net) = self.net_handle().await {
+            delivered = net
+                .fire(ServerEnvelope {
+                    seq_id: 0,
+                    payload: Some(server_envelope::Payload::SendCipherMessage(SendCipherMessage {
+                        msg_uuid: uuid.clone(),
+                        target_type: TargetType::Direct as i32,
+                        target_id: peer_id.to_string(),
+                        group_epoch: 0,
+                        ciphertext_payload: wire.clone(),
+                        sender_timestamp_ms: now_ms(),
+                    })),
+                })
+                .await
+                .is_ok()
+                && self.connection_state() == "online";
+        }
+        if !delivered {
+            self.db.lock().unwrap().add_outbox(
+                &uuid,
+                "control",
+                TargetType::Direct as i32,
+                peer_id,
+                0,
+                &wire,
+            )?;
+        }
+        Ok(())
+    }
+
+    fn seal_group(
+        &self,
+        acc: &Account,
+        group_id: &str,
+        payload: &ContentPayload,
+    ) -> anyhow::Result<(Vec<u8>, SenderKeyState)> {
+        let mut sk = self
+            .db
+            .lock()
+            .unwrap()
+            .load_my_sender_key(group_id)?
+            .ok_or_else(|| anyhow::anyhow!("群组发送密钥尚未就绪"))?;
+        let state = self
+            .db
+            .lock()
+            .unwrap()
+            .load_group_state(group_id)?
+            .ok_or_else(|| anyhow::anyhow!("群组不存在"))?;
+        if sk.epoch != state.epoch {
+            anyhow::bail!("群组密钥已过期，请稍后重试");
+        }
+        let plaintext = serde_json::to_vec(payload)?;
+        let msg = sk.encrypt(&plaintext)?;
+        let wire = GroupWire {
+            sender_id: acc.user_id.clone(),
+            sender_name: acc.nickname.clone(),
+            group_id: group_id.to_string(),
+            epoch: state.epoch,
+            msg,
+        };
+        Ok((serde_json::to_vec(&wire)?, sk))
+    }
+
+    async fn ensure_my_group_key(self: &Arc<Self>, group_id: &str) -> anyhow::Result<SenderKeyState> {
+        let acc = self.require_account()?;
+        let (state, existing) = {
+            let db = self.db.lock().unwrap();
+            (
+                db.load_group_state(group_id)?
+                    .ok_or_else(|| anyhow::anyhow!("群组不存在"))?,
+                db.load_my_sender_key(group_id)?,
+            )
+        };
+        if !state.members.iter().any(|m| m.user_id == acc.user_id) {
+            anyhow::bail!("你已不在该群聊中");
+        }
+        if let Some(sk) = existing {
+            if sk.epoch == state.epoch {
+                return Ok(sk);
+            }
+        }
+        let sk = SenderKeyState::generate(group_id.to_string(), state.epoch);
+        self.db.lock().unwrap().save_my_sender_key(&sk)?;
+        let payload = ContentPayload {
+            sender_key: Some(sk.distribution_message()),
+            nickname: Some(acc.nickname.clone()),
+            ..Default::default()
+        };
+        for m in state.members.iter().filter(|m| m.user_id != acc.user_id) {
+            if let Err(e) = self.send_direct_payload(&m.user_id, &payload).await {
+                debug_key_dist_failure(&m.user_id, &e);
+            }
+        }
+        Ok(sk)
+    }
+
+    // ---- receiving ------------------------------------------------------
+    async fn handle_delivery(
+        self: &Arc<Self>,
+        d: shared_proto::relay::DeliverCipherMessage,
+    ) -> anyhow::Result<()> {
+        let target_type = TargetType::try_from(d.target_type).unwrap_or(TargetType::Unspecified);
+        let exists = { self.db.lock().unwrap().get_message(&d.msg_uuid)?.is_some() };
+        if exists {
+            self.ack(&[d.msg_uuid.clone()]).await?;
+            return Ok(());
+        }
+        match target_type {
+            TargetType::Group => {
+                self.handle_group_delivery(d).await?;
+            }
+            TargetType::Direct => {
+                self.handle_direct_delivery(d).await?;
+            }
+            TargetType::Unspecified => {}
+        }
+        Ok(())
+    }
+
+    fn responder_session(
+        &self,
+        acc: &Account,
+        hdr: &PreKeyHeader,
+    ) -> anyhow::Result<DoubleRatchetSession> {
+        if hdr.spk_id != acc.spk.spk_id {
+            warn!(got = hdr.spk_id, have = acc.spk.spk_id, "SPK mismatch");
+        }
+        let opk = hdr
+            .opk_id
+            .and_then(|id| acc.opks.iter().find(|o| o.opk_id == id));
+        let (root, ad) = x3dh::x3dh_respond(
+            &acc.identity,
+            &acc.spk,
+            opk,
+            &hdr.sender_ik_dh_pub,
+            &hdr.ephemeral_pub,
+        )?;
+        Ok(DoubleRatchetSession::init_bob(
+            root,
+            acc.spk.secret,
+            acc.spk.public,
+            ad,
+        ))
+    }
+
+    async fn handle_direct_delivery(
+        self: &Arc<Self>,
+        d: shared_proto::relay::DeliverCipherMessage,
+    ) -> anyhow::Result<()> {
+        let acc = self.require_account()?;
+        let wire: DirectWire = serde_json::from_slice(&d.ciphertext_payload)
+            .context("malformed DirectWire")?;
+        let mut session = {
+            let db = self.db.lock().unwrap();
+            db.load_ratchet_session(&d.sender_id)?
+        };
+        let new_session = session.is_none();
+        if session.is_none() {
+            let hdr = wire
+                .prekey_header
+                .as_ref()
+                .ok_or_else(|| anyhow::anyhow!("missing prekey header for new session"))?;
+            session = Some(self.responder_session(&acc, hdr)?);
+        }
+        let mut session = session.unwrap();
+        let plaintext = match session.decrypt(&wire.ratchet_msg, d.msg_uuid.as_bytes()) {
+            Ok(p) => p,
+            Err(first_err) => {
+                // Both peers can open a session simultaneously (e.g. two group
+                // members distributing Sender Keys at the same moment). In that
+                // case each side holds an initiator-only session and cannot
+                // decrypt the other's prekey message. Fall back to rebuilding a
+                // responder session from the authenticated prekey header, but
+                // only accept it if decryption actually succeeds.
+                let known_ik = {
+                    let db = self.db.lock().unwrap();
+                    db.get_contact(&d.sender_id)?.map(|c| c.ik_dh_pub)
+                };
+                let rebuilt = wire.prekey_header.as_ref().and_then(|hdr| {
+                    let matches_contact = known_ik
+                        .as_ref()
+                        .map(|k| k.as_slice() == hdr.sender_ik_dh_pub.as_slice())
+                        .unwrap_or(true);
+                    if !matches_contact {
+                        return None;
+                    }
+                    self.responder_session(&acc, hdr).ok()
+                });
+                match rebuilt {
+                    Some(mut alt) => match alt.decrypt(&wire.ratchet_msg, d.msg_uuid.as_bytes()) {
+                        Ok(p) => {
+                            tracing::debug!(sender = %d.sender_id, "ratchet session rebuilt after simultaneous init");
+                            session = alt;
+                            p
+                        }
+                        Err(e) => {
+                            warn!(error = %e, first = %first_err, sender = %d.sender_id, "ratchet decrypt failed");
+                            self.ack(&[d.msg_uuid.clone()]).await?;
+                            anyhow::bail!("decrypt failed: {e}");
+                        }
+                    },
+                    None => {
+                        warn!(error = %first_err, sender = %d.sender_id, "ratchet decrypt failed");
+                        self.ack(&[d.msg_uuid.clone()]).await?;
+                        anyhow::bail!("decrypt failed: {first_err}");
+                    }
+                }
+            }
+        };
+        let payload: ContentPayload =
+            serde_json::from_slice(&plaintext).context("malformed ContentPayload")?;
+
+        self.apply_control_payload(&acc, &d.sender_id, &payload).await?;
+
+        if payload.sender_key.is_some() || payload.group_state.is_some() || payload.request_sender_key.is_some() {
+            self.db
+                .lock()
+                .unwrap()
+                .save_ratchet_session(&d.sender_id, &session)?;
+            self.ack(&[d.msg_uuid.clone()]).await?;
+            return Ok(());
+        }
+
+        if let Some(target) = &payload.revoke {
+            {
+                let db = self.db.lock().unwrap();
+                db.save_ratchet_session(&d.sender_id, &session)?;
+                db.mark_message_revoked(target)?;
+            }
+            self.ack(&[d.msg_uuid.clone()]).await?;
+            self.emit_message_updated(target);
+            return Ok(());
+        }
+
+        let conv_id = format!("direct:{}", d.sender_id);
+        let sender_name = payload
+            .nickname
+            .clone()
+            .unwrap_or_else(|| self.display_name(&d.sender_id));
+        {
+            let db = self.db.lock().unwrap();
+            db.upsert_profile(&d.sender_id, &sender_name)?;
+            db.ensure_conversation(&conv_id, "direct", &d.sender_id, &sender_name)?;
+        }
+
+        let (msg_type, attachment_id) = if let Some(att) = &payload.attachment {
+            let record = self.attachment_from_descriptor(att, &d.msg_uuid, &conv_id, false);
+            self.db.lock().unwrap().insert_attachment(&record)?;
+            (
+                if att.is_image { "Image" } else { "File" }.to_string(),
+                Some(record.attachment_id),
+            )
+        } else {
+            ("Text".to_string(), None)
+        };
+
+        let at_me = payload.at_all
+            || payload.mentions.iter().any(|m| m == &acc.user_id);
+        let msg = StoredMessage {
+            local_id: 0,
+            msg_uuid: d.msg_uuid.clone(),
+            conv_id: conv_id.clone(),
+            sender_id: d.sender_id.clone(),
+            sender_name: sender_name.clone(),
+            msg_type,
+            content_json: serde_json::to_string(&payload)?,
+            reply_to_msg_uuid: payload.reply_to.clone(),
+            send_status: "Received".into(),
+            created_at_ms: d.sender_timestamp_ms.max(1),
+            is_revoked: false,
+            attachment_id: attachment_id.clone(),
+        };
+        let preview = payload.preview();
+        let local_id = self.db.lock().unwrap().commit_message_and_ratchet(
+            &d.sender_id,
+            &session,
+            &msg,
+            &preview,
+            true,
+            at_me,
+        )?;
+        let _ = new_session;
+        self.ack(&[d.msg_uuid.clone()]).await?;
+
+        self.publish_incoming(&msg, local_id, &conv_id);
+        if let Some(aid) = attachment_id {
+            self.spawn_download(&aid);
+        }
+        Ok(())
+    }
+
+    async fn handle_group_delivery(
+        self: &Arc<Self>,
+        d: shared_proto::relay::DeliverCipherMessage,
+    ) -> anyhow::Result<()> {
+        let acc = self.require_account()?;
+        let wire: GroupWire =
+            serde_json::from_slice(&d.ciphertext_payload).context("malformed GroupWire")?;
+        let state = { self.db.lock().unwrap().load_group_state(&wire.group_id)? };
+        let state = match state {
+            Some(s) => s,
+            None => {
+                self.fetch_and_apply_group_chain(&wire.group_id).await?;
+                let reloaded = { self.db.lock().unwrap().load_group_state(&wire.group_id)? };
+                match reloaded {
+                    Some(s) => s,
+                    None => {
+                        self.ack(&[d.msg_uuid.clone()]).await?;
+                        anyhow::bail!("unknown group {}", wire.group_id);
+                    }
+                }
+            }
+        };
+        if wire.epoch < state.epoch {
+            self.ack(&[d.msg_uuid.clone()]).await?;
+            return Ok(());
+        }
+        if wire.epoch > state.epoch {
+            self.ack(&[d.msg_uuid.clone()]).await?;
+            anyhow::bail!("group epoch advanced, message dropped");
+        }
+
+        let mut record = self
+            .db
+            .lock()
+            .unwrap()
+            .load_peer_sender_key(&wire.group_id, &wire.sender_id)?;
+        let mut record = match record.take() {
+            Some(r) => r,
+            None => {
+                // Persist before ACK so the first group message survives the
+                // sender-key distribution race (and an app restart).
+                let pending = PendingGroupDelivery::from_delivery(&d);
+                let blob = serde_json::to_vec(&pending)?;
+                self.db.lock().unwrap().add_pending_group(
+                    &wire.group_id,
+                    &wire.sender_id,
+                    &d.msg_uuid,
+                    &blob,
+                )?;
+                // Ask the sender to re-deliver its SenderKey distribution.
+                let req = ContentPayload {
+                    request_sender_key: Some(wire.group_id.clone()),
+                    ..Default::default()
+                };
+                let _ = self.send_direct_payload(&wire.sender_id, &req).await;
+                self.ack(&[d.msg_uuid.clone()]).await?;
+                self.toast("群密钥缺失，已请求重新分发并暂存该消息", 0);
+                return Ok(());
+            }
+        };
+        let plaintext = match record.decrypt(&wire.msg) {
+            Ok(p) => p,
+            Err(e) => {
+                warn!(error = %e, "group decrypt failed");
+                self.ack(&[d.msg_uuid.clone()]).await?;
+                anyhow::bail!("group decrypt failed");
+            }
+        };
+        let payload: ContentPayload = serde_json::from_slice(&plaintext)?;
+        self.apply_control_payload(&acc, &wire.sender_id, &payload).await?;
+
+        if payload.sender_key.is_some() || payload.group_state.is_some() || payload.request_sender_key.is_some() {
+            self.db
+                .lock()
+                .unwrap()
+                .save_peer_sender_key(&record)?;
+            self.ack(&[d.msg_uuid.clone()]).await?;
+            return Ok(());
+        }
+        if let Some(target) = &payload.revoke {
+            {
+                let db = self.db.lock().unwrap();
+                db.save_peer_sender_key(&record)?;
+                db.mark_message_revoked(target)?;
+            }
+            self.ack(&[d.msg_uuid.clone()]).await?;
+            self.emit_message_updated(target);
+            return Ok(());
+        }
+
+        let conv_id = format!("group:{}", wire.group_id);
+        let sender_name = if wire.sender_name.is_empty() {
+            self.display_name(&wire.sender_id)
+        } else {
+            wire.sender_name.clone()
+        };
+        let (msg_type, attachment_id) = if let Some(att) = &payload.attachment {
+            let rec = self.attachment_from_descriptor(att, &d.msg_uuid, &conv_id, false);
+            self.db.lock().unwrap().insert_attachment(&rec)?;
+            (
+                if att.is_image { "Image" } else { "File" }.to_string(),
+                Some(rec.attachment_id),
+            )
+        } else {
+            ("Text".to_string(), None)
+        };
+        let at_me = payload.at_all
+            || payload.mentions.iter().any(|m| m == &acc.user_id);
+        let msg = StoredMessage {
+            local_id: 0,
+            msg_uuid: d.msg_uuid.clone(),
+            conv_id: conv_id.clone(),
+            sender_id: wire.sender_id.clone(),
+            sender_name,
+            msg_type,
+            content_json: serde_json::to_string(&payload)?,
+            reply_to_msg_uuid: payload.reply_to.clone(),
+            send_status: "Received".into(),
+            created_at_ms: d.sender_timestamp_ms.max(1),
+            is_revoked: false,
+            attachment_id: attachment_id.clone(),
+        };
+        let preview = payload.preview();
+        let local_id = self
+            .db
+            .lock()
+            .unwrap()
+            .commit_group_message(Some(&record), &msg, &preview, true, at_me)?;
+        self.ack(&[d.msg_uuid.clone()]).await?;
+        self.publish_incoming(&msg, local_id, &conv_id);
+        if let Some(aid) = attachment_id {
+            self.spawn_download(&aid);
+        }
+        Ok(())
+    }
+
+    async fn apply_control_payload(
+        self: &Arc<Self>,
+        acc: &Account,
+        sender_id: &str,
+        payload: &ContentPayload,
+    ) -> anyhow::Result<()> {
+        if let Some(nick) = &payload.nickname {
+            self.db.lock().unwrap().upsert_profile(sender_id, nick)?;
+        }
+        if let Some(dist) = &payload.sender_key {
+            if dist.epoch > 0 {
+                let rec = SenderKeyRecord::from_distribution(sender_id.to_string(), dist.clone());
+                self.db.lock().unwrap().save_peer_sender_key(&rec)?;
+
+                // Replay any ciphertext that arrived before this distribution.
+                let deferred = self
+                    .db
+                    .lock()
+                    .unwrap()
+                    .take_pending_group(&dist.group_id, sender_id)?;
+                for (msg_uuid, blob) in deferred {
+                    match serde_json::from_slice::<PendingGroupDelivery>(&blob) {
+                        Ok(pending) => {
+                            let d = pending.into_delivery();
+                            if let Err(e) = Box::pin(self.handle_group_delivery(d)).await {
+                                warn!(msg_uuid = %msg_uuid, error = %e, "deferred group message replay failed");
+                            }
+                        }
+                        Err(e) => {
+                            warn!(msg_uuid = %msg_uuid, error = %e, "corrupt pending group payload");
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(group_id) = &payload.request_sender_key {
+            let my_key = { self.db.lock().unwrap().load_my_sender_key(group_id)? };
+            if let Some(sk) = my_key {
+                let resp = ContentPayload {
+                    sender_key: Some(sk.distribution_message()),
+                    nickname: Some(acc.nickname.clone()),
+                    ..Default::default()
+                };
+                if let Err(e) = self.send_direct_payload(sender_id, &resp).await {
+                    warn!(peer = %sender_id, error = %e, "failed to resend sender key");
+                }
+            }
+        }
+        if let Some(group_id) = &payload.leave_group {
+            let state = { self.db.lock().unwrap().load_group_state(group_id)? };
+            if let Some(st) = state {
+                if st.members.iter().any(|m| m.user_id == sender_id) {
+                    let _ = self
+                        .mutate_group_members(&st, |members| {
+                            members.retain(|m| m.user_id != sender_id);
+                        })
+                        .await;
+                }
+            }
+        }
+        if let Some(group_id) = &payload.dissolve_group {
+            let _ = self.remove_group_locally(group_id).await;
+        }
+        Ok(())
+    }
+
+    fn publish_incoming(&self, msg: &StoredMessage, local_id: i64, conv_id: &str) {
+        let mut m = msg.clone();
+        m.local_id = local_id;
+        if let Ok(dto) = self.message_proto(&m) {
+            let conv = self.build_conversation(conv_id).ok();
+            self.emit(ipc::CoreEvent {
+                kind: Some(ipc::core_event::Kind::IncomingMessage(
+                    ipc::IncomingMessageEvent {
+                        message: Some(dto),
+                        conversation: conv,
+                    },
+                )),
+            });
+        }
+        if let Ok(c) = self.build_conversation(conv_id) {
+            self.emit(ipc::CoreEvent {
+                kind: Some(ipc::core_event::Kind::ConversationChanged(
+                    ipc::ConversationChangedEvent {
+                        conversation: Some(c),
+                    },
+                )),
+            });
+        }
+    }
+
+    fn emit_message_updated(&self, msg_uuid: &str) {
+        let stored = self.db.lock().unwrap().get_message(msg_uuid).ok().flatten();
+        if let Some(m) = stored {
+            if let Ok(dto) = self.message_proto(&m) {
+                self.emit(ipc::CoreEvent {
+                    kind: Some(ipc::core_event::Kind::MessageUpdated(ipc::MessageUpdatedEvent {
+                        message: Some(dto),
+                    })),
+                });
+            }
+        }
+    }
+
+    // ---- message operations --------------------------------------------
+    pub fn mark_read(&self, conv_id: &str) -> anyhow::Result<()> {
+        self.db.lock().unwrap().mark_conversation_read(conv_id)?;
+        let c = self.build_conversation(conv_id)?;
+        self.emit(ipc::CoreEvent {
+            kind: Some(ipc::core_event::Kind::ConversationChanged(
+                ipc::ConversationChangedEvent {
+                    conversation: Some(c),
+                },
+            )),
+        });
+        Ok(())
+    }
+
+    pub async fn revoke(self: &Arc<Self>, msg_uuid: &str) -> anyhow::Result<()> {
+        let acc = self.require_account()?;
+        let m = self
+            .db
+            .lock()
+            .unwrap()
+            .get_message(msg_uuid)?
+            .ok_or_else(|| anyhow::anyhow!("消息不存在"))?;
+        if m.sender_id != acc.user_id {
+            anyhow::bail!("只能撤回自己发送的消息");
+        }
+        if now_ms() - m.created_at_ms > REVOKE_WINDOW_MS {
+            anyhow::bail!("超过 2 分钟，无法撤回");
+        }
+        let conv = self
+            .db
+            .lock()
+            .unwrap()
+            .get_conversation(&m.conv_id)?
+            .ok_or_else(|| anyhow::anyhow!("会话不存在"))?;
+        let payload = ContentPayload {
+            revoke: Some(msg_uuid.to_string()),
+            nickname: Some(acc.nickname.clone()),
+            ..Default::default()
+        };
+        if conv.conv_type == "group" {
+            self.ensure_my_group_key(&conv.peer_id).await?;
+            let _guard = self.crypto_lock.lock().await;
+            let (wire, sk) = self.seal_group(&acc, &conv.peer_id, &payload)?;
+            drop(_guard);
+            let uuid = Uuid::new_v4().to_string();
+            self.transmit(
+                &uuid,
+                &conv.conv_id,
+                TargetType::Group,
+                &conv.peer_id,
+                sk.epoch,
+                &wire,
+            )
+            .await;
+        } else {
+            let _guard = self.crypto_lock.lock().await;
+            let uuid = Uuid::new_v4().to_string();
+            let (wire, session) = self.seal_direct(&acc, &conv.peer_id, &uuid, &payload).await?;
+            self.db
+                .lock()
+                .unwrap()
+                .save_ratchet_session(&conv.peer_id, &session)?;
+            drop(_guard);
+            self.transmit(&uuid, &conv.conv_id, TargetType::Direct, &conv.peer_id, 0, &wire)
+                .await;
+        }
+        self.db.lock().unwrap().mark_message_revoked(msg_uuid)?;
+        self.emit_message_updated(msg_uuid);
+        let c = self.build_conversation(&conv.conv_id)?;
+        self.emit(ipc::CoreEvent {
+            kind: Some(ipc::core_event::Kind::ConversationChanged(
+                ipc::ConversationChangedEvent {
+                    conversation: Some(c),
+                },
+            )),
+        });
+        Ok(())
+    }
+
+    pub fn delete_messages(&self, conv_id: &str, uuids: &[String]) -> anyhow::Result<()> {
+        self.db.lock().unwrap().delete_messages(uuids)?;
+        let c = self.build_conversation(conv_id)?;
+        self.emit(ipc::CoreEvent {
+            kind: Some(ipc::core_event::Kind::ConversationChanged(
+                ipc::ConversationChangedEvent {
+                    conversation: Some(c),
+                },
+            )),
+        });
+        Ok(())
+    }
+
+    pub fn delete_conversation(&self, conv_id: &str) -> anyhow::Result<()> {
+        self.db.lock().unwrap().delete_conversation(conv_id)?;
+        self.emit(ipc::CoreEvent {
+            kind: Some(ipc::core_event::Kind::ConversationRemoved(
+                ipc::ConversationRemovedEvent {
+                    conv_id: conv_id.to_string(),
+                },
+            )),
+        });
+        Ok(())
+    }
+
+    pub fn set_conversation_flags(
+        &self,
+        conv_id: &str,
+        pinned: Option<bool>,
+        muted: Option<bool>,
+    ) -> anyhow::Result<()> {
+        self.db
+            .lock()
+            .unwrap()
+            .set_conversation_flags(conv_id, pinned, muted)?;
+        let c = self.build_conversation(conv_id)?;
+        self.emit(ipc::CoreEvent {
+            kind: Some(ipc::core_event::Kind::ConversationChanged(
+                ipc::ConversationChangedEvent {
+                    conversation: Some(c),
+                },
+            )),
+        });
+        Ok(())
+    }
+
+    pub fn save_draft(&self, conv_id: &str, text: &str) -> anyhow::Result<()> {
+        self.db.lock().unwrap().save_draft(conv_id, text)?;
+        Ok(())
+    }
+
+    // ---- groups ---------------------------------------------------------
+    pub async fn create_group(
+        self: &Arc<Self>,
+        name: &str,
+        member_ids: &[String],
+    ) -> anyhow::Result<ipc::Group> {
+        let acc = self.require_account()?;
+        if name.trim().is_empty() {
+            anyhow::bail!("群名称不能为空");
+        }
+        let mut members = vec![GroupMemberEntry {
+            user_id: acc.user_id.clone(),
+            ik_sign_pub: acc.identity.sign_public,
+            role: GroupRole::Owner,
+        }];
+        for uid in member_ids {
+            if uid == &acc.user_id || members.iter().any(|m| &m.user_id == uid) {
+                continue;
+            }
+            let existing_contact = { self.db.lock().unwrap().get_contact(uid)? };
+            let contact = match existing_contact {
+                Some(c) => c,
+                None => {
+                    let b = self.fetch_bundle(uid).await?;
+                    let c = ContactRecord {
+                        user_id: uid.clone(),
+                        nickname: String::new(),
+                        ik_sign_pub: b.ik_sign_pub.to_vec(),
+                        ik_dh_pub: b.ik_dh_pub.to_vec(),
+                        ..Default::default()
+                    };
+                    self.db.lock().unwrap().upsert_contact(&c)?;
+                    c
+                }
+            };
+            let mut pk = [0u8; 32];
+            if contact.ik_sign_pub.len() != 32 {
+                anyhow::bail!("联系人 {uid} 的身份密钥无效");
+            }
+            pk.copy_from_slice(&contact.ik_sign_pub);
+            members.push(GroupMemberEntry {
+                user_id: uid.clone(),
+                ik_sign_pub: pk,
+                role: GroupRole::Member,
+            });
+        }
+
+        let group_id = Uuid::new_v4().to_string();
+        let state = build_group_state(
+            &acc,
+            &group_id,
+            name.trim(),
+            "",
+            1,
+            members,
+            None,
+        );
+        state.verify_snapshot()?;
+        self.persist_and_sync_group(&state).await?;
+        self.apply_group_side_effects(&state, None, Some("创建了群聊")).await?;
+        let group = self.group_proto(&state)?;
+        Ok(group)
+    }
+
+    pub fn group_detail(&self, group_id: &str) -> anyhow::Result<ipc::Group> {
+        let state = self
+            .db
+            .lock()
+            .unwrap()
+            .load_group_state(group_id)?
+            .ok_or_else(|| anyhow::anyhow!("群组不存在"))?;
+        self.group_proto(&state)
+    }
+
+    pub fn list_groups(&self) -> anyhow::Result<Vec<ipc::Group>> {
+        let states = self.db.lock().unwrap().list_group_states()?;
+        let mut out = Vec::new();
+        for s in states {
+            if let Ok(g) = self.group_proto(&s) {
+                out.push(g);
+            }
+        }
+        Ok(out)
+    }
+
+    fn group_proto(&self, state: &GroupState) -> anyhow::Result<ipc::Group> {
+        let prefs = self.db.lock().unwrap().get_group_prefs(&state.group_id)?;
+        let owner_id = state
+            .members
+            .iter()
+            .find(|m| m.role == GroupRole::Owner)
+            .map(|m| m.user_id.clone())
+            .unwrap_or_default();
+        let members = state
+            .members
+            .iter()
+            .map(|m| ipc::Member {
+                user_id: m.user_id.clone(),
+                nickname: self.display_name(&m.user_id),
+                role: match m.role {
+                    GroupRole::Owner => "owner",
+                    GroupRole::Admin => "admin",
+                    GroupRole::Member => "member",
+                }
+                .into(),
+            })
+            .collect();
+        Ok(ipc::Group {
+            group_id: state.group_id.clone(),
+            name: state.name.clone(),
+            announcement: state.announcement.clone(),
+            my_alias: prefs.my_alias,
+            epoch: state.epoch,
+            members,
+            owner_id,
+            muted: prefs.muted,
+            pinned: prefs.pinned,
+        })
+    }
+
+    pub async fn update_group(
+        self: &Arc<Self>,
+        group_id: &str,
+        name: Option<&str>,
+        announcement: Option<&str>,
+        my_alias: Option<&str>,
+    ) -> anyhow::Result<ipc::Group> {
+        let state = self
+            .db
+            .lock()
+            .unwrap()
+            .load_group_state(group_id)?
+            .ok_or_else(|| anyhow::anyhow!("群组不存在"))?;
+        let mut changed_name = false;
+        let mut changed_ann = false;
+        let mut new_name = state.name.clone();
+        let mut new_ann = state.announcement.clone();
+        if let Some(n) = name {
+            if !n.trim().is_empty() && n.trim() != state.name {
+                new_name = n.trim().to_string();
+                changed_name = true;
+            }
+        }
+        if let Some(a) = announcement {
+            if a != state.announcement {
+                new_ann = a.to_string();
+                changed_ann = true;
+            }
+        }
+        if changed_name || changed_ann {
+            let new_state = self.rebuild_group_state(&state, new_name, new_ann, state.members.clone()).await?;
+            self.persist_and_sync_group(&new_state).await?;
+            self.apply_group_side_effects(&new_state, Some(&state), None).await?;
+        }
+        if let Some(alias) = my_alias {
+            let mut prefs = self.db.lock().unwrap().get_group_prefs(group_id)?;
+            prefs.my_alias = alias.to_string();
+            self.db.lock().unwrap().save_group_prefs(group_id, &prefs)?;
+        }
+        self.group_detail(group_id)
+    }
+
+    async fn rebuild_group_state(
+        self: &Arc<Self>,
+        prev: &GroupState,
+        name: String,
+        announcement: String,
+        members: Vec<GroupMemberEntry>,
+    ) -> anyhow::Result<GroupState> {
+        let acc = self.require_account()?;
+        let state = build_group_state(
+            &acc,
+            &prev.group_id,
+            &name,
+            &announcement,
+            prev.epoch + 1,
+            members,
+            Some(prev),
+        );
+        GroupState::verify_transition(Some(prev), &state)?;
+        Ok(state)
+    }
+
+    async fn persist_and_sync_group(&self, state: &GroupState) -> anyhow::Result<()> {
+        self.db.lock().unwrap().save_group_state(state)?;
+        self.db.lock().unwrap().ensure_conversation(
+            &format!("group:{}", state.group_id),
+            "group",
+            &state.group_id,
+            &state.name,
+        )?;
+        let member_ids: Vec<String> = state.members.iter().map(|m| m.user_id.clone()).collect();
+        self.db
+            .lock()
+            .unwrap()
+            .set_conversation_members(&format!("group:{}", state.group_id), &member_ids)?;
+        self.db
+            .lock()
+            .unwrap()
+            .set_conversation_title(&format!("group:{}", state.group_id), &state.name)?;
+        if let Some(net) = self.net_handle().await {
+            let blob = serde_json::to_vec(state)?;
+            let _ = net
+                .fire(ServerEnvelope {
+                    seq_id: 0,
+                    payload: Some(server_envelope::Payload::GroupStateSync(GroupStateSync {
+                        group_id: state.group_id.clone(),
+                        epoch: state.epoch,
+                        signed_state_blob: blob,
+                    })),
+                })
+                .await;
+        }
+        Ok(())
+    }
+
+    async fn apply_group_side_effects(
+        self: &Arc<Self>,
+        state: &GroupState,
+        prev: Option<&GroupState>,
+        custom: Option<&str>,
+    ) -> anyhow::Result<()> {
+        let acc = self.require_account()?;
+        let conv_id = format!("group:{}", state.group_id);
+        let me = acc.user_id.as_str();
+        let fresh_epoch = prev.map(|p| p.epoch != state.epoch).unwrap_or(true);
+
+        if fresh_epoch {
+            {
+                let db = self.db.lock().unwrap();
+                db.delete_my_sender_key(&state.group_id)?;
+                db.delete_peer_sender_keys(&state.group_id)?;
+            }
+            if !state.members.iter().any(|m| m.user_id == me) {
+                let db = self.db.lock().unwrap();
+                db.delete_group(&state.group_id)?;
+                db.delete_conversation(&conv_id)?;
+                drop(db);
+                self.emit(ipc::CoreEvent {
+                    kind: Some(ipc::core_event::Kind::ConversationRemoved(
+                        ipc::ConversationRemovedEvent { conv_id },
+                    )),
+                });
+                self.emit_group_removed(&state.group_id);
+                return Ok(());
+            }
+            // Keys are generated lazily on the first send in the new epoch, so
+            // every member distributes exactly when it actually speaks. This
+            // avoids two peers opening simultaneous 1:1 sessions just because a
+            // group state arrived.
+        }
+
+        let system_text = if let Some(text) = custom {
+            text.to_string()
+        } else if let Some(old) = prev {
+            let added: Vec<String> = state
+                .members
+                .iter()
+                .filter(|m| !old.members.iter().any(|o| o.user_id == m.user_id))
+                .map(|m| self.display_name(&m.user_id))
+                .collect();
+            let removed: Vec<String> = old
+                .members
+                .iter()
+                .filter(|o| !state.members.iter().any(|m| m.user_id == o.user_id))
+                .map(|o| self.display_name(&o.user_id))
+                .collect();
+            if !added.is_empty() {
+                format!("{} 加入了群聊", added.join("、"))
+            } else if !removed.is_empty() {
+                format!("{} 被移出群聊", removed.join("、"))
+            } else if old.name != state.name {
+                format!("群名称已改为“{}”", state.name)
+            } else if old.announcement != state.announcement {
+                "群公告已更新".to_string()
+            } else {
+                String::new()
+            }
+        } else {
+            String::new()
+        };
+        if !system_text.is_empty() {
+            self.insert_system_message(&conv_id, &system_text)?;
+        }
+
+        let group = self.group_proto(state)?;
+        self.emit(ipc::CoreEvent {
+            kind: Some(ipc::core_event::Kind::GroupChanged(ipc::GroupChangedEvent {
+                group: Some(group),
+            })),
+        });
+        if let Ok(c) = self.build_conversation(&conv_id) {
+            self.emit(ipc::CoreEvent {
+                kind: Some(ipc::core_event::Kind::ConversationChanged(
+                    ipc::ConversationChangedEvent {
+                        conversation: Some(c),
+                    },
+                )),
+            });
+        }
+        Ok(())
+    }
+
+    fn emit_group_removed(&self, group_id: &str) {
+        let _ = group_id;
+    }
+
+    fn insert_system_message(&self, conv_id: &str, text: &str) -> anyhow::Result<()> {
+        let acc = self.require_account()?;
+        let payload = ContentPayload::text(text);
+        let msg = StoredMessage {
+            msg_uuid: Uuid::new_v4().to_string(),
+            conv_id: conv_id.to_string(),
+            sender_id: "system".into(),
+            sender_name: String::new(),
+            msg_type: "System".into(),
+            content_json: serde_json::to_string(&payload)?,
+            send_status: "Received".into(),
+            created_at_ms: now_ms(),
+            ..Default::default()
+        };
+        let id = self.db.lock().unwrap().insert_message(&msg, text, false, false)?;
+        let mut m = msg;
+        m.local_id = id;
+        let _ = acc;
+        if let Ok(dto) = self.message_proto(&m) {
+            self.emit(ipc::CoreEvent {
+                kind: Some(ipc::core_event::Kind::MessageUpdated(
+                    ipc::MessageUpdatedEvent { message: Some(dto) },
+                )),
+            });
+        }
+        Ok(())
+    }
+
+    pub async fn group_member_op(
+        self: &Arc<Self>,
+        group_id: &str,
+        op: &str,
+        member_ids: &[String],
+    ) -> anyhow::Result<ipc::Group> {
+        let acc = self.require_account()?;
+        let state = self
+            .db
+            .lock()
+            .unwrap()
+            .load_group_state(group_id)?
+            .ok_or_else(|| anyhow::anyhow!("群组不存在"))?;
+        let my_role = state
+            .members
+            .iter()
+            .find(|m| m.user_id == acc.user_id)
+            .map(|m| m.role.clone())
+            .ok_or_else(|| anyhow::anyhow!("你不在该群聊中"))?;
+
+        match op {
+            "add" => {
+                if my_role == GroupRole::Member {
+                    anyhow::bail!("只有群主或管理员可以邀请成员");
+                }
+                let mut members = state.members.clone();
+                for uid in member_ids {
+                    if members.iter().any(|m| &m.user_id == uid) {
+                        continue;
+                    }
+                    let pk = self.member_sign_key(uid).await?;
+                    members.push(GroupMemberEntry {
+                        user_id: uid.clone(),
+                        ik_sign_pub: pk,
+                        role: GroupRole::Member,
+                    });
+                }
+                let new_state = self
+                    .rebuild_group_state(&state, state.name.clone(), state.announcement.clone(), members)
+                    .await?;
+                self.persist_and_sync_group(&new_state).await?;
+                self.apply_group_side_effects(&new_state, Some(&state), None).await?;
+            }
+            "remove" => {
+                if my_role == GroupRole::Member {
+                    anyhow::bail!("只有群主或管理员可以移除成员");
+                }
+                if member_ids.iter().any(|u| u == &acc.user_id) {
+                    anyhow::bail!("不能移除自己，请使用退群");
+                }
+                let members: Vec<GroupMemberEntry> = state
+                    .members
+                    .iter()
+                    .filter(|m| !member_ids.contains(&m.user_id))
+                    .cloned()
+                    .collect();
+                let new_state = self
+                    .rebuild_group_state(&state, state.name.clone(), state.announcement.clone(), members)
+                    .await?;
+                self.persist_and_sync_group(&new_state).await?;
+                self.apply_group_side_effects(&new_state, Some(&state), None).await?;
+            }
+            "leave" => {
+                let owner = state
+                    .members
+                    .iter()
+                    .find(|m| m.role == GroupRole::Owner)
+                    .map(|m| m.user_id.clone())
+                    .unwrap_or_default();
+                if !owner.is_empty() && owner != acc.user_id {
+                    let payload = ContentPayload {
+                        leave_group: Some(group_id.to_string()),
+                        nickname: Some(acc.nickname.clone()),
+                        ..Default::default()
+                    };
+                    let _ = self.send_direct_payload(&owner, &payload).await;
+                }
+                self.remove_group_locally(group_id).await?;
+            }
+            "dissolve" => {
+                if my_role != GroupRole::Owner {
+                    anyhow::bail!("只有群主可以解散群聊");
+                }
+                for m in state.members.iter().filter(|m| m.user_id != acc.user_id) {
+                    let payload = ContentPayload {
+                        dissolve_group: Some(group_id.to_string()),
+                        nickname: Some(acc.nickname.clone()),
+                        ..Default::default()
+                    };
+                    let _ = self.send_direct_payload(&m.user_id, &payload).await;
+                }
+                self.remove_group_locally(group_id).await?;
+            }
+            other => anyhow::bail!("未知的群成员操作: {other}"),
+        }
+        if op == "leave" || op == "dissolve" {
+            anyhow::bail!("群聊已退出");
+        }
+        self.group_detail(group_id)
+    }
+
+    async fn member_sign_key(&self, user_id: &str) -> anyhow::Result<[u8; 32]> {
+        if let Some(c) = self.db.lock().unwrap().get_contact(user_id)? {
+            if c.ik_sign_pub.len() == 32 {
+                let mut pk = [0u8; 32];
+                pk.copy_from_slice(&c.ik_sign_pub);
+                return Ok(pk);
+            }
+        }
+        let b = self.fetch_bundle(user_id).await?;
+        Ok(b.ik_sign_pub)
+    }
+
+    async fn mutate_group_members<F>(
+        self: &Arc<Self>,
+        prev: &GroupState,
+        mutate: F,
+    ) -> anyhow::Result<()>
+    where
+        F: FnOnce(&mut Vec<GroupMemberEntry>),
+    {
+        let mut members = prev.members.clone();
+        mutate(&mut members);
+        let new_state = self
+            .rebuild_group_state(prev, prev.name.clone(), prev.announcement.clone(), members)
+            .await?;
+        self.persist_and_sync_group(&new_state).await?;
+        self.apply_group_side_effects(&new_state, Some(prev), None).await?;
+        Ok(())
+    }
+
+    async fn remove_group_locally(&self, group_id: &str) -> anyhow::Result<()> {
+        let conv_id = format!("group:{group_id}");
+        {
+            let db = self.db.lock().unwrap();
+            db.delete_group(group_id)?;
+            db.delete_conversation(&conv_id)?;
+        }
+        self.emit(ipc::CoreEvent {
+            kind: Some(ipc::core_event::Kind::ConversationRemoved(
+                ipc::ConversationRemovedEvent {
+                    conv_id: conv_id.clone(),
+                },
+            )),
+        });
+        Ok(())
+    }
+
+    async fn handle_group_state_push(self: &Arc<Self>, sync: GroupStateSync) -> anyhow::Result<()> {
+        let local_epoch = self
+            .db
+            .lock()
+            .unwrap()
+            .load_group_state(&sync.group_id)?
+            .map(|s| s.epoch)
+            .unwrap_or(0);
+        if local_epoch >= sync.epoch {
+            return Ok(());
+        }
+        self.fetch_and_apply_group_chain(&sync.group_id).await
+    }
+
+    async fn fetch_and_apply_group_chain(self: &Arc<Self>, group_id: &str) -> anyhow::Result<()> {
+        let Some(net) = self.net_handle().await else {
+            anyhow::bail!("network offline");
+        };
+        let resp = net
+            .request(
+                ServerEnvelope {
+                    seq_id: 0,
+                    payload: Some(server_envelope::Payload::GroupStateFetchReq(
+                        GroupStateFetchReq {
+                            group_id: group_id.to_string(),
+                        },
+                    )),
+                },
+                Duration::from_secs(15),
+            )
+            .await?;
+        let chain = match resp.payload {
+            Some(server_envelope::Payload::GroupStateFetchResp(r)) if r.found => {
+                if r.chain.is_empty() {
+                    vec![r.signed_state_blob]
+                } else {
+                    r.chain
+                }
+            }
+            _ => anyhow::bail!("服务器上没有群组 {group_id} 的状态"),
+        };
+        self.apply_group_chain(group_id, &chain).await
+    }
+
+    async fn apply_group_chain(
+        self: &Arc<Self>,
+        group_id: &str,
+        blobs: &[Vec<u8>],
+    ) -> anyhow::Result<()> {
+        let mut prev = self.db.lock().unwrap().load_group_state(group_id)?;
+        let start_epoch = prev.as_ref().map(|p| p.epoch).unwrap_or(0);
+        let mut latest = prev.clone();
+
+        for blob in blobs {
+            let state: GroupState = serde_json::from_slice(blob)?;
+            if state.group_id != group_id {
+                anyhow::bail!("group id mismatch in state chain");
+            }
+            if state.epoch <= start_epoch {
+                continue;
+            }
+            if state.epoch != prev.as_ref().map(|p| p.epoch).unwrap_or(0) + 1 {
+                anyhow::bail!("group state chain has a gap at epoch {}", state.epoch);
+            }
+            GroupState::verify_transition(prev.as_ref(), &state)?;
+            self.db.lock().unwrap().save_group_state(&state)?;
+            self.db.lock().unwrap().ensure_conversation(
+                &format!("group:{group_id}"),
+                "group",
+                group_id,
+                &state.name,
+            )?;
+            let member_ids: Vec<String> = state.members.iter().map(|m| m.user_id.clone()).collect();
+            self.db
+                .lock()
+                .unwrap()
+                .set_conversation_members(&format!("group:{group_id}"), &member_ids)?;
+            self.db
+                .lock()
+                .unwrap()
+                .set_conversation_title(&format!("group:{group_id}"), &state.name)?;
+            prev = Some(state.clone());
+            latest = Some(state);
+        }
+
+        if let Some(state) = latest {
+            if state.epoch > start_epoch {
+                let old = if start_epoch > 0 {
+                    // Reconstructing the immediate previous state is unnecessary for
+                    // side effects; pass None so the latest snapshot drives rotation.
+                    None
+                } else {
+                    None
+                };
+                self.apply_group_side_effects(&state, old, None).await?;
+            }
+        }
+        Ok(())
+    }
+
+    async fn sync_groups(self: &Arc<Self>) -> anyhow::Result<()> {
+        let Some(net) = self.net_handle().await else {
+            return Ok(());
+        };
+        let resp = net
+            .request(
+                ServerEnvelope {
+                    seq_id: 0,
+                    payload: Some(server_envelope::Payload::ListGroupsReq(ListGroupsReq {})),
+                },
+                Duration::from_secs(12),
+            )
+            .await?;
+        let ids = match resp.payload {
+            Some(server_envelope::Payload::ListGroupsResp(r)) => r.group_ids,
+            _ => return Ok(()),
+        };
+        for gid in ids {
+            let local = self.db.lock().unwrap().load_group_state(&gid)?;
+            let local_epoch = local.as_ref().map(|s| s.epoch).unwrap_or(0);
+            if local.is_none() || local_epoch == 0 {
+                let _ = self.fetch_and_apply_group_chain(&gid).await;
+            }
+        }
+        Ok(())
+    }
+
+    // ---- attachments ----------------------------------------------------
+    pub async fn send_attachment(
+        self: &Arc<Self>,
+        req: &ipc::SendAttachment,
+    ) -> anyhow::Result<ipc::SendResult> {
+        let acc = self.require_account()?;
+        let path = PathBuf::from(&req.path);
+        if !path.is_file() {
+            anyhow::bail!("文件不存在");
+        }
+        let meta = std::fs::metadata(&path)?;
+        if meta.len() == 0 {
+            anyhow::bail!("不能发送空文件");
+        }
+        let conv = self
+            .db
+            .lock()
+            .unwrap()
+            .get_conversation(&req.conv_id)?
+            .ok_or_else(|| anyhow::anyhow!("会话不存在"))?;
+        let file_name = path
+            .file_name()
+            .map(|s| s.to_string_lossy().to_string())
+            .unwrap_or_else(|| "file".into());
+        let sha = {
+            let p = path.clone();
+            tokio::task::spawn_blocking(move || attachments::sha256_file(&p)).await??
+        };
+        let uuid = Uuid::new_v4().to_string();
+        let attachment_id = Uuid::new_v4().to_string();
+        let file_uuid = derive_file_uuid(&attachment_id);
+        let header = FileCryptoHeader::generate(file_uuid, meta.len(), UPLOAD_CHUNK_SIZE);
+        let is_image = req.kind == "image";
+
+        let record = AttachmentRecord {
+            attachment_id: attachment_id.clone(),
+            msg_uuid: uuid.clone(),
+            conv_id: conv.conv_id.clone(),
+            blob_id: String::new(),
+            upload_id: String::new(),
+            file_name: file_name.clone(),
+            file_size: meta.len(),
+            mime_type: if req.kind == "image" {
+                attachments::mime_for_name(&file_name)
+            } else {
+                attachments::mime_for_name(&file_name)
+            },
+            file_key: header.file_key,
+            base_nonce: header.base_nonce,
+            chunk_size: header.chunk_size,
+            total_chunks: chunk_count(meta.len(), header.chunk_size),
+            plaintext_sha256: sha,
+            local_path: path.to_string_lossy().into_owned(),
+            thumb_path: req.thumb_path.clone(),
+            thumb_blob_id: String::new(),
+            thumb_file_key: None,
+            thumb_base_nonce: None,
+            thumb_size: 0,
+            width: req.width,
+            height: req.height,
+            is_image,
+            transfer_state: "Pending".into(),
+            transferred_bytes: 0,
+            chunk_bitmap: vec![0u8; bitmap_len(chunk_count(meta.len(), header.chunk_size))],
+            is_mine: true,
+            error: String::new(),
+            created_at_ms: now_ms(),
+        };
+
+        let payload = ContentPayload {
+            text: req.caption.clone(),
+            mentions: Vec::new(),
+            nickname: Some(acc.nickname.clone()),
+            sent_at_ms: now_ms(),
+            attachment: Some(AttachmentDescriptor {
+                attachment_id: attachment_id.clone(),
+                blob_id: String::new(),
+                file_name,
+                file_size: meta.len(),
+                mime_type: record.mime_type.clone(),
+                plaintext_sha256: record.plaintext_sha256.clone(),
+                file_key_hex: hex::encode(record.file_key),
+                base_nonce_hex: hex::encode(record.base_nonce),
+                chunk_size: record.chunk_size,
+                total_chunks: record.total_chunks,
+                is_image,
+                width: req.width,
+                height: req.height,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let msg = StoredMessage {
+            msg_uuid: uuid.clone(),
+            conv_id: conv.conv_id.clone(),
+            sender_id: acc.user_id.clone(),
+            sender_name: acc.nickname.clone(),
+            msg_type: if is_image { "Image".into() } else { "File".into() },
+            content_json: serde_json::to_string(&payload)?,
+            send_status: "Pending".into(),
+            created_at_ms: now_ms(),
+            attachment_id: Some(attachment_id.clone()),
+            ..Default::default()
+        };
+        {
+            let db = self.db.lock().unwrap();
+            db.insert_attachment(&record)?;
+            db.insert_message(&msg, &payload.preview(), false, false)?;
+        }
+        let stored = { self.db.lock().unwrap().get_message(&msg.msg_uuid)? };
+        if let Some(stored) = stored {
+            if let Ok(dto) = self.message_proto(&stored) {
+                self.emit(ipc::CoreEvent {
+                    kind: Some(ipc::core_event::Kind::MessageUpdated(
+                        ipc::MessageUpdatedEvent { message: Some(dto) },
+                    )),
+                });
+            }
+        }
+        self.spawn_upload(&attachment_id);
+        if let Ok(c) = self.build_conversation(&conv.conv_id) {
+            self.emit(ipc::CoreEvent {
+                kind: Some(ipc::core_event::Kind::ConversationChanged(
+                    ipc::ConversationChangedEvent {
+                        conversation: Some(c),
+                    },
+                )),
+            });
+        }
+        Ok(ipc::SendResult {
+            msg_uuid: uuid,
+            local_id: 0,
+        })
+    }
+
+    fn attachment_from_descriptor(
+        &self,
+        d: &AttachmentDescriptor,
+        msg_uuid: &str,
+        conv_id: &str,
+        is_mine: bool,
+    ) -> AttachmentRecord {
+        let mut file_key = [0u8; 32];
+        if let Ok(b) = hex::decode(&d.file_key_hex) {
+            if b.len() == 32 {
+                file_key.copy_from_slice(&b);
+            }
+        }
+        let mut base_nonce = [0u8; 12];
+        if let Ok(b) = hex::decode(&d.base_nonce_hex) {
+            if b.len() == 12 {
+                base_nonce.copy_from_slice(&b);
+            }
+        }
+        let thumb_key = hex::decode(&d.thumb_file_key_hex).ok().and_then(|b| {
+            if b.len() == 32 {
+                let mut a = [0u8; 32];
+                a.copy_from_slice(&b);
+                Some(a)
+            } else {
+                None
+            }
+        });
+        let thumb_nonce = hex::decode(&d.thumb_base_nonce_hex).ok().and_then(|b| {
+            if b.len() == 12 {
+                let mut a = [0u8; 12];
+                a.copy_from_slice(&b);
+                Some(a)
+            } else {
+                None
+            }
+        });
+        AttachmentRecord {
+            attachment_id: if d.attachment_id.is_empty() {
+                Uuid::new_v4().to_string()
+            } else {
+                d.attachment_id.clone()
+            },
+            msg_uuid: msg_uuid.to_string(),
+            conv_id: conv_id.to_string(),
+            blob_id: d.blob_id.clone(),
+            upload_id: String::new(),
+            file_name: d.file_name.clone(),
+            file_size: d.file_size,
+            mime_type: d.mime_type.clone(),
+            file_key,
+            base_nonce,
+            chunk_size: d.chunk_size.max(1),
+            total_chunks: d.total_chunks.max(1),
+            plaintext_sha256: d.plaintext_sha256.clone(),
+            local_path: String::new(),
+            thumb_path: String::new(),
+            thumb_blob_id: d.thumb_blob_id.clone(),
+            thumb_file_key: thumb_key,
+            thumb_base_nonce: thumb_nonce,
+            thumb_size: d.thumb_size,
+            width: d.width,
+            height: d.height,
+            is_image: d.is_image,
+            transfer_state: if is_mine { "Pending" } else { "Active" }.into(),
+            transferred_bytes: 0,
+            chunk_bitmap: vec![0u8; bitmap_len(d.total_chunks.max(1))],
+            is_mine,
+            error: String::new(),
+            created_at_ms: now_ms(),
+        }
+    }
+
+    fn spawn_upload(self: &Arc<Self>, attachment_id: &str) {
+        let core = self.clone();
+        let aid = attachment_id.to_string();
+        tokio::spawn(async move {
+            let runner = core.clone();
+            if let Err(e) = runner.run_upload(&aid).await {
+                warn!(error = %e, attachment = %aid, "upload failed");
+                let db = core.db.lock().unwrap();
+                let _ = db.update_attachment_state(&aid, "Failed", &e.to_string());
+                drop(db);
+                core.emit_transfer(&aid, 0, 0, "Failed", &e.to_string());
+            }
+        });
+    }
+
+    fn spawn_download(self: &Arc<Self>, attachment_id: &str) {
+        let core = self.clone();
+        let aid = attachment_id.to_string();
+        tokio::spawn(async move {
+            let runner = core.clone();
+            if let Err(e) = runner.run_download(&aid).await {
+                warn!(error = %e, attachment = %aid, "download failed");
+                let db = core.db.lock().unwrap();
+                let _ = db.update_attachment_state(&aid, "Failed", &e.to_string());
+                drop(db);
+                core.emit_transfer(&aid, 0, 0, "Failed", &e.to_string());
+            }
+        });
+    }
+
+    async fn run_upload(self: Arc<Self>, attachment_id: &str) -> anyhow::Result<()> {
+        let record = self
+            .db
+            .lock()
+            .unwrap()
+            .get_attachment(attachment_id)?
+            .ok_or_else(|| anyhow::anyhow!("附件不存在"))?;
+        if record.transfer_state == "Cancelled" || !record.is_mine {
+            return Ok(());
+        }
+        let addr = self.server_addr()?;
+        let cfg = self.tls_cfg();
+        let mut client = HttpsClient::connect(&addr, cfg).await?;
+        let acc = self.require_account()?;
+
+        self.db
+            .lock()
+            .unwrap()
+            .update_attachment_state(attachment_id, "Active", "")?;
+        self.emit_transfer(attachment_id, 0, record.file_size, "Active", "");
+
+        // Optional thumbnail blob (small, single chunk).
+        let mut thumb_blob_id = record.thumb_blob_id.clone();
+        let mut thumb_key = record.thumb_file_key;
+        let mut thumb_nonce = record.thumb_base_nonce;
+        let mut thumb_size = record.thumb_size;
+        if record.is_image
+            && !record.thumb_path.is_empty()
+            && thumb_blob_id.is_empty()
+            && Path::new(&record.thumb_path).is_file()
+        {
+            let thumb_bytes = tokio::fs::read(&record.thumb_path).await?;
+            let tsize = thumb_bytes.len() as u64;
+            let tuuid = derive_file_uuid(&format!("{attachment_id}:thumb"));
+            let theader = FileCryptoHeader::generate(tuuid, tsize, UPLOAD_CHUNK_SIZE);
+            let cipher = theader.encrypt_chunk(0, true, &thumb_bytes)?;
+            let blob = attachments::put_small_blob(
+                &mut client,
+                &addr,
+                &acc.user_id,
+                &cipher,
+            )
+            .await?;
+            self.db.lock().unwrap().update_attachment_thumb(
+                attachment_id,
+                &blob,
+                theader.file_key,
+                theader.base_nonce,
+                tsize,
+            )?;
+            thumb_blob_id = blob;
+            thumb_key = Some(theader.file_key);
+            thumb_nonce = Some(theader.base_nonce);
+            thumb_size = tsize;
+        }
+
+        let path = PathBuf::from(&record.local_path);
+        let bitmap = record.chunk_bitmap.clone();
+        let resume_id = if record.upload_id.is_empty() {
+            None
+        } else {
+            Some(record.upload_id.clone())
+        };
+        let file_uuid = derive_file_uuid(attachment_id);
+        let mut header = FileCryptoHeader::generate(file_uuid, record.file_size, UPLOAD_CHUNK_SIZE);
+        header.file_key = record.file_key;
+        header.base_nonce = record.base_nonce;
+        header.chunk_size = record.chunk_size;
+
+        let core = self.clone();
+        let aid = attachment_id.to_string();
+        let total_size = record.file_size;
+        let progress = move |sent: u64, bm: &[u8]| -> TransferDecision {
+            let db = core.db.lock().unwrap();
+            let _ = db.update_attachment_progress(&aid, sent, Some(bm));
+            let state = db
+                .get_attachment(&aid)
+                .ok()
+                .flatten()
+                .map(|a| a.transfer_state)
+                .unwrap_or_else(|| "Active".into());
+            drop(db);
+            core.emit_transfer(&aid, sent, total_size, "Active", "");
+            match state.as_str() {
+                "Paused" => TransferDecision::Pause,
+                "Cancelled" => TransferDecision::Cancel,
+                _ => TransferDecision::Continue,
+            }
+        };
+
+        let outcome = attachments::upload_file(
+            &mut client,
+            &addr,
+            &acc.user_id,
+            &path,
+            &header,
+            resume_id,
+            &bitmap,
+            &progress,
+        )
+        .await?;
+
+        match outcome {
+            UploadOutcome::Completed { blob_id, upload_id } => {
+                {
+                    let db = self.db.lock().unwrap();
+                    db.update_attachment_progress(attachment_id, record.file_size, None)?;
+                    db.update_attachment_blob(attachment_id, &blob_id, &upload_id)?;
+                    db.update_attachment_state(attachment_id, "Completed", "")?;
+                }
+                self.emit_transfer(attachment_id, record.file_size, record.file_size, "Completed", "");
+                self.send_attachment_message(
+                    attachment_id,
+                    &blob_id,
+                    thumb_blob_id.as_str(),
+                    thumb_key,
+                    thumb_nonce,
+                    thumb_size,
+                )
+                .await?;
+            }
+            UploadOutcome::Paused { upload_id } => {
+                let transferred = {
+                    let db = self.db.lock().unwrap();
+                    db.update_attachment_blob(attachment_id, "", &upload_id)?;
+                    db.update_attachment_state(attachment_id, "Paused", "")?;
+                    db.get_attachment(attachment_id)
+                        .ok()
+                        .flatten()
+                        .map(|a| a.transferred_bytes)
+                        .unwrap_or(record.transferred_bytes)
+                };
+                self.emit_transfer(attachment_id, transferred, record.file_size, "Paused", "");
+            }
+            UploadOutcome::Cancelled => {
+                let transferred = {
+                    let db = self.db.lock().unwrap();
+                    db.update_attachment_state(attachment_id, "Cancelled", "")?;
+                    db.get_attachment(attachment_id)
+                        .ok()
+                        .flatten()
+                        .map(|a| a.transferred_bytes)
+                        .unwrap_or(record.transferred_bytes)
+                };
+                self.emit_transfer(
+                    attachment_id,
+                    transferred,
+                    record.file_size,
+                    "Cancelled",
+                    "",
+                );
+            }
+        }
+        client.close();
+        Ok(())
+    }
+
+    async fn send_attachment_message(
+        self: &Arc<Self>,
+        attachment_id: &str,
+        blob_id: &str,
+        thumb_blob_id: &str,
+        thumb_key: Option<[u8; 32]>,
+        thumb_nonce: Option<[u8; 12]>,
+        thumb_size: u64,
+    ) -> anyhow::Result<()> {
+        let acc = self.require_account()?;
+        let record = self
+            .db
+            .lock()
+            .unwrap()
+            .get_attachment(attachment_id)?
+            .ok_or_else(|| anyhow::anyhow!("附件不存在"))?;
+        let mut msg = self
+            .db
+            .lock()
+            .unwrap()
+            .get_message(&record.msg_uuid)?
+            .ok_or_else(|| anyhow::anyhow!("消息不存在"))?;
+        let conv = self
+            .db
+            .lock()
+            .unwrap()
+            .get_conversation(&record.conv_id)?
+            .ok_or_else(|| anyhow::anyhow!("会话不存在"))?;
+        let mut payload: ContentPayload = serde_json::from_str(&msg.content_json)?;
+        if let Some(att) = payload.attachment.as_mut() {
+            att.blob_id = blob_id.to_string();
+            att.thumb_blob_id = thumb_blob_id.to_string();
+            if let Some(k) = thumb_key {
+                att.thumb_file_key_hex = hex::encode(k);
+            }
+            if let Some(n) = thumb_nonce {
+                att.thumb_base_nonce_hex = hex::encode(n);
+            }
+            att.thumb_size = thumb_size;
+            att.attachment_id = record.attachment_id.clone();
+        }
+        msg.content_json = serde_json::to_string(&payload)?;
+        self.db
+            .lock()
+            .unwrap()
+            .update_message_content(&record.msg_uuid, &msg.content_json)?;
+
+        let uuid = record.msg_uuid.clone();
+        if conv.conv_type == "group" {
+            self.ensure_my_group_key(&conv.peer_id).await?;
+            let _guard = self.crypto_lock.lock().await;
+            let (wire, sk) = self.seal_group(&acc, &conv.peer_id, &payload)?;
+            let updated = self
+                .db
+                .lock()
+                .unwrap()
+                .load_my_sender_key(&conv.peer_id)?;
+            drop(_guard);
+            let _ = updated;
+            let sent = self
+                .transmit(&uuid, &conv.conv_id, TargetType::Group, &conv.peer_id, sk.epoch, &wire)
+                .await;
+            self.finish_send(&uuid, sent)?;
+        } else {
+            let _guard = self.crypto_lock.lock().await;
+            let (wire, session) = self.seal_direct(&acc, &conv.peer_id, &uuid, &payload).await?;
+            self.db
+                .lock()
+                .unwrap()
+                .save_ratchet_session(&conv.peer_id, &session)?;
+            drop(_guard);
+            let sent = self
+                .transmit(&uuid, &conv.conv_id, TargetType::Direct, &conv.peer_id, 0, &wire)
+                .await;
+            self.finish_send(&uuid, sent)?;
+        }
+        self.emit_message_updated(&uuid);
+        Ok(())
+    }
+
+    async fn run_download(self: Arc<Self>, attachment_id: &str) -> anyhow::Result<()> {
+        let record = self
+            .db
+            .lock()
+            .unwrap()
+            .get_attachment(attachment_id)?
+            .ok_or_else(|| anyhow::anyhow!("附件不存在"))?;
+        if record.is_mine && record.transfer_state != "Active" {
+            return Ok(());
+        }
+        let addr = self.server_addr()?;
+        let cfg = self.tls_cfg();
+        let mut client = HttpsClient::connect(&addr, cfg).await?;
+        self.db
+            .lock()
+            .unwrap()
+            .update_attachment_state(attachment_id, "Active", "")?;
+
+        let safe_name = sanitize_file_name(&record.file_name);
+        let files_dir = self.data_dir.join("files");
+        std::fs::create_dir_all(&files_dir)?;
+        let dest = files_dir.join(format!("{}_{}", &record.attachment_id[..8.min(record.attachment_id.len())], safe_name));
+
+        // Thumbnail first (small).
+        if record.is_image && !record.thumb_blob_id.is_empty() && record.thumb_path.is_empty() {
+            if let (Some(key), Some(nonce)) = (record.thumb_file_key, record.thumb_base_nonce) {
+                let tsize = record.thumb_size;
+                let th = FileCryptoHeader {
+                    file_uuid: derive_file_uuid(&format!("{attachment_id}:thumb")),
+                    file_key: key,
+                    base_nonce: nonce,
+                    chunk_size: UPLOAD_CHUNK_SIZE,
+                    total_size: tsize,
+                };
+                let thumbs_dir = self.data_dir.join("thumbs");
+                std::fs::create_dir_all(&thumbs_dir)?;
+                let tdest = thumbs_dir.join(format!("{}.png", record.attachment_id));
+                let cb = |_: u64, _: &[u8]| TransferDecision::Continue;
+                if let Ok(DownloadOutcome::Completed) = attachments::download_file(
+                    &mut client,
+                    &addr,
+                    &record.thumb_blob_id,
+                    &th,
+                    &tdest,
+                    &[],
+                    &cb,
+                )
+                .await
+                {
+                    self.db.lock().unwrap().update_attachment_paths(
+                        attachment_id,
+                        "",
+                        &tdest.to_string_lossy(),
+                    )?;
+                    self.emit_message_updated(&record.msg_uuid);
+                }
+            }
+        }
+
+        let header = FileCryptoHeader {
+            file_uuid: derive_file_uuid(attachment_id),
+            file_key: record.file_key,
+            base_nonce: record.base_nonce,
+            chunk_size: record.chunk_size,
+            total_size: record.file_size,
+        };
+        let core = self.clone();
+        let aid = attachment_id.to_string();
+        let total = record.file_size;
+        let progress = move |sent: u64, bm: &[u8]| -> TransferDecision {
+            let db = core.db.lock().unwrap();
+            let _ = db.update_attachment_progress(&aid, sent, Some(bm));
+            let state = db
+                .get_attachment(&aid)
+                .ok()
+                .flatten()
+                .map(|a| a.transfer_state)
+                .unwrap_or_else(|| "Active".into());
+            drop(db);
+            core.emit_transfer(&aid, sent, total, "Active", "");
+            match state.as_str() {
+                "Paused" => TransferDecision::Pause,
+                "Cancelled" => TransferDecision::Cancel,
+                _ => TransferDecision::Continue,
+            }
+        };
+        let outcome = attachments::download_file(
+            &mut client,
+            &addr,
+            &record.blob_id,
+            &header,
+            &dest,
+            &record.chunk_bitmap,
+            &progress,
+        )
+        .await?;
+        match outcome {
+            DownloadOutcome::Completed => {
+                if !attachments::verify_sha256(&dest, &record.plaintext_sha256)? {
+                    anyhow::bail!("文件完整性校验失败");
+                }
+                {
+                    let db = self.db.lock().unwrap();
+                    db.update_attachment_paths(attachment_id, &dest.to_string_lossy(), "")?;
+                    db.update_attachment_state(attachment_id, "Completed", "")?;
+                }
+                self.emit_transfer(attachment_id, total, total, "Completed", "");
+                self.emit_message_updated(&record.msg_uuid);
+            }
+            DownloadOutcome::Paused => {
+                let transferred = {
+                    let db = self.db.lock().unwrap();
+                    db.update_attachment_state(attachment_id, "Paused", "")?;
+                    db.get_attachment(attachment_id)
+                        .ok()
+                        .flatten()
+                        .map(|a| a.transferred_bytes)
+                        .unwrap_or(record.transferred_bytes)
+                };
+                self.emit_transfer(attachment_id, transferred, total, "Paused", "");
+            }
+            DownloadOutcome::Cancelled => {
+                let transferred = {
+                    let db = self.db.lock().unwrap();
+                    db.update_attachment_state(attachment_id, "Cancelled", "")?;
+                    db.get_attachment(attachment_id)
+                        .ok()
+                        .flatten()
+                        .map(|a| a.transferred_bytes)
+                        .unwrap_or(record.transferred_bytes)
+                };
+                self.emit_transfer(attachment_id, transferred, total, "Cancelled", "");
+            }
+        }
+        client.close();
+        Ok(())
+    }
+
+    fn emit_transfer(
+        &self,
+        attachment_id: &str,
+        transferred: u64,
+        total: u64,
+        state: &str,
+        error: &str,
+    ) {
+        let msg_uuid = self
+            .db
+            .lock()
+            .unwrap()
+            .get_attachment(attachment_id)
+            .ok()
+            .flatten()
+            .map(|a| a.msg_uuid)
+            .unwrap_or_default();
+        self.emit(ipc::CoreEvent {
+            kind: Some(ipc::core_event::Kind::TransferProgress(
+                ipc::TransferProgressEvent {
+                    attachment_id: attachment_id.to_string(),
+                    msg_uuid,
+                    transferred,
+                    total,
+                    state: state.to_string(),
+                    error: error.to_string(),
+                },
+            )),
+        });
+    }
+
+    pub async fn attachment_action(
+        self: &Arc<Self>,
+        attachment_id: &str,
+        action: &str,
+    ) -> anyhow::Result<()> {
+        let record = self
+            .db
+            .lock()
+            .unwrap()
+            .get_attachment(attachment_id)?
+            .ok_or_else(|| anyhow::anyhow!("附件不存在"))?;
+        match action {
+            "pause" => {
+                self.db
+                    .lock()
+                    .unwrap()
+                    .update_attachment_state(attachment_id, "Paused", "")?;
+                self.emit_transfer(
+                    attachment_id,
+                    record.transferred_bytes,
+                    record.file_size,
+                    "Paused",
+                    "",
+                );
+            }
+            "resume" => {
+                self.db
+                    .lock()
+                    .unwrap()
+                    .update_attachment_state(attachment_id, "Active", "")?;
+                if record.is_mine {
+                    self.spawn_upload(attachment_id);
+                } else {
+                    self.spawn_download(attachment_id);
+                }
+            }
+            "cancel" => {
+                self.db
+                    .lock()
+                    .unwrap()
+                    .update_attachment_state(attachment_id, "Cancelled", "")?;
+                self.emit_transfer(attachment_id, record.transferred_bytes, record.file_size, "Cancelled", "");
+            }
+            "retry" => {
+                self.db
+                    .lock()
+                    .unwrap()
+                    .update_attachment_state(attachment_id, "Active", "")?;
+                if record.is_mine {
+                    self.spawn_upload(attachment_id);
+                } else {
+                    self.spawn_download(attachment_id);
+                }
+            }
+            other => anyhow::bail!("未知的附件操作 {other}"),
+        }
+        Ok(())
+    }
+
+    pub fn save_attachment(&self, attachment_id: &str, target_path: &str) -> anyhow::Result<()> {
+        let rec = self
+            .db
+            .lock()
+            .unwrap()
+            .get_attachment(attachment_id)?
+            .ok_or_else(|| anyhow::anyhow!("附件不存在"))?;
+        if rec.local_path.is_empty() {
+            anyhow::bail!("文件尚未下载完成");
+        }
+        std::fs::copy(&rec.local_path, target_path)?;
+        Ok(())
+    }
+
+    pub fn list_attachments(&self, conv_id: &str) -> anyhow::Result<Vec<ipc::Attachment>> {
+        let list = self
+            .db
+            .lock()
+            .unwrap()
+            .list_attachments(if conv_id.is_empty() { None } else { Some(conv_id) })?;
+        Ok(list.iter().map(attachment_proto).collect())
+    }
+
+    async fn resume_transfers(self: &Arc<Self>) -> anyhow::Result<()> {
+        let list = self.db.lock().unwrap().list_unfinished_attachments()?;
+        for a in list {
+            // Paused and cancelled transfers are explicit user decisions; only
+            // resume transfers that were interrupted while active.
+            if !(a.transfer_state.is_empty()
+                || a.transfer_state == "Active"
+                || a.transfer_state == "Pending")
+            {
+                continue;
+            }
+            if a.is_mine {
+                if a.blob_id.is_empty() {
+                    self.spawn_upload(&a.attachment_id);
+                }
+            } else if a.blob_id.is_empty() {
+                // Remote descriptor not yet available; nothing to resume.
+            } else {
+                self.spawn_download(&a.attachment_id);
+            }
+        }
+        Ok(())
+    }
+
+    // ---- search / settings / backup ------------------------------------
+    pub fn search(&self, query: &str) -> anyhow::Result<ipc::SearchResult> {
+        let q = query.trim();
+        if q.is_empty() {
+            return Ok(ipc::SearchResult::default());
+        }
+        let lower = q.to_lowercase();
+        let contacts: Vec<ipc::Contact> = self
+            .db
+            .lock()
+            .unwrap()
+            .list_contacts()?
+            .into_iter()
+            .filter(|c| {
+                c.user_id.to_lowercase().contains(&lower)
+                    || c.nickname.to_lowercase().contains(&lower)
+                    || c.remark_name.to_lowercase().contains(&lower)
+            })
+            .map(|c| contact_proto(&c, self.is_online(&c.user_id)))
+            .take(20)
+            .collect();
+
+        let groups: Vec<ipc::Conversation> = self
+            .db
+            .lock()
+            .unwrap()
+            .list_group_states()?
+            .into_iter()
+            .filter(|g| g.name.to_lowercase().contains(&lower))
+            .filter_map(|g| {
+                self.db
+                    .lock()
+                    .unwrap()
+                    .get_conversation(&format!("group:{}", g.group_id))
+                    .ok()
+                    .flatten()
+                    .map(|c| self.conversation_proto(&c))
+            })
+            .take(20)
+            .collect();
+
+        let ids = self.db.lock().unwrap().search_message_ids(q, 100)?;
+        let rows = self.db.lock().unwrap().messages_by_local_ids(&ids)?;
+        let messages: Vec<ipc::Message> = rows
+            .iter()
+            .filter_map(|m| self.message_proto(m).ok())
+            .take(100)
+            .collect();
+
+        Ok(ipc::SearchResult {
+            contacts,
+            groups,
+            messages,
+            query: q.to_string(),
+        })
+    }
+
+    pub fn set_settings(
+        &self,
+        theme: Option<&str>,
+        enter_sends: Option<bool>,
+        close_to_tray: Option<bool>,
+        notifications: Option<bool>,
+    ) -> anyhow::Result<ipc::Settings> {
+        {
+            let mut s = self.settings.write().unwrap();
+            if let Some(t) = theme {
+                s.theme = t.to_string();
+                self.db.lock().unwrap().set_setting("theme", t)?;
+            }
+            if let Some(v) = enter_sends {
+                s.enter_sends = v;
+                self.db
+                    .lock()
+                    .unwrap()
+                    .set_setting("enter_sends", if v { "1" } else { "0" })?;
+            }
+            if let Some(v) = close_to_tray {
+                s.close_to_tray = v;
+                self.db
+                    .lock()
+                    .unwrap()
+                    .set_setting("close_to_tray", if v { "1" } else { "0" })?;
+            }
+            if let Some(v) = notifications {
+                s.notifications = v;
+                self.db
+                    .lock()
+                    .unwrap()
+                    .set_setting("notifications", if v { "1" } else { "0" })?;
+            }
+        }
+        Ok(self.settings_proto())
+    }
+
+    pub fn export_backup(&self, passphrase: &str, path: &str) -> anyhow::Result<()> {
+        let acc = self.require_account()?;
+        if passphrase.chars().count() < 8 {
+            anyhow::bail!("备份口令至少 8 位");
+        }
+        let blob = acc.identity.export_encrypted_backup(passphrase)?;
+        let wrapper = serde_json::json!({
+            "v": 1,
+            "user_id": acc.user_id,
+            "nickname": acc.nickname,
+            "blob": hex::encode(blob),
+        });
+        std::fs::write(path, serde_json::to_vec_pretty(&wrapper)?)?;
+        Ok(())
+    }
+
+    pub async fn import_backup(
+        self: &Arc<Self>,
+        path: &str,
+        passphrase: &str,
+    ) -> anyhow::Result<ipc::Account> {
+        let raw = std::fs::read(path)?;
+        let v: serde_json::Value = serde_json::from_slice(&raw)?;
+        let uid = v["user_id"].as_str().unwrap_or_default().to_string();
+        let nickname = v["nickname"].as_str().unwrap_or_default().to_string();
+        let blob = hex::decode(v["blob"].as_str().unwrap_or_default())?;
+        let identity = IdentityKeyPair::import_encrypted_backup(&blob, passphrase)?;
+
+        if let Some((existing, _)) = self.account_summary() {
+            if existing != uid {
+                anyhow::bail!("本机已有账号 {existing}，请先清除后再导入");
+            }
+        }
+        let spk = SignedPreKey::generate(1, &identity);
+        let opks: Vec<OneTimePreKey> = (1..=20).map(OneTimePreKey::generate).collect();
+        {
+            let db = self.db.lock().unwrap();
+            db.save_identity(&uid, &nickname, &identity, &spk, &opks)?;
+        }
+        {
+            let mut acc = self.account.write().unwrap();
+            *acc = Some(Account {
+                user_id: uid.clone(),
+                nickname: nickname.clone(),
+                identity,
+                spk,
+                opks,
+            });
+        }
+        if !self.settings_data().server_addr.is_empty() {
+            let acc = self.require_account()?;
+            let cfg = self.tls_cfg();
+            let _ = net_client::register_http(
+                &self.settings_data().server_addr,
+                cfg,
+                &uid,
+                &nickname,
+                &acc.identity,
+                &acc.spk,
+                &acc.opks,
+            )
+            .await;
+        }
+        let acc = self.require_account()?;
+        Ok(account_proto(&acc, &self.settings_data()))
+    }
+
+    pub fn list_contacts_proto(&self) -> anyhow::Result<Vec<ipc::Contact>> {
+        self.list_contacts()
+    }
+}
+
+// ---- DTO helpers --------------------------------------------------------
+
+fn display_addr(addr: &str) -> String {
+    addr.to_string()
+}
+
+fn normalize_addr(addr: &str) -> String {
+    addr.trim()
+        .trim_start_matches("wss://")
+        .trim_start_matches("https://")
+        .trim_start_matches("http://")
+        .trim_end_matches('/')
+        .to_string()
+}
+
+fn now_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+fn account_proto(acc: &Account, settings: &SettingsData) -> ipc::Account {
+    ipc::Account {
+        user_id: acc.user_id.clone(),
+        nickname: acc.nickname.clone(),
+        server_addr: display_addr(&settings.server_addr),
+        server_name: String::new(),
+    }
+}
+
+fn contact_proto(c: &ContactRecord, online: bool) -> ipc::Contact {
+    ipc::Contact {
+        user_id: c.user_id.clone(),
+        nickname: c.nickname.clone(),
+        remark: c.remark_name.clone(),
+        ik_sign_pub_hex: hex::encode(&c.ik_sign_pub),
+        ik_dh_pub_hex: hex::encode(&c.ik_dh_pub),
+        verified: c.safety_verified,
+        key_changed: c.key_changed_unacked,
+        blocked: c.blocked,
+        online,
+    }
+}
+
+fn attachment_proto(a: &AttachmentRecord) -> ipc::Attachment {
+    ipc::Attachment {
+        attachment_id: a.attachment_id.clone(),
+        msg_uuid: a.msg_uuid.clone(),
+        blob_id: a.blob_id.clone(),
+        file_name: a.file_name.clone(),
+        file_size: a.file_size,
+        mime_type: a.mime_type.clone(),
+        local_path: a.local_path.clone(),
+        thumb_path: a.thumb_path.clone(),
+        transfer_state: a.transfer_state.clone(),
+        transferred_bytes: a.transferred_bytes,
+        total_bytes: a.file_size,
+        width: a.width,
+        height: a.height,
+        is_image: a.is_image,
+        error: a.error.clone(),
+        is_mine: a.is_mine,
+    }
+}
+
+fn build_group_state(
+    acc: &Account,
+    group_id: &str,
+    name: &str,
+    announcement: &str,
+    epoch: u64,
+    members: Vec<GroupMemberEntry>,
+    prev: Option<&GroupState>,
+) -> GroupState {
+    let prev_hash = prev.map(|p| p.state_hash()).unwrap_or([0u8; 32]);
+    let mut state = GroupState {
+        group_id: group_id.to_string(),
+        epoch,
+        name: name.to_string(),
+        announcement: announcement.to_string(),
+        members,
+        prev_state_hash: prev_hash,
+        signer_id: acc.user_id.clone(),
+        signature: Vec::new(),
+    };
+    state.sign_in_place(&acc.identity.sign_secret);
+    state
+}
+
+/// Deterministic 16-byte file id from an attachment id. The AAD binds this
+/// value, so upload and download must derive it identically on both clients.
+fn derive_file_uuid(seed: &str) -> [u8; 16] {
+    let digest = Sha256::digest(seed.as_bytes());
+    let mut out = [0u8; 16];
+    out.copy_from_slice(&digest[..16]);
+    out
+}
+
+fn sanitize_file_name(name: &str) -> String {
+    let cleaned: String = name
+        .chars()
+        .map(|c| match c {
+            '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => '_',
+            c if (c as u32) < 0x20 => '_',
+            c => c,
+        })
+        .collect();
+    let trimmed = cleaned.trim().trim_matches('.');
+    if trimmed.is_empty() {
+        "file".to_string()
+    } else if trimmed.chars().count() > 120 {
+        trimmed.chars().take(120).collect()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+fn debug_key_dist_failure(peer: &str, err: &anyhow::Error) {
+    tracing::debug!(peer = %peer, error = %err, "sender key distribution failed");
+}
+
+fn hash_login_password(password: &str, salt: &[u8]) -> String {
+    // Iterated SHA-256 is deliberately simple and dependency-free. It protects
+    // the local login gate; message keys remain protected by the E2EE vault.
+    let mut digest = Sha256::new();
+    digest.update(b"LanWeChat-local-login-v1");
+    digest.update(salt);
+    digest.update(password.as_bytes());
+    let mut out = digest.finalize().to_vec();
+    for _ in 0..80_000 {
+        let mut round = Sha256::new();
+        round.update(&out);
+        round.update(salt);
+        out = round.finalize().to_vec();
+    }
+    hex::encode(out)
+}
+
+fn store_login_password(db: &LocalDb, password: &str) -> anyhow::Result<()> {
+    let mut salt = [0u8; 16];
+    OsRng.fill_bytes(&mut salt);
+    let salt_hex = hex::encode(salt);
+    let hash = hash_login_password(password, &salt);
+    db.set_setting("login_password_salt", &salt_hex)?;
+    db.set_setting("login_password_hash", &hash)?;
+    Ok(())
+}
+
+fn verify_login_password(salt_hex: &str, expected_hash: &str, password: &str) -> bool {
+    let Ok(salt) = hex::decode(salt_hex) else {
+        return false;
+    };
+    let candidate = hash_login_password(password, &salt);
+    if candidate.len() != expected_hash.len() {
+        return false;
+    }
+    candidate
+        .bytes()
+        .zip(expected_hash.bytes())
+        .fold(0u8, |acc, (a, b)| acc | (a ^ b))
+        == 0
+}

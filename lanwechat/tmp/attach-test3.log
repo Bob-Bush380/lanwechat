@@ -1,0 +1,128 @@
+   Compiling core-daemon v0.1.0 (D:\Users\HonorLiao\Desktop\rust-wechat\crates\core-daemon)
+warning: use of deprecated function `rustls::crypto::ring::default_provider`: no support for post-quantum algorithms
+  --> crates\relay-server\src\tls.rs:49:35
+   |
+49 |     let _ = rustls::crypto::ring::default_provider().install_default();
+   |                                   ^^^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(deprecated)]` on by default
+
+warning: `relay-server` (lib) generated 1 warning
+warning: unused import: `rand::rngs::OsRng`
+  --> crates\core-daemon\src\app_core.rs:17:5
+   |
+17 | use rand::rngs::OsRng;
+   |     ^^^^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused import: `rand::RngCore`
+  --> crates\core-daemon\src\app_core.rs:18:5
+   |
+18 | use rand::RngCore;
+   |     ^^^^^^^^^^^^^
+
+warning: unused import: `hyper::body::Incoming`
+ --> crates\core-daemon\src\net_client.rs:9:5
+  |
+9 | use hyper::body::Incoming;
+  |     ^^^^^^^^^^^^^^^^^^^^^
+
+warning: use of deprecated function `rustls::crypto::ring::default_provider`: no support for post-quantum algorithms
+  --> crates\core-daemon\src\net_client.rs:93:35
+   |
+93 |     let _ = rustls::crypto::ring::default_provider().install_default();
+   |                                   ^^^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(deprecated)]` on by default
+
+warning: variable does not need to be mutable
+   --> crates\core-daemon\src\vault.rs:174:9
+    |
+174 |     let mut in_blob = CRYPT_INTEGER_BLOB {
+    |         ----^^^^^^^
+    |         |
+    |         help: remove this `mut`
+    |
+    = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: variable does not need to be mutable
+   --> crates\core-daemon\src\vault.rs:178:9
+    |
+178 |     let mut entropy_blob = CRYPT_INTEGER_BLOB {
+    |         ----^^^^^^^^^^^^
+    |         |
+    |         help: remove this `mut`
+
+warning: variable does not need to be mutable
+   --> crates\core-daemon\src\vault.rs:217:9
+    |
+217 |     let mut in_blob = CRYPT_INTEGER_BLOB {
+    |         ----^^^^^^^
+    |         |
+    |         help: remove this `mut`
+
+warning: variable does not need to be mutable
+   --> crates\core-daemon\src\vault.rs:221:9
+    |
+221 |     let mut entropy_blob = CRYPT_INTEGER_BLOB {
+    |         ----^^^^^^^^^^^^
+    |         |
+    |         help: remove this `mut`
+
+warning: field `tasks` is never read
+   --> crates\core-daemon\src\app_core.rs:132:5
+    |
+122 | pub struct AppCore {
+    |            ------- field in this struct
+...
+132 |     tasks: AsyncMutex<HashMap<String, JoinHandle<()>>>,
+    |     ^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `core-daemon` (lib) generated 9 warnings (run `cargo fix --lib -p core-daemon` to apply 7 suggestions)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 13.27s
+     Running tests\two_clients.rs (target\debug\deps\two_clients-fca712dad389b58c.exe)
+
+running 1 test
+CHECKPOINT send_attachment returned
+CHECKPOINT upload poll 300ns
+CHECKPOINT alice attachment state=Pending progress=0
+[2m2026-12-10T10:15:20.563293Z[0m [34mDEBUG[0m [2mcore_daemon::app_core[0m[2m:[0m upload crypto header [3mattachment[0m[2m=[0mfcd2f329-8d60-4b19-9949-aeff6e9d99a3 [3muuid[0m[2m=[0mb66fa83499478602c22bd5ebfe4ee02f [3mkey[0m[2m=[0m6e3f9f16 [3mnonce[0m[2m=[0m881f55c5ff776d3d8d18b343 [3mtotal[0m[2m=[0m2500000 [3mchunk[0m[2m=[0m1048576
+CHECKPOINT upload poll 209.3401ms
+CHECKPOINT alice attachment state=Active progress=0
+[2m2026-12-10T10:15:20.774287Z[0m [34mDEBUG[0m [2mcore_daemon::attachments[0m[2m:[0m chunk ciphertext sealed [3midx[0m[2m=[0m0 [3mprefix[0m[2m=[0mf637224c200cb316 [3mlen[0m[2m=[0m1048592
+[2m2026-12-10T10:15:20.774335Z[0m [34mDEBUG[0m [2mcore_daemon::attachments[0m[2m:[0m uploading chunk [3midx[0m[2m=[0m0 [3mbytes[0m[2m=[0m1048592
+[2m2026-12-10T10:15:20.781195Z[0m [34mDEBUG[0m [2mcore_daemon::attachments[0m[2m:[0m chunk upload response [3midx[0m[2m=[0m0 [3mstatus[0m[2m=[0m204 No Content
+CHECKPOINT upload poll 426.2209ms
+CHECKPOINT alice attachment state=Active progress=1048592
+[2m2026-12-10T10:15:20.992412Z[0m [34mDEBUG[0m [2mcore_daemon::attachments[0m[2m:[0m chunk ciphertext sealed [3midx[0m[2m=[0m1 [3mprefix[0m[2m=[0m44f1bd74cad393c0 [3mlen[0m[2m=[0m1048592
+[2m2026-12-10T10:15:20.992453Z[0m [34mDEBUG[0m [2mcore_daemon::attachments[0m[2m:[0m uploading chunk [3midx[0m[2m=[0m1 [3mbytes[0m[2m=[0m1048592
+[2m2026-12-10T10:15:20.997890Z[0m [34mDEBUG[0m [2mcore_daemon::attachments[0m[2m:[0m chunk upload response [3midx[0m[2m=[0m1 [3mstatus[0m[2m=[0m204 No Content
+[2m2026-12-10T10:15:21.079147Z[0m [34mDEBUG[0m [2mcore_daemon::attachments[0m[2m:[0m chunk ciphertext sealed [3midx[0m[2m=[0m2 [3mprefix[0m[2m=[0m05133d8ab7e9b2d1 [3mlen[0m[2m=[0m402864
+[2m2026-12-10T10:15:21.079190Z[0m [34mDEBUG[0m [2mcore_daemon::attachments[0m[2m:[0m uploading chunk [3midx[0m[2m=[0m2 [3mbytes[0m[2m=[0m402864
+[2m2026-12-10T10:15:21.084140Z[0m [34mDEBUG[0m [2mcore_daemon::attachments[0m[2m:[0m chunk upload response [3midx[0m[2m=[0m2 [3mstatus[0m[2m=[0m204 No Content
+[2m2026-12-10T10:15:21.085958Z[0m [34mDEBUG[0m [2mcore_daemon::attachments[0m[2m:[0m requesting blob complete
+[2m2026-12-10T10:15:21.093012Z[0m [34mDEBUG[0m [2mcore_daemon::attachments[0m[2m:[0m blob complete response [3mstatus[0m[2m=[0m200 OK
+[2m2026-12-10T10:15:21.093204Z[0m [34mDEBUG[0m [2mcore_daemon::app_core[0m[2m:[0m attachment upload finished [3moutcome[0m[2m=[0mCompleted { blob_id: "dff3715f-67af-407e-9a67-24285ef5bbd2", upload_id: "dff3715f-67af-407e-9a67-24285ef5bbd2" }
+[2m2026-12-10T10:15:21.095299Z[0m [34mDEBUG[0m [2mcore_daemon::app_core[0m[2m:[0m sending attachment descriptor message
+[2m2026-12-10T10:15:21.146574Z[0m [34mDEBUG[0m [2mcore_daemon::app_core[0m[2m:[0m download crypto header [3mattachment[0m[2m=[0mfcd2f329-8d60-4b19-9949-aeff6e9d99a3 [3muuid[0m[2m=[0mb66fa83499478602c22bd5ebfe4ee02f [3mkey[0m[2m=[0m6e3f9f16 [3mnonce[0m[2m=[0m881f55c5ff776d3d8d18b343 [3mtotal[0m[2m=[0m2500000 [3mchunk[0m[2m=[0m1048576
+[2m2026-12-10T10:15:21.164461Z[0m [34mDEBUG[0m [2mcore_daemon::attachments[0m[2m:[0m chunk ciphertext received [3midx[0m[2m=[0m0 [3mprefix[0m[2m=[0mf637224c200cb316 [3mlen[0m[2m=[0m1048592
+CHECKPOINT upload poll 629.0263ms
+CHECKPOINT alice attachment state=Completed progress=2500000
+[2m2026-12-10T10:15:21.198762Z[0m [33m WARN[0m [2mcore_daemon::app_core[0m[2m:[0m download failed [3merror[0m[2m=[0mdecryption authentication failed [3mattachment[0m[2m=[0mfcd2f329-8d60-4b19-9949-aeff6e9d99a3
+
+thread 'chunked_attachment_roundtrip_and_relay_blindness' (16264) panicked at crates\core-daemon\tests\two_clients.rs:335:24:
+bob download did not complete
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test chunked_attachment_roundtrip_and_relay_blindness ... FAILED
+
+failures:
+
+failures:
+    chunked_attachment_roundtrip_and_relay_blindness
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 2 filtered out; finished in 41.29s
+
+error: test failed, to rerun pass `-p core-daemon --test two_clients`

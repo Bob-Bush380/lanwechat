@@ -1,0 +1,160 @@
+syntax = "proto3";
+
+package lanwechat.relay;
+
+enum TargetType {
+  TARGET_TYPE_UNSPECIFIED = 0;
+  TARGET_TYPE_DIRECT = 1;
+  TARGET_TYPE_GROUP = 2;
+}
+
+message ServerEnvelope {
+  uint64 seq_id = 1;
+  oneof payload {
+    AuthChallenge auth_challenge = 2;
+    AuthResponse auth_response = 3;
+    AuthResult auth_result = 4;
+    PreKeyUpload prekey_upload = 5;
+    PreKeyFetchReq prekey_fetch_req = 6;
+    PreKeyFetchResp prekey_fetch_resp = 7;
+    SendCipherMessage send_cipher_message = 8;
+    DeliverCipherMessage deliver_cipher_message = 9;
+    DeliveryAck delivery_ack = 10;
+    GroupStateSync group_state_sync = 11;
+    RevokeSignal revoke_signal = 12;
+    GroupStateFetchReq group_state_fetch_req = 13;
+    GroupStateFetchResp group_state_fetch_resp = 14;
+    ListGroupsReq list_groups_req = 15;
+    ListGroupsResp list_groups_resp = 16;
+    PresenceQueryReq presence_query_req = 17;
+    PresenceQueryResp presence_query_resp = 18;
+    ContactGroupSnapshot contact_groups = 19;
+  }
+}
+
+message AuthChallenge {
+  bytes nonce = 1;
+  int64 server_timestamp_ms = 2;
+  string server_fingerprint = 3;
+}
+
+message AuthResponse {
+  string user_id = 1;
+  uint32 device_id = 2;
+  bytes signature = 3;
+}
+
+message AuthResult {
+  bool ok = 1;
+  string session_token = 2;
+  string error_message = 3;
+}
+
+message OneTimePreKey {
+  uint32 opk_id = 1;
+  bytes opk_pub = 2;
+}
+
+message PreKeyUpload {
+  bytes ik_sign_pub = 1;
+  bytes ik_dh_pub = 2;
+  bytes identity_binding_sig = 3;
+  uint32 spk_id = 4;
+  bytes spk_pub = 5;
+  bytes spk_sig = 6;
+  repeated OneTimePreKey one_time_prekeys = 7;
+}
+
+message PreKeyFetchReq {
+  string target_user_id = 1;
+}
+
+message PreKeyFetchResp {
+  bool found = 1;
+  string target_user_id = 2;
+  bytes ik_sign_pub = 3;
+  bytes ik_dh_pub = 4;
+  bytes identity_binding_sig = 5;
+  uint32 spk_id = 6;
+  bytes spk_pub = 7;
+  bytes spk_sig = 8;
+  bool has_opk = 9;
+  uint32 opk_id = 10;
+  bytes opk_pub = 11;
+}
+
+message SendCipherMessage {
+  string msg_uuid = 1;
+  TargetType target_type = 2;
+  string target_id = 3;
+  uint64 group_epoch = 4;
+  bytes ciphertext_payload = 5;
+  int64 sender_timestamp_ms = 6;
+}
+
+message DeliverCipherMessage {
+  uint64 offline_id = 1;
+  string msg_uuid = 2;
+  TargetType target_type = 3;
+  string sender_id = 4;
+  string target_id = 5;
+  uint64 group_epoch = 6;
+  bytes ciphertext_payload = 7;
+  int64 sender_timestamp_ms = 8;
+}
+
+message DeliveryAck {
+  repeated string msg_uuids = 1;
+}
+
+message GroupStateSync {
+  string group_id = 1;
+  uint64 epoch = 2;
+  bytes signed_state_blob = 3;
+}
+
+message GroupStateFetchReq {
+  string group_id = 1;
+}
+
+message GroupStateFetchResp {
+  bool found = 1;
+  string group_id = 2;
+  uint64 epoch = 3;
+  bytes signed_state_blob = 4;
+  repeated bytes chain = 5;
+}
+
+message ListGroupsReq {}
+
+message ListGroupsResp {
+  repeated string group_ids = 1;
+}
+
+message PresenceQueryReq {
+  repeated string user_ids = 1;
+}
+
+message PresenceQueryResp {
+  repeated string online_user_ids = 1;
+}
+
+message ContactGroup {
+  string group_id = 1;
+  string name = 2;
+  repeated string member_ids = 3;
+}
+
+message ContactGroupSnapshot {
+  repeated ContactGroup groups = 1;
+  string updated_by = 2;
+  int64 updated_at_ms = 3;
+}
+
+message RevokeSignal {
+  string msg_uuid = 1;
+  TargetType target_type = 2;
+  string target_id = 3;
+  bytes sender_signature = 4;
+  int64 revoked_at_ms = 5;
+}

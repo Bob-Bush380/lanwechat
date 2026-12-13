@@ -1,0 +1,24 @@
+[Unit]
+Description=LAN WECHAT blind relay server
+Documentation=file:///usr/share/doc/lanwechat/README.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=lanwechat
+Group=lanwechat
+StateDirectory=lanwechat
+WorkingDirectory=/var/lib/lanwechat
+ExecStart=/usr/local/bin/wechat-server --bind 0.0.0.0:8443 --data-dir /var/lib/lanwechat --name LAN-WECHAT
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/lanwechat
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target

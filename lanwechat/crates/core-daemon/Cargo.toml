@@ -1,0 +1,50 @@
+[package]
+name = "core-daemon"
+version.workspace = true
+edition.workspace = true
+
+[features]
+default = []
+# Enable full-page SQLCipher in CI/Linux/vcpkg environments where OpenSSL/Perl/NASM are installed
+sqlcipher = ["rusqlite/bundled-sqlcipher-vendored-openssl"]
+
+[dependencies]
+shared-proto = { path = "../shared-proto" }
+crypto-e2ee = { path = "../crypto-e2ee" }
+tokio.workspace = true
+tokio-rustls = "0.26"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+tokio-tungstenite = { version = "0.29", features = ["rustls-tls-webpki-roots"] }
+futures-util = "0.3"
+http = "1"
+hyper = { version = "1", features = ["client", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+http-body-util = "0.1"
+rusqlite = { version = "0.32", features = ["bundled"] }
+mdns-sd = "0.13"
+chacha20poly1305.workspace = true
+sha2.workspace = true
+hmac.workspace = true
+hkdf.workspace = true
+hex.workspace = true
+rand.workspace = true
+zeroize.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+bytes.workspace = true
+prost.workspace = true
+uuid.workspace = true
+anyhow.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Security_Cryptography",
+] }
+
+[dev-dependencies]
+relay-server = { path = "../relay-server" }
+tempfile = "3"

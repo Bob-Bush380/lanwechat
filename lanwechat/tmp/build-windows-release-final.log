@@ -1,0 +1,131 @@
+warning: unused import: `rand::rngs::OsRng`
+  --> crates\core-daemon\src\app_core.rs:17:5
+   |
+17 | use rand::rngs::OsRng;
+   |     ^^^^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused import: `rand::RngCore`
+  --> crates\core-daemon\src\app_core.rs:18:5
+   |
+18 | use rand::RngCore;
+   |     ^^^^^^^^^^^^^
+
+warning: unused import: `hyper::body::Incoming`
+ --> crates\core-daemon\src\net_client.rs:9:5
+  |
+9 | use hyper::body::Incoming;
+  |     ^^^^^^^^^^^^^^^^^^^^^
+
+warning: use of deprecated function `rustls::crypto::ring::default_provider`: no support for post-quantum algorithms
+  --> crates\core-daemon\src\net_client.rs:93:35
+   |
+93 |     let _ = rustls::crypto::ring::default_provider().install_default();
+   |                                   ^^^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(deprecated)]` on by default
+
+warning: variable does not need to be mutable
+   --> crates\core-daemon\src\vault.rs:174:9
+    |
+174 |     let mut in_blob = CRYPT_INTEGER_BLOB {
+    |         ----^^^^^^^
+    |         |
+    |         help: remove this `mut`
+    |
+    = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: variable does not need to be mutable
+   --> crates\core-daemon\src\vault.rs:178:9
+    |
+178 |     let mut entropy_blob = CRYPT_INTEGER_BLOB {
+    |         ----^^^^^^^^^^^^
+    |         |
+    |         help: remove this `mut`
+
+warning: variable does not need to be mutable
+   --> crates\core-daemon\src\vault.rs:217:9
+    |
+217 |     let mut in_blob = CRYPT_INTEGER_BLOB {
+    |         ----^^^^^^^
+    |         |
+    |         help: remove this `mut`
+
+warning: variable does not need to be mutable
+   --> crates\core-daemon\src\vault.rs:221:9
+    |
+221 |     let mut entropy_blob = CRYPT_INTEGER_BLOB {
+    |         ----^^^^^^^^^^^^
+    |         |
+    |         help: remove this `mut`
+
+warning: field `tasks` is never read
+   --> crates\core-daemon\src\app_core.rs:134:5
+    |
+123 | pub struct AppCore {
+    |            ------- field in this struct
+...
+134 |     tasks: AsyncMutex<HashMap<String, JoinHandle<()>>>,
+    |     ^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `core-daemon` (lib) generated 9 warnings (run `cargo fix --lib -p core-daemon` to apply 7 suggestions)
+warning: use of deprecated function `rustls::crypto::ring::default_provider`: no support for post-quantum algorithms
+  --> crates\relay-server\src\tls.rs:49:35
+   |
+49 |     let _ = rustls::crypto::ring::default_provider().install_default();
+   |                                   ^^^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(deprecated)]` on by default
+
+warning: `relay-server` (lib) generated 1 warning
+    Finished `release` profile [optimized] target(s) in 5.99s
+适用于 .NET Framework MSBuild 版本 18.4.0+6e61e96ac
+
+  1>Automatic MOC and UIC for target wechat-ui
+  chat_widgets.cpp
+  main_window.cpp
+  正在生成代码...
+  wechat-ui.vcxproj -> D:\Users\HonorLiao\Desktop\rust-wechat\client-qt\build-release\Release\wechat-ui.exe
+D:\Users\HonorLiao\Desktop\rust-wechat\dist\LanWeChat\wechat-ui.exe 64 bit, release executable
+Adding in plugin type generic for module: Qt6Gui
+Adding in plugin type iconengines for module: Qt6Gui
+Adding Qt6Svg for qsvgicon.dll from plugin type: iconengines
+Adding in plugin type imageformats for module: Qt6Gui
+Adding in plugin type networkinformation for module: Qt6Network
+Adding in plugin type platforms for module: Qt6Gui
+Adding in plugin type styles for module: Qt6Widgets
+Adding in plugin type tls for module: Qt6Network
+Skipping plugin qopensslbackend.dll. Use -force-openssl or specify -openssl-root if you want to use it.
+Direct dependencies: Qt6Core Qt6Gui Qt6Network Qt6Widgets
+All dependencies   : Qt6Core Qt6Gui Qt6Network Qt6Widgets
+To be deployed     : Qt6Core Qt6Gui Qt6Network Qt6Svg Qt6Widgets
+Warning: Cannot find any version of the dxcompiler.dll and dxil.dll.
+Warning: Cannot find Visual Studio installation directory, VCINSTALLDIR is not set.
+Updating Qt6Core.dll.
+Updating Qt6Gui.dll.
+Updating Qt6Network.dll.
+Updating Qt6Svg.dll.
+Updating Qt6Widgets.dll.
+Updating opengl32sw.dll.
+Updating D3Dcompiler_47.dll.
+Creating directory D:/Users/HonorLiao/Desktop/rust-wechat/dist/LanWeChat/generic.
+Updating qtuiotouchplugin.dll.
+Creating directory D:/Users/HonorLiao/Desktop/rust-wechat/dist/LanWeChat/iconengines.
+Updating qsvgicon.dll.
+Creating directory D:/Users/HonorLiao/Desktop/rust-wechat/dist/LanWeChat/imageformats.
+Updating qgif.dll.
+Updating qico.dll.
+Updating qjpeg.dll.
+Updating qsvg.dll.
+Creating directory D:/Users/HonorLiao/Desktop/rust-wechat/dist/LanWeChat/networkinformation.
+Updating qnetworklistmanager.dll.
+Creating directory D:/Users/HonorLiao/Desktop/rust-wechat/dist/LanWeChat/platforms.
+Updating qwindows.dll.
+Creating directory D:/Users/HonorLiao/Desktop/rust-wechat/dist/LanWeChat/styles.
+Updating qmodernwindowsstyle.dll.
+Creating directory D:/Users/HonorLiao/Desktop/rust-wechat/dist/LanWeChat/tls.
+Updating qcertonlybackend.dll.
+Updating qschannelbackend.dll.
