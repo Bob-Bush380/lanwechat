@@ -90,7 +90,9 @@ $env:LANWECHAT_IPC_ENDPOINT = "\\.\pipe\lanwechat-core-bob"
 - `dist\LanWeChat-Server\`：`wechat-server.exe`、启动命令和 `server-data\`，不含 Qt；
 - `dist\LanWeChat-Client-0.1.0-windows-x64.zip`；
 - `dist\LanWeChat-Server-0.1.0-windows-x64.zip`（不包含 `server-data`）；
-- 安装 Inno Setup 6 后自动生成客户端安装包 `dist\LanWeChat-Client-Setup-0.1.0-x64.exe`。
+- 安装 Inno Setup 6 后自动生成客户端安装包 `dist\LinXi-Setup-0.1.0-x64.exe`（`PrivilegesRequired=lowest`，按用户安装，不需要管理员）。
+
+  Inno Setup 官方安装包不自带简体中文语言文件，首次编译前需把 `ChineseSimplified.isl` 放到 `<Inno Setup 6>\Languages\`（可用 `winget install JRSoftware.InnoSetup` 安装后补文件）。
 
 服务端目录内置启动脚本：
 

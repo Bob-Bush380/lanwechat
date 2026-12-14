@@ -351,12 +351,13 @@ async fn handle_app_request(core: &Arc<AppCore>, req: ipc::AppRequest) -> ipc::A
         }
         Op::SetServer(s) => wrap!(core.set_server_auto(&s.addr, &s.fingerprint).await, empty),
         Op::RegisterAccount(r) => wrap!(
-            core.register_account(
+            core.register_account_with_avatar(
                 &r.user_id,
                 &r.nickname,
                 &r.server_addr,
                 &r.server_fingerprint,
-                &r.password
+                &r.password,
+                &r.avatar
             )
                 .await,
             |v| R::Account(v)
@@ -464,6 +465,10 @@ async fn handle_app_request(core: &Arc<AppCore>, req: ipc::AppRequest) -> ipc::A
         Op::SaveContactGroups(s) => wrap!(
             core.save_contact_groups(s.groups).await,
             |v| R::ContactGroups(v)
+        ),
+        Op::UpdateProfile(p) => wrap!(
+            core.update_profile(&p.nickname, &p.avatar).await,
+            |v| R::Account(v)
         ),
     }
 }

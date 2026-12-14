@@ -1,20 +1,24 @@
 #include "ui_common.hpp"
 
-#include <QDir>
 #include <QAction>
+#include <QBuffer>
+#include <QCryptographicHash>
+#include <QDir>
 #include <QFileInfo>
-#include <QMenu>
-#include <QPushButton>
-#include <QWidgetAction>
-#include <QPolygonF>
 #include <QFont>
 #include <QFontMetrics>
+#include <QHash>
 #include <QLinearGradient>
+#include <QMenu>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
+#include <QPixmapCache>
+#include <QPolygonF>
+#include <QPushButton>
 #include <QRegularExpression>
 #include <QStringList>
+#include <QWidgetAction>
 #include <QtMath>
 #include <cmath>
 
@@ -189,6 +193,9 @@ QToolButton#WinCloseBtn:hover { background: #E81123; }
 QToolButton#CloseButton:hover { background: #E81123; }
 QToolButton#SessionPlus { background: %10; border: none; border-radius: 6px; padding: 0px; }
 QToolButton#SessionPlus:hover { background: %17; }
+QToolButton#AvatarPresetBtn { background: %10; border: 2px solid transparent; border-radius: 10px; padding: 2px; }
+QToolButton#AvatarPresetBtn:hover { border-color: %14; background: %11; }
+QToolButton#AvatarPresetBtn:checked { border-color: %9; background: %8; }
 
 QListView { background: transparent; border: none; outline: none; }
 QListView#SessionList::item { border: none; }
@@ -909,8 +916,150 @@ QString initialsFor(const QString& name) {
     return t.left(1).toUpper();
 }
 
+static QHash<QString, QString>& avatarRegistry() {
+    static QHash<QString, QString> reg;
+    return reg;
+}
+
+const QVector<PresetAvatar>& presetAvatars() {
+    static const QVector<PresetAvatar> kPresets = {
+        {QStringLiteral("preset:01"), QStringLiteral("碧海蓝鲸"), QStringLiteral(":/avatars/avatar_01.png")},
+        {QStringLiteral("preset:02"), QStringLiteral("绯红晴空"), QStringLiteral(":/avatars/avatar_02.png")},
+        {QStringLiteral("preset:03"), QStringLiteral("森屿青松"), QStringLiteral(":/avatars/avatar_03.png")},
+        {QStringLiteral("preset:04"), QStringLiteral("琥珀暖阳"), QStringLiteral(":/avatars/avatar_04.png")},
+        {QStringLiteral("preset:05"), QStringLiteral("暮紫星云"), QStringLiteral(":/avatars/avatar_05.png")},
+        {QStringLiteral("preset:06"), QStringLiteral("薄荷微风"), QStringLiteral(":/avatars/avatar_06.png")},
+        {QStringLiteral("preset:07"), QStringLiteral("珊瑚海湾"), QStringLiteral(":/avatars/avatar_07.png")},
+        {QStringLiteral("preset:08"), QStringLiteral("极光靛蓝"), QStringLiteral(":/avatars/avatar_08.png")},
+        {QStringLiteral("preset:09"), QStringLiteral("松石几何"), QStringLiteral(":/avatars/avatar_09.png")},
+        {QStringLiteral("preset:10"), QStringLiteral("蜜桃日落"), QStringLiteral(":/avatars/avatar_10.png")},
+        {QStringLiteral("preset:11"), QStringLiteral("雪岭冷灰"), QStringLiteral(":/avatars/avatar_11.png")},
+        {QStringLiteral("preset:12"), QStringLiteral("金橘秋叶"), QStringLiteral(":/avatars/avatar_12.png")},
+        {QStringLiteral("preset:13"), QStringLiteral("绀青夜航"), QStringLiteral(":/avatars/avatar_13.png")},
+        {QStringLiteral("preset:14"), QStringLiteral("樱粉云朵"), QStringLiteral(":/avatars/avatar_14.png")},
+        {QStringLiteral("preset:15"), QStringLiteral("翡翠山峦"), QStringLiteral(":/avatars/avatar_15.png")},
+        {QStringLiteral("preset:16"), QStringLiteral("云端白鹤"), QStringLiteral(":/avatars/avatar_16.png")},
+    };
+    return kPresets;
+}
+
+void setAvatarForId(const QString& id, const QString& avatarSpec) {
+    const QString key = id.trimmed();
+    if (key.isEmpty()) return;
+    if (avatarSpec.trimmed().isEmpty()) {
+        avatarRegistry().remove(key);
+    } else {
+        avatarRegistry().insert(key, avatarSpec.trimmed());
+    }
+}
+
+QString avatarForId(const QString& id) {
+    return avatarRegistry().value(id.trimmed());
+}
+
+static QPixmap loadRawAvatarSpec(const QString& spec) {
+    const QString s = spec.trimmed();
+    if (s.isEmpty()) return {};
+    if (s.startsWith(QStringLiteral("preset:"))) {
+        for (const auto& p : presetAvatars()) {
+            if (p.id == s) {
+                QPixmap pm(p.resourcePath);
+                if (!pm.isNull()) return pm;
+            }
+        }
+        return {};
+    }
+    if (s.startsWith(QStringLiteral("data:image/"), Qt::CaseInsensitive)) {
+        const int comma = s.indexOf(QLatin1Char(','));
+        if (comma > 0) {
+            const QByteArray b64 = QByteArray::fromBase64(s.mid(comma + 1).toLatin1());
+            QImage img;
+            if (img.loadFromData(b64)) {
+                return QPixmap::fromImage(img);
+            }
+        }
+        return {};
+    }
+    if (QFileInfo::exists(s)) {
+        QPixmap pm(s);
+        if (!pm.isNull()) return pm;
+    }
+    return {};
+}
+
+QPixmap avatarPixmapForSpec(const QString& avatarSpec, int size) {
+    const QString spec = avatarSpec.trimmed();
+    if (spec.isEmpty() || size <= 0) return {};
+    const QByteArray digest =
+        QCryptographicHash::hash(spec.toUtf8(), QCryptographicHash::Sha1).toHex();
+    const QString cacheKey = QStringLiteral("av:%1:%2").arg(QString::fromLatin1(digest)).arg(size);
+    QPixmap cached;
+    if (QPixmapCache::find(cacheKey, &cached)) return cached;
+
+    QPixmap src = loadRawAvatarSpec(spec);
+    if (src.isNull()) return {};
+
+    QPixmap scaled = src.scaled(size, size, Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation);
+    const int cx = qMax(0, (scaled.width() - size) / 2);
+    const int cy = qMax(0, (scaled.height() - size) / 2);
+    QPixmap cropped = scaled.copy(cx, cy, size, size);
+
+    QPixmap out(size, size);
+    out.fill(Qt::transparent);
+    QPainter p(&out);
+    p.setRenderHint(QPainter::Antialiasing, true);
+    QPainterPath clip;
+    clip.addRoundedRect(QRectF(0, 0, size, size), size * 0.15, size * 0.15);
+    p.setClipPath(clip);
+    p.drawPixmap(0, 0, cropped);
+    QPixmapCache::insert(cacheKey, out);
+    return out;
+}
+
+QString encodeAvatarImage(const QImage& image) {
+    if (image.isNull()) return {};
+    const int edge = qMin(image.width(), image.height());
+    const int x = (image.width() - edge) / 2;
+    const int y = (image.height() - edge) / 2;
+    QImage square = image.copy(x, y, edge, edge)
+                        .scaled(128, 128, Qt::IgnoreAspectRatio, Qt::SmoothTransformation)
+                        .convertToFormat(QImage::Format_RGBA8888);
+
+    QByteArray pngBytes;
+    {
+        QBuffer buf(&pngBytes);
+        buf.open(QIODevice::WriteOnly);
+        square.save(&buf, "PNG");
+    }
+    if (!pngBytes.isEmpty()) {
+        const QString pngUri =
+            QStringLiteral("data:image/png;base64,") + QString::fromLatin1(pngBytes.toBase64());
+        if (pngUri.toUtf8().size() <= 96 * 1024) return pngUri;
+    }
+
+    for (int quality : {88, 76, 62}) {
+        QByteArray jpgBytes;
+        QBuffer buf(&jpgBytes);
+        buf.open(QIODevice::WriteOnly);
+        square.convertToFormat(QImage::Format_RGB888).save(&buf, "JPEG", quality);
+        const QString jpgUri =
+            QStringLiteral("data:image/jpeg;base64,") + QString::fromLatin1(jpgBytes.toBase64());
+        if (jpgUri.toUtf8().size() <= 96 * 1024) return jpgUri;
+    }
+    return {};
+}
+
 static void paintAvatarPixmap(QPainter& p, const QRectF& r, const QString& id,
                               const QString& name) {
+    const QString spec = avatarForId(id);
+    if (!spec.isEmpty()) {
+        const int edge = qMax(1, qRound(qMax(r.width(), r.height())));
+        const QPixmap av = avatarPixmapForSpec(spec, edge);
+        if (!av.isNull()) {
+            p.drawPixmap(r.topLeft(), av);
+            return;
+        }
+    }
     const QColor base = colorForId(id);
     QLinearGradient g(r.topLeft(), r.bottomRight());
     g.setColorAt(0, base.lighter(118));
@@ -1000,6 +1149,21 @@ void AvatarWidget::setIdentity(const QString& id, const QString& name) {
     name_ = name;
     members_.clear();
     image_ = QPixmap();
+    hasSpecOverride_ = false;
+    specOverride_.clear();
+    update();
+}
+
+void AvatarWidget::setAvatarSpec(const QString& spec) {
+    specOverride_ = spec.trimmed();
+    hasSpecOverride_ = true;
+    image_ = QPixmap();
+    update();
+}
+
+void AvatarWidget::clearAvatarSpecOverride() {
+    hasSpecOverride_ = false;
+    specOverride_.clear();
     update();
 }
 
@@ -1013,6 +1177,8 @@ void AvatarWidget::setGroup(const QStringList& memberIds) {
     id_.clear();
     name_.clear();
     image_ = QPixmap();
+    hasSpecOverride_ = false;
+    specOverride_.clear();
     update();
 }
 
@@ -1033,6 +1199,28 @@ void AvatarWidget::paintEvent(QPaintEvent*) {
                                           Qt::SmoothTransformation));
     } else if (!members_.isEmpty()) {
         p.drawPixmap(0, 0, renderGroupAvatar(members_, size_));
+    } else if (hasSpecOverride_) {
+        if (!specOverride_.isEmpty()) {
+            const QPixmap av = avatarPixmapForSpec(specOverride_, size_);
+            if (!av.isNull()) {
+                p.drawPixmap(0, 0, av);
+                return;
+            }
+        }
+        const QColor base = colorForId(id_);
+        QLinearGradient g(rect().topLeft(), rect().bottomRight());
+        g.setColorAt(0, base.lighter(118));
+        g.setColorAt(1, base.darker(112));
+        QPainterPath path;
+        path.addRoundedRect(rect(), size_ * 0.15, size_ * 0.15);
+        p.fillPath(path, g);
+        p.setPen(QColor(255, 255, 255, 235));
+        p.setBrush(Qt::NoBrush);
+        QFont f = p.font();
+        f.setPixelSize(qMax(9, static_cast<int>(size_ * 0.38)));
+        f.setWeight(QFont::DemiBold);
+        p.setFont(f);
+        p.drawText(rect(), Qt::AlignCenter, initialsFor(name_));
     } else {
         paintAvatarPixmap(p, rect(), id_, name_);
     }

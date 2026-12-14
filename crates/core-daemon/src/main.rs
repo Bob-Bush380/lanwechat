@@ -7,25 +7,76 @@ use shared_proto::ipc;
 use tokio::sync::broadcast;
 
 fn default_data_dir() -> PathBuf {
+    if let Ok(custom) = std::env::var("LANWECHAT_DATA_DIR") {
+        let trimmed = custom.trim();
+        if !trimmed.is_empty() {
+            return PathBuf::from(trimmed);
+        }
+    }
     #[cfg(windows)]
     {
+        if let Ok(profile) = std::env::var("USERPROFILE") {
+            let docs = PathBuf::from(&profile).join("Documents");
+            if docs.is_dir() || PathBuf::from(&profile).is_dir() {
+                return docs.join("lanchat");
+            }
+        }
+        if let Ok(onedrive) = std::env::var("OneDrive") {
+            let docs = PathBuf::from(onedrive).join("Documents");
+            if docs.is_dir() {
+                return docs.join("lanchat");
+            }
+        }
+        if let (Ok(drive), Ok(path)) = (std::env::var("HOMEDRIVE"), std::env::var("HOMEPATH")) {
+            return PathBuf::from(format!("{drive}{path}"))
+                .join("Documents")
+                .join("lanchat");
+        }
         if let Ok(appdata) = std::env::var("APPDATA") {
-            return PathBuf::from(appdata).join("LanWeChat");
+            return PathBuf::from(appdata).join("lanchat");
         }
     }
     #[cfg(target_os = "macos")]
     {
         if let Ok(home) = std::env::var("HOME") {
-            return PathBuf::from(home).join("Library/Application Support/LanWeChat");
+            return PathBuf::from(home).join("Documents").join("lanchat");
         }
     }
-    if let Ok(xdg) = std::env::var("XDG_DATA_HOME") {
-        return PathBuf::from(xdg).join("lanwechat");
+    if let Ok(xdg_docs) = std::env::var("XDG_DOCUMENTS_DIR") {
+        let trimmed = xdg_docs.trim();
+        if !trimmed.is_empty() {
+            return PathBuf::from(trimmed).join("lanchat");
+        }
     }
     if let Ok(home) = std::env::var("HOME") {
-        return PathBuf::from(home).join(".local/share/lanwechat");
+        let home_path = PathBuf::from(&home);
+        let user_dirs = home_path.join(".config/user-dirs.dirs");
+        if let Ok(contents) = std::fs::read_to_string(user_dirs) {
+            for line in contents.lines() {
+                let line = line.trim();
+                if let Some(rest) = line.strip_prefix("XDG_DOCUMENTS_DIR=") {
+                    let val = rest.trim().trim_matches('"').trim_matches('\'');
+                    let expanded = if let Some(sub) = val.strip_prefix("$HOME/") {
+                        home_path.join(sub)
+                    } else if val == "$HOME" {
+                        home_path.clone()
+                    } else {
+                        PathBuf::from(val)
+                    };
+                    if !val.is_empty() {
+                        return expanded.join("lanchat");
+                    }
+                }
+            }
+        }
+        let cn_docs = home_path.join("文档");
+        let en_docs = home_path.join("Documents");
+        if cn_docs.is_dir() && !en_docs.is_dir() {
+            return cn_docs.join("lanchat");
+        }
+        return en_docs.join("lanchat");
     }
-    PathBuf::from("./lanwechat-data")
+    PathBuf::from("./lanchat")
 }
 
 fn default_endpoint() -> String {

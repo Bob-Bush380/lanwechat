@@ -12,6 +12,7 @@
 class QAction;
 class QCheckBox;
 class QButtonGroup;
+class QComboBox;
 class QFrame;
 class QLabel;
 class QLineEdit;
@@ -73,8 +74,11 @@ private:
     void updateNavBadge();
     void updateConnectionState(const QString& state, const QString& detail);
     void showContactGroupMenu(const QPoint& globalPos, const QString& contactId);
+    void showManageGroupsMenu();
     void createContactGroup(const QStringList& members = {});
     void assignContactToGroup(const QString& contactId, const QString& groupId);
+    QString contactGroupFor(const QString& userId) const;
+    QString contactGroupNameFor(const QString& userId) const;
     void persistContactGroups();
 
     void selectConversation(const QString& convId, const QString& scrollToUuid = {});
@@ -116,6 +120,9 @@ private:
 
     void applyTheme(const QString& name);
     void persistSettings();
+    void refreshProfileCard();
+    void saveProfile();
+    void pickProfileAvatar();
 
     ipc::IpcClient* ipc_;
     NavBar* nav_ = nullptr;
@@ -151,12 +158,22 @@ private:
     AttachmentListModel* attachmentModel_ = nullptr;
 
     // settings
+    AvatarWidget* profileAvatarPreview_ = nullptr;
+    QLabel* profileIdLabel_ = nullptr;
+    QLineEdit* profileNickEdit_ = nullptr;
+    QComboBox* profileGroupCombo_ = nullptr;
+    QButtonGroup* profileAvatarGroup_ = nullptr;
+    QVector<QToolButton*> profilePresetBtns_;
+    QPushButton* profileSaveBtn_ = nullptr;
+    QString draftAvatarSpec_;
     QPushButton* themeLightBtn_ = nullptr;
     QPushButton* themeDarkBtn_ = nullptr;
     QCheckBox* enterSendsBox_ = nullptr;
     QCheckBox* closeTrayBox_ = nullptr;
     QCheckBox* notifyBox_ = nullptr;
     QLabel* serverInfoLabel_ = nullptr;
+    QLabel* dataDirLabel_ = nullptr;
+    QPushButton* openDataDirBtn_ = nullptr;
     QLabel* versionLabel_ = nullptr;
 
     // state
@@ -167,6 +184,8 @@ private:
     QString pendingScrollUuid_;
     QString myId_;
     QString myNick_;
+    QString myAvatar_;
+    QString dataDir_;
     QString serverAddr_;
     QString serverFp_;
     QString themeName_ = QStringLiteral("light");

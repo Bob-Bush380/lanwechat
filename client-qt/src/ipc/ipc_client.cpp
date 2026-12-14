@@ -18,23 +18,27 @@
 namespace lanwechat::ipc {
 
 QString IpcClient::defaultDataDir() {
-#ifdef Q_OS_WIN
-    const QString override = qEnvironmentVariable("LANWECHAT_DATA_DIR");
+    const QString override = qEnvironmentVariable("LANWECHAT_DATA_DIR").trimmed();
     if (!override.isEmpty()) return override;
-    const QString appData = qEnvironmentVariable("APPDATA");
-    if (!appData.isEmpty()) return appData + QStringLiteral("/LanWeChat");
-#elif defined(Q_OS_MACOS)
-    const QString override = qEnvironmentVariable("LANWECHAT_DATA_DIR");
-    if (!override.isEmpty()) return override;
-    return QDir::homePath() + QStringLiteral("/Library/Application Support/LanWeChat");
-#else
-    const QString override = qEnvironmentVariable("LANWECHAT_DATA_DIR");
-    if (!override.isEmpty()) return override;
-    const QString xdg = qEnvironmentVariable("XDG_DATA_HOME");
-    if (!xdg.isEmpty()) return xdg + QStringLiteral("/lanwechat");
-    return QDir::homePath() + QStringLiteral("/.local/share/lanwechat");
+    QString docs = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation);
+#ifndef Q_OS_WIN
+#ifndef Q_OS_MACOS
+    if (docs.isEmpty()) {
+        const QString cnDocs = QDir::homePath() + QStringLiteral("/文档");
+        const QString enDocs = QDir::homePath() + QStringLiteral("/Documents");
+        if (QFileInfo::exists(cnDocs) && !QFileInfo::exists(enDocs)) {
+            docs = cnDocs;
+        }
+    }
 #endif
-    return QDir::currentPath() + QStringLiteral("/lanwechat-data");
+#endif
+    if (docs.isEmpty()) {
+        docs = QDir::homePath() + QStringLiteral("/Documents");
+    }
+    if (!docs.isEmpty()) {
+        return QDir(docs).filePath(QStringLiteral("lanchat"));
+    }
+    return QDir::currentPath() + QStringLiteral("/lanchat");
 }
 
 QString IpcClient::defaultEndpoint() {

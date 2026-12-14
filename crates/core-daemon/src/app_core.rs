@@ -59,6 +59,7 @@ fn revoke_window_ms(msg_type: &str) -> i64 {
 pub struct Account {
     pub user_id: String,
     pub nickname: String,
+    pub avatar: String,
     pub identity: IdentityKeyPair,
     pub spk: SignedPreKey,
     pub opks: Vec<OneTimePreKey>,
@@ -131,8 +132,9 @@ impl Default for SettingsData {
 
 pub struct AppCore {
     pub data_dir: PathBuf,
+    account_dir: RwLock<PathBuf>,
     pub db: Mutex<LocalDb>,
-    pub vault: VaultKey,
+    pub vault: RwLock<VaultKey>,
     account: RwLock<Option<Account>>,
     net: AsyncMutex<Option<NetHandle>>,
     pub events: broadcast::Sender<ipc::CoreEvent>,
@@ -144,47 +146,166 @@ pub struct AppCore {
     crypto_lock: AsyncMutex<()>,
 }
 
+fn sanitize_account_dir(user_id: &str) -> String {
+    let cleaned: String = user_id
+        .trim()
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '_' || c == '-' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    if cleaned.is_empty() {
+        "_pending".to_string()
+    } else {
+        cleaned
+    }
+}
+
+fn load_settings_from_db(db: &LocalDb) -> anyhow::Result<SettingsData> {
+    let mut settings = SettingsData {
+        theme: db.get_setting("theme")?.unwrap_or_else(|| "light".into()),
+        enter_sends: db
+            .get_setting("enter_sends")?
+            .map(|v| v != "0")
+            .unwrap_or(true),
+        close_to_tray: db
+            .get_setting("close_to_tray")?
+            .map(|v| v != "0")
+            .unwrap_or(true),
+        notifications: db
+            .get_setting("notifications")?
+            .map(|v| v != "0")
+            .unwrap_or(true),
+        server_addr: db.get_setting("server_addr")?.unwrap_or_default(),
+        server_fingerprint: db.get_setting("server_fingerprint")?.unwrap_or_default(),
+    };
+    if settings.server_addr.is_empty() {
+        if let Some(addr) = db.get_setting("relay_addr")? {
+            settings.server_addr = addr;
+        }
+    }
+    Ok(settings)
+}
+
+fn load_account_from_db(db: &LocalDb) -> anyhow::Result<Option<Account>> {
+    let Some((uid, nick, id, spk, opks)) = db.load_identity()? else {
+        return Ok(None);
+    };
+    let avatar = db
+        .get_meta("avatar")
+        .ok()
+        .flatten()
+        .or_else(|| db.get_setting("avatar").ok().flatten())
+        .unwrap_or_default();
+    Ok(Some(Account {
+        user_id: uid,
+        nickname: nick,
+        avatar,
+        identity: id,
+        spk,
+        opks,
+    }))
+}
+
+fn move_dir_contents(src: &Path, dst: &Path) -> anyhow::Result<()> {
+    if !src.is_dir() {
+        return Ok(());
+    }
+    std::fs::create_dir_all(dst)?;
+    for entry in std::fs::read_dir(src)? {
+        let entry = entry?;
+        let from = entry.path();
+        let to = dst.join(entry.file_name());
+        if from.is_dir() {
+            move_dir_contents(&from, &to)?;
+            let _ = std::fs::remove_dir(&from);
+        } else if !to.exists() {
+            if std::fs::rename(&from, &to).is_err() {
+                std::fs::copy(&from, &to)?;
+                let _ = std::fs::remove_file(&from);
+            }
+        }
+    }
+    let _ = std::fs::remove_dir(src);
+    Ok(())
+}
+
+fn migrate_legacy_root_layout(base_dir: &Path) -> anyhow::Result<()> {
+    let active_file = base_dir.join("active_account");
+    let legacy_db = base_dir.join("messages.db");
+    if active_file.exists() || !legacy_db.is_file() {
+        return Ok(());
+    }
+    let uid_opt = {
+        let v = vault::load_or_create_vault_key(base_dir)?;
+        let db = LocalDb::open(&legacy_db, v)?;
+        db.load_identity()?.map(|(uid, _, _, _, _)| uid)
+    };
+    let Some(uid) = uid_opt else {
+        return Ok(());
+    };
+    let safe = sanitize_account_dir(&uid);
+    let acct_dir = base_dir.join(&safe);
+    let chat_data_dir = acct_dir.join("chat_data");
+    let chat_files_dir = acct_dir.join("chat_files");
+    std::fs::create_dir_all(&chat_data_dir)?;
+    std::fs::create_dir_all(chat_files_dir.join("thumbs"))?;
+
+    for fname in ["vault.key", "messages.db", "messages.db-wal", "messages.db-shm"] {
+        let src = base_dir.join(fname);
+        let dst = chat_data_dir.join(fname);
+        if src.is_file() && !dst.exists() {
+            if std::fs::rename(&src, &dst).is_err() {
+                std::fs::copy(&src, &dst)?;
+                let _ = std::fs::remove_file(&src);
+            }
+        }
+    }
+    let _ = move_dir_contents(&base_dir.join("files"), &chat_files_dir);
+    let _ = move_dir_contents(&base_dir.join("thumbs"), &chat_files_dir.join("thumbs"));
+    let _ = std::fs::write(&active_file, safe);
+    Ok(())
+}
+
 impl AppCore {
     pub fn new(data_dir: PathBuf, events: broadcast::Sender<ipc::CoreEvent>) -> anyhow::Result<Arc<Self>> {
         std::fs::create_dir_all(&data_dir)?;
-        let vault = vault::load_or_create_vault_key(&data_dir)?;
-        let db = LocalDb::open(&data_dir.join("messages.db"), vault.clone())?;
-
-        let mut settings = SettingsData {
-            theme: db.get_setting("theme")?.unwrap_or_else(|| "light".into()),
-            enter_sends: db
-                .get_setting("enter_sends")?
-                .map(|v| v != "0")
-                .unwrap_or(true),
-            close_to_tray: db
-                .get_setting("close_to_tray")?
-                .map(|v| v != "0")
-                .unwrap_or(true),
-            notifications: db
-                .get_setting("notifications")?
-                .map(|v| v != "0")
-                .unwrap_or(true),
-            server_addr: db.get_setting("server_addr")?.unwrap_or_default(),
-            server_fingerprint: db.get_setting("server_fingerprint")?.unwrap_or_default(),
-        };
-        if settings.server_addr.is_empty() {
-            if let Some(addr) = db.get_setting("relay_addr")? {
-                settings.server_addr = addr;
-            }
+        if let Err(e) = migrate_legacy_root_layout(&data_dir) {
+            warn!(error = %e, "legacy account layout migration skipped");
         }
 
-        let account = db.load_identity()?.map(|(uid, nick, id, spk, opks)| Account {
-            user_id: uid,
-            nickname: nick,
-            identity: id,
-            spk,
-            opks,
-        });
+        let active_uid = std::fs::read_to_string(data_dir.join("active_account"))
+            .ok()
+            .map(|s| sanitize_account_dir(&s))
+            .filter(|s| {
+                !s.is_empty()
+                    && s != "_pending"
+                    && data_dir.join(s).join("chat_data/messages.db").is_file()
+            });
+
+        let account_dir = match active_uid {
+            Some(uid) => data_dir.join(uid),
+            None => data_dir.join("_pending"),
+        };
+        let chat_data_dir = account_dir.join("chat_data");
+        let chat_files_dir = account_dir.join("chat_files");
+        std::fs::create_dir_all(&chat_data_dir)?;
+        std::fs::create_dir_all(chat_files_dir.join("thumbs"))?;
+
+        let vault = vault::load_or_create_vault_key(&chat_data_dir)?;
+        let db = LocalDb::open(&chat_data_dir.join("messages.db"), vault.clone())?;
+        let settings = load_settings_from_db(&db)?;
+        let account = load_account_from_db(&db)?;
 
         Ok(Arc::new(Self {
             data_dir,
+            account_dir: RwLock::new(account_dir),
             db: Mutex::new(db),
-            vault,
+            vault: RwLock::new(vault),
             account: RwLock::new(account),
             net: AsyncMutex::new(None),
             events,
@@ -195,6 +316,14 @@ impl AppCore {
             transfer_tasks: Mutex::new(HashMap::new()),
             crypto_lock: AsyncMutex::new(()),
         }))
+    }
+
+    pub fn current_account_dir(&self) -> PathBuf {
+        self.account_dir.read().unwrap().clone()
+    }
+
+    pub fn chat_files_dir(&self) -> PathBuf {
+        self.current_account_dir().join("chat_files")
     }
 
     // ---- helpers --------------------------------------------------------
@@ -217,6 +346,11 @@ impl AppCore {
 
     pub fn settings_proto(&self) -> ipc::Settings {
         let s = self.settings_data();
+        let active_dir = if self.account_summary().is_some() {
+            self.current_account_dir()
+        } else {
+            self.data_dir.clone()
+        };
         ipc::Settings {
             theme: s.theme,
             enter_sends: s.enter_sends,
@@ -224,6 +358,7 @@ impl AppCore {
             notifications: s.notifications,
             server_addr: display_addr(&s.server_addr),
             server_fingerprint: s.server_fingerprint,
+            data_dir: active_dir.to_string_lossy().into_owned(),
         }
     }
 
@@ -257,6 +392,7 @@ impl AppCore {
             enter_sends: s.enter_sends,
             connection_state: self.connection_state(),
             password_set: self.password_is_set(),
+            avatar: acc.as_ref().map(|a| a.avatar.clone()).unwrap_or_default(),
         }
     }
 
@@ -377,12 +513,29 @@ impl AppCore {
         fingerprint: &str,
         password: &str,
     ) -> anyhow::Result<ipc::Account> {
+        self.register_account_with_avatar(user_id, nickname, addr, fingerprint, password, "")
+            .await
+    }
+
+    pub async fn register_account_with_avatar(
+        self: &Arc<Self>,
+        user_id: &str,
+        nickname: &str,
+        addr: &str,
+        fingerprint: &str,
+        password: &str,
+        avatar: &str,
+    ) -> anyhow::Result<ipc::Account> {
         let uid = user_id.trim();
         if uid.len() < 2 || uid.len() > 32 || !uid.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') {
             anyhow::bail!("账号需为 2–32 位字母、数字、下划线或短横线");
         }
-        if nickname.trim().is_empty() {
-            anyhow::bail!("昵称不能为空");
+        let nick = nickname.trim();
+        if nick.is_empty() || nick.chars().count() > 64 {
+            anyhow::bail!("昵称不能为空且不超过 64 字");
+        }
+        if avatar.len() > 131_072 {
+            anyhow::bail!("头像图片过大");
         }
         if password.chars().count() < 6 {
             anyhow::bail!("密码至少 6 位");
@@ -398,43 +551,55 @@ impl AppCore {
         };
         self.set_server(&normalized_addr, &fp)?;
 
-        // Reuse the local identity if the same account is being re-registered;
-        // never silently rotate keys for an existing local profile.
-        let existing = self.account.read().unwrap().clone();
-        let (id, spk, opks) = match existing {
-            Some(a) if a.user_id == uid => (a.identity, a.spk, a.opks),
-            Some(_) => anyhow::bail!("本机已有其他账号，请先备份并清除旧数据"),
-            None => {
-                let id = IdentityKeyPair::generate();
-                let spk = SignedPreKey::generate(1, &id);
-                let opks: Vec<OneTimePreKey> = (1..=20).map(OneTimePreKey::generate).collect();
-                (id, spk, opks)
-            }
+        // Each account gets its own directory `<data_dir>/<uid>/{chat_data,chat_files}`.
+        // Reuse keys if re-registering the active account; refuse to overwrite a different local account.
+        let current_acc = self.account.read().unwrap().clone();
+        let target_acct_dir = self.data_dir.join(sanitize_account_dir(uid));
+        let target_db_path = target_acct_dir.join("chat_data/messages.db");
+        let reuse_current = current_acc.as_ref().map(|a| a.user_id == uid).unwrap_or(false);
+        if !reuse_current && target_db_path.is_file() {
+            anyhow::bail!("账号 {} 已在本机存在，请直接登录", uid);
+        }
+
+        let (id, spk, opks) = if reuse_current {
+            let a = current_acc.unwrap();
+            (a.identity, a.spk, a.opks)
+        } else {
+            let id = IdentityKeyPair::generate();
+            let spk = SignedPreKey::generate(1, &id);
+            let opks: Vec<OneTimePreKey> = (1..=20).map(OneTimePreKey::generate).collect();
+            (id, spk, opks)
         };
 
         let cfg = build_pinned_tls_config(self.settings_data().server_fingerprint);
         net_client::register_http(
-            &normalize_addr(addr),
+            &normalized_addr,
             cfg,
             uid,
-            nickname.trim(),
+            nick,
+            avatar,
             &id,
             &spk,
             &opks,
         )
         .await?;
 
+        if !reuse_current || self.current_account_dir() != target_acct_dir {
+            self.switch_account_storage(uid, true)?;
+        }
+
         {
             let db = self.db.lock().unwrap();
-            db.save_identity(uid, nickname.trim(), &id, &spk, &opks)?;
-            db.set_setting("nickname", nickname.trim())?;
+            db.save_identity(uid, nick, &id, &spk, &opks)?;
+            db.update_account_profile(nick, avatar)?;
             store_login_password(&db, password)?;
         }
         {
             let mut acc = self.account.write().unwrap();
             *acc = Some(Account {
                 user_id: uid.to_string(),
-                nickname: nickname.trim().to_string(),
+                nickname: nick.to_string(),
+                avatar: avatar.to_string(),
                 identity: id,
                 spk,
                 opks,
@@ -443,18 +608,80 @@ impl AppCore {
         self.login(uid, password).await
     }
 
+    fn switch_account_storage(&self, uid: &str, preserve_settings: bool) -> anyhow::Result<()> {
+        let safe = sanitize_account_dir(uid);
+        let acct_dir = self.data_dir.join(&safe);
+        let chat_data_dir = acct_dir.join("chat_data");
+        let chat_files_dir = acct_dir.join("chat_files");
+        std::fs::create_dir_all(&chat_data_dir)?;
+        std::fs::create_dir_all(chat_files_dir.join("thumbs"))?;
+
+        let new_vault = vault::load_or_create_vault_key(&chat_data_dir)?;
+        let new_db = LocalDb::open(&chat_data_dir.join("messages.db"), new_vault.clone())?;
+        if preserve_settings {
+            let s = self.settings_data();
+            let _ = new_db.set_setting("theme", &s.theme);
+            let _ = new_db.set_setting("enter_sends", if s.enter_sends { "1" } else { "0" });
+            let _ = new_db.set_setting("close_to_tray", if s.close_to_tray { "1" } else { "0" });
+            let _ = new_db.set_setting("notifications", if s.notifications { "1" } else { "0" });
+            if !s.server_addr.is_empty() {
+                let _ = new_db.set_setting("server_addr", &s.server_addr);
+                let _ = new_db.set_setting("relay_addr", &s.server_addr);
+            }
+            if !s.server_fingerprint.is_empty() {
+                let _ = new_db.set_setting("server_fingerprint", &s.server_fingerprint);
+            }
+        }
+        let loaded_settings = load_settings_from_db(&new_db)?;
+        let loaded_account = load_account_from_db(&new_db)?;
+
+        *self.db.lock().unwrap() = new_db;
+        *self.vault.write().unwrap() = new_vault;
+        *self.account_dir.write().unwrap() = acct_dir;
+        *self.settings.write().unwrap() = loaded_settings;
+        *self.account.write().unwrap() = loaded_account;
+        self.presence.write().unwrap().clear();
+
+        let _ = std::fs::write(self.data_dir.join("active_account"), &safe);
+        Ok(())
+    }
+
     pub async fn login(self: &Arc<Self>, user_id: &str, password: &str) -> anyhow::Result<ipc::Account> {
+        let req_uid = user_id.trim();
+        let active_uid = self.account_summary().map(|(u, _)| u);
+        if !req_uid.is_empty() && active_uid.as_deref() != Some(req_uid) {
+            let safe = sanitize_account_dir(req_uid);
+            let candidate_data = self.data_dir.join(&safe).join("chat_data");
+            let candidate_db_path = candidate_data.join("messages.db");
+            if !candidate_db_path.is_file() {
+                anyhow::bail!("本机未找到账号 {}，请先注册", req_uid);
+            }
+            // Verify password against the target account's vault before switching active state.
+            let candidate_vault = vault::load_or_create_vault_key(&candidate_data)?;
+            let candidate_db = LocalDb::open(&candidate_db_path, candidate_vault)?;
+            let salt = candidate_db.get_setting("login_password_salt")?.unwrap_or_default();
+            let hash = candidate_db.get_setting("login_password_hash")?.unwrap_or_default();
+            if hash.is_empty() {
+                if password.chars().count() < 6 {
+                    anyhow::bail!("首次登录请设置至少 6 位本机密码");
+                }
+                store_login_password(&candidate_db, password)?;
+            } else if !verify_login_password(&salt, &hash, password) {
+                anyhow::bail!("密码错误");
+            }
+            drop(candidate_db);
+            self.switch_account_storage(req_uid, false)?;
+        }
+
         let acc = self.require_account()?;
-        if acc.user_id != user_id && !user_id.is_empty() {
-            anyhow::bail!("本机账号为 {}，无法登录 {}", acc.user_id, user_id);
+        if !req_uid.is_empty() && acc.user_id != req_uid {
+            anyhow::bail!("本机账号为 {}，无法登录 {}", acc.user_id, req_uid);
         }
         {
             let db = self.db.lock().unwrap();
             let salt = db.get_setting("login_password_salt")?.unwrap_or_default();
             let hash = db.get_setting("login_password_hash")?.unwrap_or_default();
             if hash.is_empty() {
-                // Legacy profile: the first successful login establishes the
-                // local unlock password, so no existing account is locked out.
                 if password.chars().count() < 6 {
                     anyhow::bail!("首次登录请设置至少 6 位本机密码");
                 }
@@ -488,6 +715,49 @@ impl AppCore {
         Ok(account_proto(&acc, &self.settings_data()))
     }
 
+    pub async fn update_profile(
+        self: &Arc<Self>,
+        nickname: &str,
+        avatar: &str,
+    ) -> anyhow::Result<ipc::Account> {
+        let nick = nickname.trim();
+        if nick.is_empty() || nick.chars().count() > 64 {
+            anyhow::bail!("昵称不能为空且不超过 64 字");
+        }
+        if avatar.len() > 131_072 {
+            anyhow::bail!("头像图片过大");
+        }
+        let mut acc = self.require_account()?;
+        acc.nickname = nick.to_string();
+        acc.avatar = avatar.to_string();
+        {
+            let db = self.db.lock().unwrap();
+            db.update_account_profile(&acc.nickname, &acc.avatar)?;
+            db.set_setting("profile_dirty", "1")?;
+        }
+        {
+            let mut guard = self.account.write().unwrap();
+            *guard = Some(acc.clone());
+        }
+        if let Ok(addr) = self.server_addr() {
+            let cfg = self.tls_cfg();
+            if net_client::update_profile_http(
+                &addr,
+                cfg,
+                &acc.user_id,
+                &acc.nickname,
+                &acc.avatar,
+                &acc.identity,
+            )
+            .await
+            .is_ok()
+            {
+                let _ = self.db.lock().unwrap().set_setting("profile_dirty", "0");
+            }
+        }
+        Ok(account_proto(&acc, &self.settings_data()))
+    }
+
     pub async fn logout(&self) {
         if let Some(net) = self.net.lock().await.take() {
             net.shutdown().await;
@@ -506,6 +776,12 @@ impl AppCore {
             match rx.recv().await {
                 Ok(NetEvent::Connected) => {
                     self.set_connection("online", "已连接");
+                    if let Err(e) = self.flush_profile_dirty().await {
+                        warn!(error = %e, "flush profile failed");
+                    }
+                    if let Err(e) = self.flush_contact_groups_dirty().await {
+                        warn!(error = %e, "flush contact groups failed");
+                    }
                     if let Err(e) = self.flush_outbox().await {
                         warn!(error = %e, "flush outbox failed");
                     }
@@ -566,9 +842,99 @@ impl AppCore {
                 Ok(NetEvent::ContactGroupsPushed(snapshot)) => {
                     self.handle_contact_groups_push(snapshot).await;
                 }
+                Ok(NetEvent::ProfileUpdated(profile)) => {
+                    self.handle_profile_updated(profile);
+                }
                 Ok(NetEvent::Toast(t)) => self.toast(t, 1),
                 Err(broadcast::error::RecvError::Closed) => break,
                 Err(broadcast::error::RecvError::Lagged(_)) => continue,
+            }
+        }
+    }
+
+    async fn flush_profile_dirty(&self) -> anyhow::Result<()> {
+        let dirty = self
+            .db
+            .lock()
+            .unwrap()
+            .get_setting("profile_dirty")
+            .ok()
+            .flatten()
+            .as_deref()
+            == Some("1");
+        if !dirty {
+            return Ok(());
+        }
+        let acc = self.require_account()?;
+        let addr = self.server_addr()?;
+        net_client::update_profile_http(
+            &addr,
+            self.tls_cfg(),
+            &acc.user_id,
+            &acc.nickname,
+            &acc.avatar,
+            &acc.identity,
+        )
+        .await?;
+        let _ = self.db.lock().unwrap().set_setting("profile_dirty", "0");
+        Ok(())
+    }
+
+    async fn flush_contact_groups_dirty(&self) -> anyhow::Result<()> {
+        let dirty = self
+            .db
+            .lock()
+            .unwrap()
+            .get_setting("contact_groups_dirty")
+            .ok()
+            .flatten()
+            .as_deref()
+            == Some("1");
+        if !dirty {
+            return Ok(());
+        }
+        let list = self.contact_groups();
+        self.push_contact_groups(&list).await;
+        let _ = self.db.lock().unwrap().set_setting("contact_groups_dirty", "0");
+        Ok(())
+    }
+
+    fn handle_profile_updated(&self, p: shared_proto::relay::ProfileUpdated) {
+        if let Some((my_id, _)) = self.account_summary() {
+            if my_id == p.user_id {
+                return;
+            }
+        }
+        let (updated_contact, conv_to_emit) = {
+            let db = self.db.lock().unwrap();
+            let _ = db.upsert_profile(&p.user_id, &p.display_name, Some(&p.avatar));
+            let _ = db.update_contact_profile(&p.user_id, &p.display_name, &p.avatar);
+            let c = db.get_contact(&p.user_id).ok().flatten();
+            let conv_id = format!("direct:{}", p.user_id);
+            if let Some(ref cr) = c {
+                if cr.remark_name.is_empty() && !p.display_name.is_empty() {
+                    let _ = db.set_conversation_title(&conv_id, &p.display_name);
+                }
+            }
+            (c, conv_id)
+        };
+        if let Some(c) = updated_contact {
+            let online = self.is_online(&c.user_id);
+            self.emit(ipc::CoreEvent {
+                kind: Some(ipc::core_event::Kind::ContactChanged(
+                    ipc::ContactChangedEvent {
+                        contact: Some(contact_proto(&c, online)),
+                    },
+                )),
+            });
+            if let Ok(conv_dto) = self.build_conversation(&conv_to_emit) {
+                self.emit(ipc::CoreEvent {
+                    kind: Some(ipc::core_event::Kind::ConversationChanged(
+                        ipc::ConversationChangedEvent {
+                            conversation: Some(conv_dto),
+                        },
+                    )),
+                });
             }
         }
     }
@@ -675,16 +1041,17 @@ impl AppCore {
                 continue;
             }
             let db = self.db.lock().unwrap();
-            db.upsert_profile(&u.user_id, &u.display_name)?;
+            db.upsert_profile(&u.user_id, &u.display_name, Some(&u.avatar))?;
             let existing = db.get_contact(&u.user_id)?;
             drop(db);
             let mut c = existing.unwrap_or_else(|| ContactRecord {
                 user_id: u.user_id.clone(),
                 ..Default::default()
             });
-            if c.nickname.is_empty() {
+            if c.nickname.is_empty() || !u.display_name.is_empty() {
                 c.nickname = u.display_name;
             }
+            c.avatar = u.avatar;
             out.push(contact_proto(&c, self.is_online(&c.user_id)));
         }
         Ok(out)
@@ -703,6 +1070,12 @@ impl AppCore {
             return Ok(contact_proto(&c, self.is_online(user_id)));
         }
         let bundle = self.fetch_bundle(user_id).await?;
+        let avatar = self
+            .db
+            .lock()
+            .unwrap()
+            .get_profile_avatar(user_id)
+            .unwrap_or_default();
         let c = ContactRecord {
             user_id: user_id.to_string(),
             remark_name: String::new(),
@@ -712,11 +1085,12 @@ impl AppCore {
             safety_verified: false,
             key_changed_unacked: false,
             blocked: false,
+            avatar,
         };
         {
             let db = self.db.lock().unwrap();
             db.upsert_contact(&c)?;
-            db.upsert_profile(user_id, nickname)?;
+            db.upsert_profile(user_id, nickname, None)?;
             db.ensure_conversation(&format!("direct:{user_id}"), "direct", user_id, nickname)?;
         }
         self.query_presence(&[user_id.to_string()]).await;
@@ -778,6 +1152,23 @@ impl AppCore {
     }
 
     pub async fn list_contacts_refreshed(&self) -> anyhow::Result<Vec<ipc::Contact>> {
+        if let Ok(addr) = self.server_addr() {
+            if let Ok(users) = net_client::fetch_directory(&addr, self.tls_cfg(), "").await {
+                let db = self.db.lock().unwrap();
+                for u in &users {
+                    let _ = db.upsert_profile(&u.user_id, &u.display_name, Some(&u.avatar));
+                    if let Ok(Some(c)) = db.get_contact(&u.user_id) {
+                        let _ = db.update_contact_profile(&u.user_id, &u.display_name, &u.avatar);
+                        if c.remark_name.is_empty() && !u.display_name.is_empty() {
+                            let _ = db.set_conversation_title(
+                                &format!("direct:{}", u.user_id),
+                                &u.display_name,
+                            );
+                        }
+                    }
+                }
+            }
+        }
         let ids = self
             .db
             .lock()
@@ -963,6 +1354,9 @@ impl AppCore {
                 .collect(),
         };
         let db = self.db.lock().unwrap();
+        if db.get_setting("contact_groups_dirty").ok().flatten().as_deref() == Some("1") {
+            return;
+        }
         let _ = db.set_setting("contact_groups_hex", &hex::encode(list.encode_to_vec()));
         let _ = db.set_setting("contact_groups_dirty", "0");
         drop(db);
@@ -1638,7 +2032,7 @@ impl AppCore {
             .unwrap_or_else(|| self.display_name(&d.sender_id));
         {
             let db = self.db.lock().unwrap();
-            db.upsert_profile(&d.sender_id, &sender_name)?;
+            db.upsert_profile(&d.sender_id, &sender_name, None)?;
             db.ensure_conversation(&conv_id, "direct", &d.sender_id, &sender_name)?;
         }
 
@@ -1831,7 +2225,7 @@ impl AppCore {
         payload: &ContentPayload,
     ) -> anyhow::Result<()> {
         if let Some(nick) = &payload.nickname {
-            self.db.lock().unwrap().upsert_profile(sender_id, nick)?;
+            self.db.lock().unwrap().upsert_profile(sender_id, nick, None)?;
         }
         if let Some(dist) = &payload.sender_key {
             if dist.epoch > 0 {
@@ -2819,6 +3213,31 @@ impl AppCore {
         };
         let uuid = Uuid::new_v4().to_string();
         let attachment_id = Uuid::new_v4().to_string();
+        let mut stored_local_path = path.clone();
+        let temp_dir = std::env::temp_dir();
+        if path.starts_with(&temp_dir) {
+            let files_dir = self.chat_files_dir();
+            if std::fs::create_dir_all(&files_dir).is_ok() {
+                let safe_name = sanitize_file_name(&file_name);
+                let dst = files_dir.join(format!("{}_{}", &attachment_id[..8], safe_name));
+                if std::fs::copy(&path, &dst).is_ok() {
+                    stored_local_path = dst;
+                }
+            }
+        }
+        let mut stored_thumb_path = req.thumb_path.clone();
+        if !req.thumb_path.is_empty() {
+            let tpath = PathBuf::from(&req.thumb_path);
+            if tpath.is_file() && tpath.starts_with(&temp_dir) {
+                let thumbs_dir = self.chat_files_dir().join("thumbs");
+                if std::fs::create_dir_all(&thumbs_dir).is_ok() {
+                    let dst = thumbs_dir.join(format!("{attachment_id}.png"));
+                    if std::fs::copy(&tpath, &dst).is_ok() {
+                        stored_thumb_path = dst.to_string_lossy().into_owned();
+                    }
+                }
+            }
+        }
         let file_uuid = derive_file_uuid(&attachment_id);
         let chunk_sz = recommended_chunk_size(meta.len());
         let header = FileCryptoHeader::generate(file_uuid, meta.len(), chunk_sz);
@@ -2842,8 +3261,8 @@ impl AppCore {
             chunk_size: header.chunk_size,
             total_chunks: chunk_count(meta.len(), header.chunk_size),
             plaintext_sha256: sha,
-            local_path: path.to_string_lossy().into_owned(),
-            thumb_path: req.thumb_path.clone(),
+            local_path: stored_local_path.to_string_lossy().into_owned(),
+            thumb_path: stored_thumb_path,
             thumb_blob_id: String::new(),
             thumb_file_key: None,
             thumb_base_nonce: None,
@@ -3386,7 +3805,7 @@ impl AppCore {
         );
 
         let safe_name = sanitize_file_name(&record.file_name);
-        let files_dir = self.data_dir.join("files");
+        let files_dir = self.chat_files_dir();
         std::fs::create_dir_all(&files_dir)?;
         let dest = files_dir.join(format!("{}_{}", &record.attachment_id[..8.min(record.attachment_id.len())], safe_name));
 
@@ -3401,7 +3820,7 @@ impl AppCore {
                     chunk_size: UPLOAD_CHUNK_SIZE,
                     total_size: tsize,
                 };
-                let thumbs_dir = self.data_dir.join("thumbs");
+                let thumbs_dir = files_dir.join("thumbs");
                 std::fs::create_dir_all(&thumbs_dir)?;
                 let tdest = thumbs_dir.join(format!("{}.png", record.attachment_id));
                 let cb = |_: u64, _: &[u8]| TransferDecision::Continue;
@@ -3749,6 +4168,7 @@ impl AppCore {
             "v": 1,
             "user_id": acc.user_id,
             "nickname": acc.nickname,
+            "avatar": acc.avatar,
             "blob": hex::encode(blob),
         });
         std::fs::write(path, serde_json::to_vec_pretty(&wrapper)?)?;
@@ -3764,25 +4184,27 @@ impl AppCore {
         let v: serde_json::Value = serde_json::from_slice(&raw)?;
         let uid = v["user_id"].as_str().unwrap_or_default().to_string();
         let nickname = v["nickname"].as_str().unwrap_or_default().to_string();
+        let avatar = v["avatar"].as_str().unwrap_or_default().to_string();
         let blob = hex::decode(v["blob"].as_str().unwrap_or_default())?;
         let identity = IdentityKeyPair::import_encrypted_backup(&blob, passphrase)?;
 
-        if let Some((existing, _)) = self.account_summary() {
-            if existing != uid {
-                anyhow::bail!("本机已有账号 {existing}，请先清除后再导入");
-            }
+        let current_uid = self.account_summary().map(|(u, _)| u);
+        if current_uid.as_deref() != Some(&uid) {
+            self.switch_account_storage(&uid, true)?;
         }
         let spk = SignedPreKey::generate(1, &identity);
         let opks: Vec<OneTimePreKey> = (1..=20).map(OneTimePreKey::generate).collect();
         {
             let db = self.db.lock().unwrap();
             db.save_identity(&uid, &nickname, &identity, &spk, &opks)?;
+            db.update_account_profile(&nickname, &avatar)?;
         }
         {
             let mut acc = self.account.write().unwrap();
             *acc = Some(Account {
                 user_id: uid.clone(),
                 nickname: nickname.clone(),
+                avatar: avatar.clone(),
                 identity,
                 spk,
                 opks,
@@ -3796,6 +4218,7 @@ impl AppCore {
                 cfg,
                 &uid,
                 &nickname,
+                &avatar,
                 &acc.identity,
                 &acc.spk,
                 &acc.opks,
@@ -3839,6 +4262,7 @@ fn account_proto(acc: &Account, settings: &SettingsData) -> ipc::Account {
         nickname: acc.nickname.clone(),
         server_addr: display_addr(&settings.server_addr),
         server_name: String::new(),
+        avatar: acc.avatar.clone(),
     }
 }
 
@@ -3853,6 +4277,7 @@ fn contact_proto(c: &ContactRecord, online: bool) -> ipc::Contact {
         key_changed: c.key_changed_unacked,
         blocked: c.blocked,
         online,
+        avatar: c.avatar.clone(),
     }
 }
 

@@ -29,6 +29,7 @@ message ServerEnvelope {
     PresenceQueryReq presence_query_req = 17;
     PresenceQueryResp presence_query_resp = 18;
     ContactGroupSnapshot contact_groups = 19;
+    ProfileUpdated profile_updated = 20;
   }
 }
 
@@ -160,4 +161,10 @@ message RevokeSignal {
   // Filled in by the relay from the authenticated connection, never trusted
   // from the client payload. Receivers use it to require author == revoker.
   string sender_id = 6;
+}
+
+message ProfileUpdated {
+  string user_id = 1;
+  string display_name = 2;
+  string avatar = 3;
 }

@@ -173,6 +173,7 @@ struct AppState {
     bool enter_sends = true;
     std::string connection_state;
     bool password_set = false;
+    std::string avatar;
 };
 
 struct Account {
@@ -180,6 +181,7 @@ struct Account {
     std::string nickname;
     std::string server_addr;
     std::string server_name;
+    std::string avatar;
 };
 
 struct Contact {
@@ -192,6 +194,7 @@ struct Contact {
     bool key_changed = false;
     bool blocked = false;
     bool online = false;
+    std::string avatar;
 };
 
 struct ContactList {
@@ -323,6 +326,7 @@ struct Settings {
     bool notifications = true;
     std::string server_addr;
     std::string server_fingerprint;
+    std::string data_dir;
 };
 
 struct Empty {};
@@ -368,6 +372,7 @@ struct AppRequest {
         ListGroups = 35,
         ListContactGroups = 36,
         SaveContactGroups = 37,
+        UpdateProfile = 38,
     };
 
     Kind kind = Kind::GetAppState;
@@ -377,6 +382,7 @@ struct AppRequest {
     std::string text3;
     std::string text4;
     std::string text5;
+    std::string text6;
     std::vector<std::string> items;
     std::vector<ContactGroup> groups;
     uint64_t number1 = 0;
@@ -573,6 +579,7 @@ inline std::vector<uint8_t> encodeAppRequest(const AppRequest& r) {
             s.writeString(3, r.text3);
             s.writeString(4, r.text4);
             s.writeString(5, r.text5);
+            s.writeString(6, r.text6);
             break;
         case AppRequest::Kind::Login:
             s.writeString(1, r.text1);
@@ -679,6 +686,10 @@ inline std::vector<uint8_t> encodeAppRequest(const AppRequest& r) {
             s.writeString(2, r.text2);
             break;
         case AppRequest::Kind::ImportBackup:
+            s.writeString(1, r.text1);
+            s.writeString(2, r.text2);
+            break;
+        case AppRequest::Kind::UpdateProfile:
             s.writeString(1, r.text1);
             s.writeString(2, r.text2);
             break;
@@ -829,6 +840,7 @@ inline std::optional<Contact> decodeContact(const uint8_t* d, size_t n) {
         else if (f == 7 && wt == 0) { uint64_t v; if (!rd.readVarint(v)) return std::nullopt; c.key_changed = v != 0; }
         else if (f == 8 && wt == 0) { uint64_t v; if (!rd.readVarint(v)) return std::nullopt; c.blocked = v != 0; }
         else if (f == 9 && wt == 0) { uint64_t v; if (!rd.readVarint(v)) return std::nullopt; c.online = v != 0; }
+        else if (f == 10 && wt == 2) { if (!rd.readString(c.avatar)) return std::nullopt; }
         else if (!rd.skipField(wt)) return std::nullopt;
     }
     return c;
@@ -930,6 +942,7 @@ inline std::optional<AppState> decodeAppState(const uint8_t* d, size_t n) {
         else if (f == 8 && wt == 0) { uint64_t v; if (!rd.readVarint(v)) return std::nullopt; s.enter_sends = v != 0; }
         else if (f == 9 && wt == 2) { if (!rd.readString(s.connection_state)) return std::nullopt; }
         else if (f == 10 && wt == 0) { uint64_t v; if (!rd.readVarint(v)) return std::nullopt; s.password_set = v != 0; }
+        else if (f == 11 && wt == 2) { if (!rd.readString(s.avatar)) return std::nullopt; }
         else if (!rd.skipField(wt)) return std::nullopt;
     }
     return s;
@@ -946,6 +959,7 @@ inline std::optional<Account> decodeAccount(const uint8_t* d, size_t n) {
         else if (f == 2 && wt == 2) { if (!rd.readString(a.nickname)) return std::nullopt; }
         else if (f == 3 && wt == 2) { if (!rd.readString(a.server_addr)) return std::nullopt; }
         else if (f == 4 && wt == 2) { if (!rd.readString(a.server_name)) return std::nullopt; }
+        else if (f == 5 && wt == 2) { if (!rd.readString(a.avatar)) return std::nullopt; }
         else if (!rd.skipField(wt)) return std::nullopt;
     }
     return a;
@@ -980,6 +994,7 @@ inline std::optional<Settings> decodeSettings(const uint8_t* d, size_t n) {
         else if (f == 4 && wt == 0) { uint64_t v; if (!rd.readVarint(v)) return std::nullopt; s.notifications = v != 0; }
         else if (f == 5 && wt == 2) { if (!rd.readString(s.server_addr)) return std::nullopt; }
         else if (f == 6 && wt == 2) { if (!rd.readString(s.server_fingerprint)) return std::nullopt; }
+        else if (f == 7 && wt == 2) { if (!rd.readString(s.data_dir)) return std::nullopt; }
         else if (!rd.skipField(wt)) return std::nullopt;
     }
     return s;

@@ -18,6 +18,7 @@ pub struct UserRecord {
     pub spk_pub: Vec<u8>,
     pub spk_sig: Vec<u8>,
     pub display_name: String,
+    pub avatar: String,
 }
 
 #[derive(Clone, Debug)]
@@ -83,6 +84,7 @@ impl RelayDb {
                 spk_pub BLOB NOT NULL,
                 spk_sig BLOB NOT NULL,
                 display_name TEXT NOT NULL DEFAULT '',
+                avatar TEXT NOT NULL DEFAULT '',
                 created_at INTEGER NOT NULL,
                 last_seen_at INTEGER NOT NULL
             );
@@ -162,6 +164,10 @@ impl RelayDb {
             );
             ",
         )?;
+        let _ = conn.execute(
+            "ALTER TABLE users ADD COLUMN avatar TEXT NOT NULL DEFAULT ''",
+            [],
+        );
         Ok(Self {
             conn: Mutex::new(conn),
         })
@@ -177,6 +183,7 @@ impl RelayDb {
         spk_pub: &[u8],
         spk_sig: &[u8],
         display_name: &str,
+        avatar: &str,
         opks: &[(u32, Vec<u8>)],
     ) -> anyhow::Result<()> {
         let mut conn = self.conn.lock().unwrap();
@@ -198,15 +205,16 @@ impl RelayDb {
         }
 
         tx.execute(
-            "INSERT INTO users (user_id, ik_sign_pub, ik_dh_pub, identity_binding_sig, spk_id, spk_pub, spk_sig, display_name, created_at, last_seen_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9)
+            "INSERT INTO users (user_id, ik_sign_pub, ik_dh_pub, identity_binding_sig, spk_id, spk_pub, spk_sig, display_name, avatar, created_at, last_seen_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10)
              ON CONFLICT(user_id) DO UPDATE SET
                spk_id = excluded.spk_id,
                spk_pub = excluded.spk_pub,
                spk_sig = excluded.spk_sig,
                display_name = CASE WHEN excluded.display_name != '' THEN excluded.display_name ELSE users.display_name END,
+               avatar = CASE WHEN excluded.avatar != '' THEN excluded.avatar ELSE users.avatar END,
                last_seen_at = excluded.last_seen_at",
-            params![user_id, ik_sign_pub, ik_dh_pub, identity_binding_sig, spk_id, spk_pub, spk_sig, display_name, ts],
+            params![user_id, ik_sign_pub, ik_dh_pub, identity_binding_sig, spk_id, spk_pub, spk_sig, display_name, avatar, ts],
         )?;
 
         for (opk_id, opk_pub) in opks {
@@ -219,11 +227,25 @@ impl RelayDb {
         Ok(())
     }
 
+    pub fn update_user_profile(
+        &self,
+        user_id: &str,
+        display_name: &str,
+        avatar: &str,
+    ) -> anyhow::Result<bool> {
+        let conn = self.conn.lock().unwrap();
+        let n = conn.execute(
+            "UPDATE users SET display_name = ?2, avatar = ?3, last_seen_at = ?4 WHERE user_id = ?1",
+            params![user_id, display_name, avatar, now_secs()],
+        )?;
+        Ok(n > 0)
+    }
+
     pub fn get_user(&self, user_id: &str) -> anyhow::Result<Option<UserRecord>> {
         let conn = self.conn.lock().unwrap();
         let rec = conn
             .query_row(
-                "SELECT user_id, ik_sign_pub, ik_dh_pub, identity_binding_sig, spk_id, spk_pub, spk_sig, display_name
+                "SELECT user_id, ik_sign_pub, ik_dh_pub, identity_binding_sig, spk_id, spk_pub, spk_sig, display_name, avatar
                  FROM users WHERE user_id = ?1",
                 params![user_id],
                 |r| {
@@ -236,6 +258,7 @@ impl RelayDb {
                         spk_pub: r.get(5)?,
                         spk_sig: r.get(6)?,
                         display_name: r.get(7)?,
+                        avatar: r.get(8)?,
                     })
                 },
             )
@@ -243,10 +266,10 @@ impl RelayDb {
         Ok(rec)
     }
 
-    pub fn list_directory(&self) -> anyhow::Result<Vec<(String, String, Vec<u8>)>> {
+    pub fn list_directory(&self) -> anyhow::Result<Vec<(String, String, String, Vec<u8>)>> {
         let conn = self.conn.lock().unwrap();
-        let mut stmt = conn.prepare("SELECT user_id, display_name, ik_sign_pub FROM users ORDER BY user_id")?;
-        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+        let mut stmt = conn.prepare("SELECT user_id, display_name, avatar, ik_sign_pub FROM users ORDER BY user_id")?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?;
         let mut out = Vec::new();
         for row in rows {
             out.push(row?);

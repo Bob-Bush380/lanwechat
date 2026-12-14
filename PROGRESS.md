@@ -125,7 +125,7 @@
   - 从 `dist\LanWeChat\wechat-ui.exe` 启动，`wechat-core.exe` 同目录拉起，独立 profile 正常进入登录页；
   - `windeployqt --debug` 复制 Qt6 Core/Gui/Widgets/Network/Svg、platforms、imageformats、styles、tls 插件成功。
 - Release 打包：`build-windows.ps1 -Configuration Release -Offline` 已跑通，生成 `dist\LanWeChat` 与 `dist\LanWeChat-0.1.0-windows-x64.zip`（约 31.2 MB）；从包内 `wechat-ui.exe` 以独立 profile 启动，正常进入登录/创建账号页，核心由同目录 `wechat-core.exe` 拉起。再用 Alice 实际数据启动进入主界面，验证历史会话、附件气泡、设置页备份文案和「发送文件」非原生对话框，表现与 Debug 一致。
-- Inno Setup 安装包：本机未安装 ISCC，脚本明确告警跳过；`.iss` 已提供。
+- Inno Setup 安装包：本机当时未安装 ISCC，脚本告警跳过；`.iss` 已提供。2026-12-14 已补齐，见「安装包生成」小节。
 - 文档：`README.md`、`ARCHITECTURE.md`、本文件。
 
 ## UI/交互优化迭代（2026-12-10）
@@ -237,10 +237,20 @@
 - 新增测试 `revoke_file_purges_relay_blob_and_notifies_peer` 与 `revoke_signal_is_queued_for_offline_peer`，断言 blob 目录消失、对方看到撤回、离线队列入队与出队。
 - 撤回时间窗分档（2026-12-14）：文本仍为 2 分钟；图片/文件放宽到 3 小时，避免大文件上传耗时把窗口耗光。判断集中在 `revoke_window_ms()`，Qt 端 `main_window.cpp` 同步，附 `revoke_window_tests` 单测。
 
+## 安装包生成（2026-12-14）
+
+状态：**已完成，安装/卸载实测通过**
+
+- 通过 `winget install JRSoftware.InnoSetup` 安装 Inno Setup 6.7.3，实际路径 `%LOCALAPPDATA%\Programs\Inno Setup 6\ISCC.exe`（按用户安装）；`build-windows.ps1` 的 ISCC 探测已加入该路径。
+- 官方安装包不含简体中文语言文件，已补 `Languages\ChineseSimplified.isl`；缺失时 ISCC 会报 `Couldn't open include file`。
+- 产物 `dist\LinXi-Setup-0.1.0-x64.exe`（约 19.3 MB，`PrivilegesRequired=lowest`，默认装到 `%LOCALAPPDATA%\Programs\LinXi`）。
+- 验证：`/VERYSILENT /DIR=<临时目录>` 安装后 `wechat-ui.exe`、`wechat-core.exe`、Qt 运行库齐全；`unins000.exe /VERYSILENT` 卸载后目录清空。
+- 运行时进程检测生效：客户端或服务端在跑时打包直接中止并提示先关闭。
+
 ## 待办 / 风险
 
 1. 在真实 Linux 桌面（Ubuntu 22.04/24.04）完成双端截图、灯箱与附件人工验收；CI 目前只构建 `.deb`/AppDir。
 2. 修复快速 Ctrl+Home 分页并发复用旧游标。
 3. 服务端向被移出成员推送 GroupState（`RevokeSignal` 广播已完成）。
 4. Windows 未启用 SQLCipher 需在构建机安装 Strawberry Perl + NASM，随后切换 `bundled-sqlcipher-vendored-openssl`。
-5. Inno Setup 安装包需在安装 ISCC 的机器上生成。
+5. 安装包已可在本机生成（见「安装包生成」）；换机器打包仍需装 Inno Setup 6 并补 `ChineseSimplified.isl`。

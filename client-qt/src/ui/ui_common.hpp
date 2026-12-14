@@ -2,9 +2,11 @@
 
 #include <QColor>
 #include <QIcon>
+#include <QImage>
 #include <QObject>
 #include <QPixmap>
 #include <QString>
+#include <QVector>
 #include <QWidget>
 
 class QAction;
@@ -117,6 +119,18 @@ QIcon makeIcon(Icon icon, const QColor& color, int size = 24);
 QPixmap appLogoPixmap(int size, qreal dpr = 1.0);
 QIcon appLogoIcon();
 
+struct PresetAvatar {
+    QString id;
+    QString label;
+    QString resourcePath;
+};
+
+const QVector<PresetAvatar>& presetAvatars();
+void setAvatarForId(const QString& id, const QString& avatarSpec);
+QString avatarForId(const QString& id);
+QPixmap avatarPixmapForSpec(const QString& avatarSpec, int size);
+QString encodeAvatarImage(const QImage& image);
+
 QPixmap renderAvatar(const QString& id, const QString& name, int size);
 QPixmap renderGroupAvatar(const QStringList& memberIds, int size);
 QPixmap renderFileBadge(const QString& fileName, int w, int h);
@@ -129,6 +143,8 @@ class AvatarWidget : public QWidget {
 public:
     explicit AvatarWidget(QWidget* parent = nullptr);
     void setIdentity(const QString& id, const QString& name);
+    void setAvatarSpec(const QString& spec);
+    void clearAvatarSpecOverride();
     void setImage(const QString& path);
     void setGroup(const QStringList& memberIds);
     void setSize(int size);
@@ -147,6 +163,8 @@ private:
     QString name_;
     QStringList members_;
     QPixmap image_;
+    QString specOverride_;
+    bool hasSpecOverride_ = false;
     int size_ = 44;
     bool clickable_ = false;
 };

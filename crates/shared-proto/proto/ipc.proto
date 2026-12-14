@@ -96,6 +96,7 @@ message AppRequest {
     ListGroups list_groups = 35;
     ListContactGroups list_contact_groups = 36;
     SaveContactGroups save_contact_groups = 37;
+    UpdateProfile update_profile = 38;
   }
 }
 
@@ -151,6 +152,7 @@ message AppState {
   bool enter_sends = 8;
   string connection_state = 9;
   bool password_set = 10;
+  string avatar = 11;
 }
 
 message Account {
@@ -158,6 +160,7 @@ message Account {
   string nickname = 2;
   string server_addr = 3;
   string server_name = 4;
+  string avatar = 5;
 }
 
 message Contact {
@@ -170,6 +173,7 @@ message Contact {
   bool key_changed = 7;
   bool blocked = 8;
   bool online = 9;
+  string avatar = 10;
 }
 
 message ContactList {
@@ -300,6 +304,7 @@ message Settings {
   bool notifications = 4;
   string server_addr = 5;
   string server_fingerprint = 6;
+  string data_dir = 7;
 }
 
 message Empty {}
@@ -316,6 +321,7 @@ message RegisterAccount {
   string server_addr = 3;
   string server_fingerprint = 4;
   string password = 5;
+  string avatar = 6;
 }
 message Login {
   string user_id = 1;
@@ -367,6 +373,10 @@ message ExportBackup { string passphrase = 1; string path = 2; }
 message ImportBackup { string path = 1; string passphrase = 2; }
 message ListContactGroups {}
 message SaveContactGroups { repeated ContactGroup groups = 1; }
+message UpdateProfile {
+  string nickname = 1;
+  string avatar = 2;
+}
 
 // ---------------------------------------------------------------------------
 // Events (Core -> Qt)

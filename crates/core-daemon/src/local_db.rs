@@ -60,6 +60,7 @@ pub struct ContactRecord {
     pub safety_verified: bool,
     pub key_changed_unacked: bool,
     pub blocked: bool,
+    pub avatar: String,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -189,12 +190,14 @@ impl LocalDb {
                 ik_dh_pub BLOB NOT NULL,
                 safety_verified INTEGER NOT NULL DEFAULT 0,
                 key_changed_unacked INTEGER NOT NULL DEFAULT 0,
-                blocked INTEGER NOT NULL DEFAULT 0
+                blocked INTEGER NOT NULL DEFAULT 0,
+                avatar TEXT NOT NULL DEFAULT ''
             );
 
             CREATE TABLE IF NOT EXISTS profiles (
                 user_id TEXT PRIMARY KEY,
-                nickname TEXT NOT NULL DEFAULT ''
+                nickname TEXT NOT NULL DEFAULT '',
+                avatar TEXT NOT NULL DEFAULT ''
             );
 
             CREATE TABLE IF NOT EXISTS conversations (
@@ -314,6 +317,14 @@ impl LocalDb {
             CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(tokens, tokenize='unicode61');
             ",
         )?;
+        let _ = conn.execute(
+            "ALTER TABLE contacts ADD COLUMN avatar TEXT NOT NULL DEFAULT ''",
+            [],
+        );
+        let _ = conn.execute(
+            "ALTER TABLE profiles ADD COLUMN avatar TEXT NOT NULL DEFAULT ''",
+            [],
+        );
         Ok(Self {
             conn: Mutex::new(conn),
             search_key: derive_search_key(&vault),
@@ -472,18 +483,44 @@ impl LocalDb {
             .optional()?)
     }
 
+    pub fn update_account_profile(&self, nickname: &str, avatar: &str) -> anyhow::Result<()> {
+        {
+            let conn = self.conn.lock().unwrap();
+            let enc_nick = self.encrypt(b"meta:nickname", nickname.as_bytes())?;
+            let enc_avatar = self.encrypt(b"meta:avatar", avatar.as_bytes())?;
+            conn.execute(
+                "INSERT OR REPLACE INTO account_meta (key, enc_value) VALUES ('nickname', ?1)",
+                params![enc_nick],
+            )?;
+            conn.execute(
+                "INSERT OR REPLACE INTO account_meta (key, enc_value) VALUES ('avatar', ?1)",
+                params![enc_avatar],
+            )?;
+            conn.execute(
+                "INSERT OR REPLACE INTO settings (key, value) VALUES ('nickname', ?1)",
+                params![nickname],
+            )?;
+            conn.execute(
+                "INSERT OR REPLACE INTO settings (key, value) VALUES ('avatar', ?1)",
+                params![avatar],
+            )?;
+        }
+        Ok(())
+    }
+
     // ---- contacts -------------------------------------------------------
     pub fn upsert_contact(&self, c: &ContactRecord) -> anyhow::Result<()> {
         let conn = self.conn.lock().unwrap();
         conn.execute(
-            "INSERT INTO contacts (user_id, remark_name, nickname, ik_sign_pub, ik_dh_pub, safety_verified, key_changed_unacked, blocked)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+            "INSERT INTO contacts (user_id, remark_name, nickname, ik_sign_pub, ik_dh_pub, safety_verified, key_changed_unacked, blocked, avatar)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
              ON CONFLICT(user_id) DO UPDATE SET
                remark_name = CASE WHEN excluded.remark_name != '' THEN excluded.remark_name ELSE contacts.remark_name END,
                nickname = CASE WHEN excluded.nickname != '' THEN excluded.nickname ELSE contacts.nickname END,
                ik_sign_pub = excluded.ik_sign_pub,
                ik_dh_pub = excluded.ik_dh_pub,
-               blocked = excluded.blocked",
+               blocked = excluded.blocked,
+               avatar = CASE WHEN excluded.avatar != '' THEN excluded.avatar ELSE contacts.avatar END",
             params![
                 c.user_id,
                 c.remark_name,
@@ -492,7 +529,8 @@ impl LocalDb {
                 c.ik_dh_pub,
                 i32::from(c.safety_verified),
                 i32::from(c.key_changed_unacked),
-                i32::from(c.blocked)
+                i32::from(c.blocked),
+                c.avatar
             ],
         )?;
         Ok(())
@@ -502,7 +540,7 @@ impl LocalDb {
         let conn = self.conn.lock().unwrap();
         let rec = conn
             .query_row(
-                "SELECT user_id, remark_name, nickname, ik_sign_pub, ik_dh_pub, safety_verified, key_changed_unacked, blocked
+                "SELECT user_id, remark_name, nickname, ik_sign_pub, ik_dh_pub, safety_verified, key_changed_unacked, blocked, avatar
                  FROM contacts WHERE user_id = ?1",
                 params![user_id],
                 |r| {
@@ -515,6 +553,7 @@ impl LocalDb {
                         safety_verified: r.get::<_, i32>(5)? != 0,
                         key_changed_unacked: r.get::<_, i32>(6)? != 0,
                         blocked: r.get::<_, i32>(7)? != 0,
+                        avatar: r.get(8)?,
                     })
                 },
             )
@@ -525,7 +564,7 @@ impl LocalDb {
     pub fn list_contacts(&self) -> anyhow::Result<Vec<ContactRecord>> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(
-            "SELECT user_id, remark_name, nickname, ik_sign_pub, ik_dh_pub, safety_verified, key_changed_unacked, blocked
+            "SELECT user_id, remark_name, nickname, ik_sign_pub, ik_dh_pub, safety_verified, key_changed_unacked, blocked, avatar
              FROM contacts ORDER BY user_id",
         )?;
         let rows = stmt.query_map([], |r| {
@@ -538,6 +577,7 @@ impl LocalDb {
                 safety_verified: r.get::<_, i32>(5)? != 0,
                 key_changed_unacked: r.get::<_, i32>(6)? != 0,
                 blocked: r.get::<_, i32>(7)? != 0,
+                avatar: r.get(8)?,
             })
         })?;
         let mut out = Vec::new();
@@ -578,6 +618,20 @@ impl LocalDb {
         Ok(())
     }
 
+    pub fn update_contact_profile(
+        &self,
+        user_id: &str,
+        nickname: &str,
+        avatar: &str,
+    ) -> anyhow::Result<bool> {
+        let conn = self.conn.lock().unwrap();
+        let n = conn.execute(
+            "UPDATE contacts SET nickname = CASE WHEN ?2 != '' THEN ?2 ELSE nickname END, avatar = ?3 WHERE user_id = ?1",
+            params![user_id, nickname, avatar],
+        )?;
+        Ok(n > 0)
+    }
+
     pub fn mark_contact_key_changed(&self, user_id: &str) -> anyhow::Result<()> {
         let conn = self.conn.lock().unwrap();
         conn.execute(
@@ -587,16 +641,30 @@ impl LocalDb {
         Ok(())
     }
 
-    pub fn upsert_profile(&self, user_id: &str, nickname: &str) -> anyhow::Result<()> {
-        if nickname.is_empty() {
+    pub fn upsert_profile(&self, user_id: &str, nickname: &str, avatar: Option<&str>) -> anyhow::Result<()> {
+        if nickname.is_empty() && avatar.is_none() {
             return Ok(());
         }
         let conn = self.conn.lock().unwrap();
-        conn.execute(
-            "INSERT INTO profiles (user_id, nickname) VALUES (?1, ?2)
-             ON CONFLICT(user_id) DO UPDATE SET nickname = excluded.nickname",
-            params![user_id, nickname],
-        )?;
+        match avatar {
+            Some(av) => {
+                conn.execute(
+                    "INSERT INTO profiles (user_id, nickname, avatar) VALUES (?1, ?2, ?3)
+                     ON CONFLICT(user_id) DO UPDATE SET
+                       nickname = CASE WHEN excluded.nickname != '' THEN excluded.nickname ELSE profiles.nickname END,
+                       avatar = excluded.avatar",
+                    params![user_id, nickname, av],
+                )?;
+            }
+            None => {
+                conn.execute(
+                    "INSERT INTO profiles (user_id, nickname) VALUES (?1, ?2)
+                     ON CONFLICT(user_id) DO UPDATE SET
+                       nickname = CASE WHEN excluded.nickname != '' THEN excluded.nickname ELSE profiles.nickname END",
+                    params![user_id, nickname],
+                )?;
+            }
+        }
         Ok(())
     }
 
@@ -605,6 +673,18 @@ impl LocalDb {
         Ok(conn
             .query_row(
                 "SELECT nickname FROM profiles WHERE user_id = ?1",
+                params![user_id],
+                |r| r.get(0),
+            )
+            .optional()?
+            .unwrap_or_default())
+    }
+
+    pub fn get_profile_avatar(&self, user_id: &str) -> anyhow::Result<String> {
+        let conn = self.conn.lock().unwrap();
+        Ok(conn
+            .query_row(
+                "SELECT avatar FROM profiles WHERE user_id = ?1",
                 params![user_id],
                 |r| r.get(0),
             )

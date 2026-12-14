@@ -27,6 +27,16 @@ pub mod signing {
     pub fn revoke_payload(msg_uuid: &str, target_id: &str, revoked_at_ms: i64) -> String {
         format!("lanwechat.revoke.v1\n{msg_uuid}\n{target_id}\n{revoked_at_ms}")
     }
+
+    /// Signed by the user when updating their profile: `POST /api/v1/profile`.
+    pub fn update_profile_payload(
+        user_id: &str,
+        timestamp_ms: i64,
+        display_name: &str,
+        avatar: &str,
+    ) -> String {
+        format!("lanwechat.update-profile.v1\n{user_id}\n{timestamp_ms}\n{display_name}\n{avatar}")
+    }
 }
 pub const IPC_PROTOCOL_VERSION: u32 = 1;
 

@@ -301,6 +301,7 @@ async fn handle_client_envelope(
                     &spk_pub,
                     &upload.spk_sig,
                     "",
+                    "",
                     &opks,
                 )
             })();

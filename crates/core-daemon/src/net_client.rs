@@ -218,6 +218,7 @@ impl HttpsClient {
 pub struct DirectoryUser {
     pub user_id: String,
     pub display_name: String,
+    pub avatar: String,
     pub ik_sign_pub_hex: String,
 }
 
@@ -253,6 +254,11 @@ pub async fn fetch_directory(
                     .and_then(|s| s.as_str())
                     .unwrap_or_default()
                     .to_string(),
+                avatar: v
+                    .get("avatar")
+                    .and_then(|s| s.as_str())
+                    .unwrap_or_default()
+                    .to_string(),
                 ik_sign_pub_hex: v
                     .get("ik_sign_pub_hex")
                     .and_then(|s| s.as_str())
@@ -281,6 +287,7 @@ pub async fn register_http(
     tls_cfg: Arc<ClientConfig>,
     user_id: &str,
     display_name: &str,
+    avatar: &str,
     id: &IdentityKeyPair,
     spk: &crypto_e2ee::identity::SignedPreKey,
     opks: &[crypto_e2ee::identity::OneTimePreKey],
@@ -289,6 +296,7 @@ pub async fn register_http(
     let body_json = serde_json::json!({
         "user_id": user_id,
         "display_name": display_name,
+        "avatar": avatar,
         "ik_sign_pub_hex": hex::encode(id.sign_public),
         "ik_dh_pub_hex": hex::encode(id.dh_public),
         "identity_binding_sig_hex": hex::encode(&id.binding_signature),
@@ -313,6 +321,47 @@ pub async fn register_http(
     if !status.is_success() {
         anyhow::bail!(
             "register failed ({status}): {}",
+            String::from_utf8_lossy(&bytes)
+        );
+    }
+    Ok(())
+}
+
+pub async fn update_profile_http(
+    addr: &str,
+    tls_cfg: Arc<ClientConfig>,
+    user_id: &str,
+    display_name: &str,
+    avatar: &str,
+    id: &IdentityKeyPair,
+) -> anyhow::Result<()> {
+    let ts = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0);
+    let canonical = shared_proto::signing::update_profile_payload(user_id, ts, display_name, avatar);
+    let sig_hex = hex::encode(id.sign(canonical.as_bytes()));
+    let mut client = HttpsClient::connect(addr, tls_cfg).await?;
+    let body_json = serde_json::json!({
+        "user_id": user_id,
+        "display_name": display_name,
+        "avatar": avatar,
+        "timestamp_ms": ts,
+        "signature_hex": sig_hex,
+    });
+    let (status, bytes) = client
+        .request(
+            Method::POST,
+            "/api/v1/profile",
+            addr,
+            &[("Content-Type", "application/json".to_string())],
+            serde_json::to_vec(&body_json)?,
+        )
+        .await?;
+    client.close();
+    if !status.is_success() {
+        anyhow::bail!(
+            "update profile failed ({status}): {}",
             String::from_utf8_lossy(&bytes)
         );
     }
@@ -407,6 +456,7 @@ pub enum NetEvent {
     RevokePushed(shared_proto::relay::RevokeSignal),
     GroupStatePushed(shared_proto::relay::GroupStateSync),
     ContactGroupsPushed(shared_proto::relay::ContactGroupSnapshot),
+    ProfileUpdated(shared_proto::relay::ProfileUpdated),
     Toast(String),
 }
 
@@ -652,6 +702,9 @@ async fn serve(
                             }
                             Some(server_envelope::Payload::ContactGroups(snapshot)) => {
                                 let _ = events.send(NetEvent::ContactGroupsPushed(snapshot));
+                            }
+                            Some(server_envelope::Payload::ProfileUpdated(profile)) => {
+                                let _ = events.send(NetEvent::ProfileUpdated(profile));
                             }
                             Some(server_envelope::Payload::AuthResult(r)) if !r.ok => {
                                 let reason = if r.error_message.contains("其他设备") {

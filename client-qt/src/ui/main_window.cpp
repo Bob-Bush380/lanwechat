@@ -5,12 +5,15 @@
 
 #include <algorithm>
 #include <QAbstractButton>
+#include <QAbstractSlider>
+#include <QAbstractSpinBox>
 #include <QAction>
 #include <QApplication>
 #include <QButtonGroup>
 #include <QCheckBox>
 #include <QClipboard>
 #include <QCloseEvent>
+#include <QComboBox>
 #include <QCursor>
 #include <QDateTime>
 #include <QDesktopServices>
@@ -21,6 +24,7 @@
 #include <QFontMetrics>
 #include <QFormLayout>
 #include <QFrame>
+#include <QGridLayout>
 #include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QImageReader>
@@ -35,26 +39,27 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
+#include <QPlainTextEdit>
 #include <QPointer>
 #include <QPushButton>
-#include <QResizeEvent>
 #include <QRegion>
-#include <QScrollArea>
+#include <QResizeEvent>
 #include <QScreen>
+#include <QScrollArea>
+#include <QScrollBar>
 #include <QSet>
 #include <QShortcut>
 #include <QSignalBlocker>
 #include <QStackedWidget>
 #include <QStandardPaths>
-#include <QTimer>
-#include <QUuid>
 #include <QStyleFactory>
+#include <QTextEdit>
 #include <QTimer>
 #include <QToolButton>
 #include <QUrl>
+#include <QUuid>
 #include <QVBoxLayout>
 #include <QWindow>
-#include <algorithm>
 
 #ifdef Q_OS_WIN
 #include <windows.h>
@@ -673,6 +678,10 @@ void MainWindow::buildUi() {
             loadContactGroups();
         }
         if (index == 2) loadFiles();
+        if (index == 3) {
+            refreshProfileCard();
+            loadSettings();
+        }
         if (winControls_) winControls_->raise();
     };
     nav_->onAvatar = [this]() { showProfileMenu(); };
@@ -933,7 +942,7 @@ QWidget* MainWindow::buildContactsPage() {
     h->addWidget(contactDetail_, 1);
 
     connect(add, &QToolButton::clicked, this, &MainWindow::showAddContact);
-    connect(groupBtn_, &QToolButton::clicked, this, [this]() { createContactGroup(); });
+    connect(groupBtn_, &QToolButton::clicked, this, &MainWindow::showManageGroupsMenu);
     contactList_->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(contactList_, &QListWidget::customContextMenuRequested, this,
             [this](const QPoint& pos) {
@@ -954,6 +963,12 @@ QWidget* MainWindow::buildContactsPage() {
         if (!item) return;
         const QString uid = item->data(Qt::UserRole).toString();
         if (uid.isEmpty()) return;
+        if (uid == myId_) {
+            nav_->setPage(3);
+            pages_->setCurrentIndex(3);
+            refreshProfileCard();
+            return;
+        }
         QString name = uid;
         for (const auto& c : contacts_) {
             if (s(c.user_id) == uid) {
@@ -969,6 +984,21 @@ QWidget* MainWindow::buildContactsPage() {
                 if (!cur) return;
                 selectedContact_ = cur->data(Qt::UserRole).toString();
                 if (selectedContact_.isEmpty()) return;
+                if (selectedContact_ == myId_) {
+                    const QString display = myNick_.isEmpty() ? myId_ : myNick_;
+                    contactAvatar_->setIdentity(myId_, display);
+                    contactName_->setText(display + QStringLiteral("（我）"));
+                    contactId_->setText(QStringLiteral("ID：") + myId_);
+                    contactStatus_->setText(
+                        QStringLiteral("<span style='color:#07C160'>●</span> 当前账号"));
+                    const QString groupName = contactGroupNameFor(myId_);
+                    contactGroupsLabel_->setText(
+                        groupName.isEmpty() ? QStringLiteral("未分组")
+                                            : QStringLiteral("分组：") + groupName);
+                    contactChatBtn_->setText(QStringLiteral("编辑个人资料 / 分组"));
+                    contactChatBtn_->setEnabled(true);
+                    return;
+                }
                 for (const auto& c : contacts_) {
                     if (s(c.user_id) != selectedContact_) continue;
                     QString name = s(c.remark.empty() ? c.nickname : c.remark);
@@ -979,24 +1009,23 @@ QWidget* MainWindow::buildContactsPage() {
                     contactStatus_->setText(
                         c.online ? QStringLiteral("<span style='color:#07C160'>●</span> 在线")
                                  : QStringLiteral("<span style='color:#8E8E93'>○</span> 离线"));
-                    QStringList groups;
-                    for (const auto& g : contactGroups_) {
-                        for (const auto& member : g.member_ids) {
-                            if (QString::fromStdString(member) == selectedContact_) {
-                                groups << QString::fromStdString(g.name);
-                                break;
-                            }
-                        }
-                    }
+                    const QString groupName = contactGroupNameFor(selectedContact_);
                     contactGroupsLabel_->setText(
-                        groups.isEmpty() ? QStringLiteral("未分组")
-                                         : QStringLiteral("分组：") + groups.join(QStringLiteral(" · ")));
+                        groupName.isEmpty() ? QStringLiteral("未分组")
+                                            : QStringLiteral("分组：") + groupName);
+                    contactChatBtn_->setText(QStringLiteral("发送消息"));
                     contactChatBtn_->setEnabled(true);
                     break;
                 }
             });
     connect(contactChatBtn_, &QPushButton::clicked, this, [this]() {
         if (selectedContact_.isEmpty()) return;
+        if (selectedContact_ == myId_) {
+            nav_->setPage(3);
+            pages_->setCurrentIndex(3);
+            refreshProfileCard();
+            return;
+        }
         QString name = selectedContact_;
         for (const auto& c : contacts_)
             if (s(c.user_id) == selectedContact_)
@@ -1044,6 +1073,14 @@ QWidget* MainWindow::buildSettingsPage() {
     page->setObjectName(QStringLiteral("SettingsPage"));
     auto* outer = new QVBoxLayout(page);
     outer->setContentsMargins(0, 0, 0, 0);
+    outer->setSpacing(0);
+
+    auto* dragBar = new QWidget(page);
+    dragBar->setFixedHeight(30);
+    dragBar->setProperty("dragWindow", true);
+    dragBar->installEventFilter(this);
+    outer->addWidget(dragBar);
+
     auto* scroll = new QScrollArea(page);
     scroll->setWidgetResizable(true);
     scroll->setFrameShape(QFrame::NoFrame);
@@ -1056,18 +1093,139 @@ QWidget* MainWindow::buildSettingsPage() {
     content->setObjectName(QStringLiteral("SettingsScrollContent"));
     content->setAutoFillBackground(false);
     auto* v = new QVBoxLayout(content);
-    v->setContentsMargins(40, 34, 40, 30);
+    v->setContentsMargins(40, 8, 40, 30);
     v->setSpacing(14);
 
-    auto* title = new QLabel(QStringLiteral("设置"), content);
+    auto* headerBox = new QWidget(content);
+    headerBox->setProperty("dragWindow", true);
+    headerBox->installEventFilter(this);
+    auto* headerLay = new QVBoxLayout(headerBox);
+    headerLay->setContentsMargins(0, 0, 0, 4);
+    headerLay->setSpacing(4);
+    auto* title = new QLabel(QStringLiteral("设置"), headerBox);
     title->setObjectName(QStringLiteral("PageTitle"));
-    v->addWidget(title);
-    auto* sub = new QLabel(QStringLiteral("外观、聊天、服务器与数据管理"), content);
+    headerLay->addWidget(title);
+    auto* sub = new QLabel(QStringLiteral("个人资料、外观、聊天、服务器与数据管理"), headerBox);
     sub->setObjectName(QStringLiteral("Hint"));
-    v->addWidget(sub);
-    v->addSpacing(6);
+    headerLay->addWidget(sub);
+    v->addWidget(headerBox);
 
     QVBoxLayout* body = nullptr;
+    auto* profileCard = makeCard(content, QStringLiteral("个人资料"), &body);
+    auto* topProf = new QHBoxLayout();
+    topProf->setSpacing(16);
+    profileAvatarPreview_ = new AvatarWidget(profileCard);
+    profileAvatarPreview_->setSize(64);
+    topProf->addWidget(profileAvatarPreview_);
+
+    auto* profMeta = new QVBoxLayout();
+    profMeta->setSpacing(4);
+    profileIdLabel_ = new QLabel(QStringLiteral("账号：-"), profileCard);
+    profileIdLabel_->setObjectName(QStringLiteral("Sub"));
+    profMeta->addWidget(profileIdLabel_);
+    auto* nickRow = new QHBoxLayout();
+    nickRow->setSpacing(8);
+    auto* nickLbl = new QLabel(QStringLiteral("昵称"), profileCard);
+    nickLbl->setFixedWidth(48);
+    profileNickEdit_ = new QLineEdit(profileCard);
+    profileNickEdit_->setObjectName(QStringLiteral("FormInput"));
+    profileNickEdit_->setPlaceholderText(QStringLiteral("输入显示昵称"));
+    profileNickEdit_->setMinimumHeight(34);
+    nickRow->addWidget(nickLbl);
+    nickRow->addWidget(profileNickEdit_, 1);
+    profMeta->addLayout(nickRow);
+
+    auto* grpRow = new QHBoxLayout();
+    grpRow->setSpacing(8);
+    auto* grpLbl = new QLabel(QStringLiteral("分组"), profileCard);
+    grpLbl->setFixedWidth(48);
+    profileGroupCombo_ = new QComboBox(profileCard);
+    profileGroupCombo_->setMinimumHeight(32);
+    auto* newGrpBtn = new QPushButton(QStringLiteral("新建分组"), profileCard);
+    newGrpBtn->setObjectName(QStringLiteral("Ghost"));
+    grpRow->addWidget(grpLbl);
+    grpRow->addWidget(profileGroupCombo_, 1);
+    grpRow->addWidget(newGrpBtn);
+    profMeta->addLayout(grpRow);
+    topProf->addLayout(profMeta, 1);
+    body->addLayout(topProf);
+
+    auto* avatarHead = new QHBoxLayout();
+    auto* avatarLbl = new QLabel(QStringLiteral("选择头像"), profileCard);
+    avatarLbl->setObjectName(QStringLiteral("Sub"));
+    avatarHead->addWidget(avatarLbl);
+    avatarHead->addStretch(1);
+    auto* uploadAvatarBtn = new QPushButton(QStringLiteral("上传图片…"), profileCard);
+    uploadAvatarBtn->setObjectName(QStringLiteral("Ghost"));
+    auto* resetAvatarBtn = new QPushButton(QStringLiteral("恢复默认"), profileCard);
+    resetAvatarBtn->setObjectName(QStringLiteral("Ghost"));
+    avatarHead->addWidget(uploadAvatarBtn);
+    avatarHead->addWidget(resetAvatarBtn);
+    body->addLayout(avatarHead);
+
+    profileAvatarGroup_ = new QButtonGroup(profileCard);
+    profileAvatarGroup_->setExclusive(true);
+    profilePresetBtns_.clear();
+    auto* grid = new QGridLayout();
+    grid->setSpacing(8);
+    const auto& presets = presetAvatars();
+    for (int i = 0; i < presets.size(); ++i) {
+        const auto& preset = presets.at(i);
+        auto* btn = new QToolButton(profileCard);
+        btn->setObjectName(QStringLiteral("AvatarPresetBtn"));
+        btn->setCheckable(true);
+        btn->setFixedSize(46, 46);
+        btn->setIconSize(QSize(36, 36));
+        btn->setCursor(Qt::PointingHandCursor);
+        btn->setToolTip(preset.label);
+        btn->setProperty("avatarId", preset.id);
+        btn->setIcon(QIcon(avatarPixmapForSpec(preset.id, 36)));
+        profileAvatarGroup_->addButton(btn, i);
+        profilePresetBtns_.push_back(btn);
+        grid->addWidget(btn, i / 8, i % 8);
+        connect(btn, &QToolButton::clicked, this, [this, spec = preset.id]() {
+            draftAvatarSpec_ = spec;
+            if (profileAvatarPreview_) {
+                profileAvatarPreview_->setAvatarSpec(draftAvatarSpec_);
+            }
+        });
+    }
+    auto* gridWrap = new QHBoxLayout();
+    gridWrap->addLayout(grid);
+    gridWrap->addStretch(1);
+    body->addLayout(gridWrap);
+
+    auto* profActRow = new QHBoxLayout();
+    profActRow->addStretch(1);
+    profileSaveBtn_ = new QPushButton(QStringLiteral("保存个人资料"), profileCard);
+    profileSaveBtn_->setObjectName(QStringLiteral("Primary"));
+    profActRow->addWidget(profileSaveBtn_);
+    body->addLayout(profActRow);
+    v->addWidget(profileCard);
+
+    connect(profileNickEdit_, &QLineEdit::textChanged, this, [this](const QString& txt) {
+        if (!profileAvatarPreview_) return;
+        const QString display = txt.trimmed().isEmpty() ? myId_ : txt.trimmed();
+        profileAvatarPreview_->setIdentity(myId_, display);
+        profileAvatarPreview_->setAvatarSpec(draftAvatarSpec_);
+    });
+    connect(newGrpBtn, &QPushButton::clicked, this, [this]() {
+        if (myId_.isEmpty()) return;
+        createContactGroup({myId_});
+    });
+    connect(uploadAvatarBtn, &QPushButton::clicked, this, &MainWindow::pickProfileAvatar);
+    connect(resetAvatarBtn, &QPushButton::clicked, this, [this]() {
+        draftAvatarSpec_.clear();
+        if (profileAvatarGroup_) {
+            const bool prevExcl = profileAvatarGroup_->exclusive();
+            profileAvatarGroup_->setExclusive(false);
+            for (auto* b : profilePresetBtns_) b->setChecked(false);
+            profileAvatarGroup_->setExclusive(prevExcl);
+        }
+        if (profileAvatarPreview_) profileAvatarPreview_->setAvatarSpec(QString());
+    });
+    connect(profileSaveBtn_, &QPushButton::clicked, this, &MainWindow::saveProfile);
+
     auto* appearance = makeCard(content, QStringLiteral("外观"), &body);
     auto* themeRow = new QHBoxLayout();
     auto* themeLabel = new QLabel(QStringLiteral("外观模式"), appearance);
@@ -1126,17 +1284,27 @@ QWidget* MainWindow::buildSettingsPage() {
     v->addWidget(serverCard);
 
     auto* dataCard = makeCard(content, QStringLiteral("数据管理"), &body);
+    dataDirLabel_ = new QLabel(QStringLiteral("当前账号存储目录：加载中…"), dataCard);
+    dataDirLabel_->setObjectName(QStringLiteral("Sub"));
+    dataDirLabel_->setWordWrap(true);
+    dataDirLabel_->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    body->addWidget(dataDirLabel_);
+
     auto* dataRow = new QHBoxLayout();
+    openDataDirBtn_ = new QPushButton(QStringLiteral("打开数据目录"), dataCard);
+    openDataDirBtn_->setObjectName(QStringLiteral("Ghost"));
     auto* exportBtn = new QPushButton(QStringLiteral("导出聊天备份"), dataCard);
     exportBtn->setObjectName(QStringLiteral("Ghost"));
     auto* importBtn = new QPushButton(QStringLiteral("导入备份"), dataCard);
     importBtn->setObjectName(QStringLiteral("Ghost"));
+    dataRow->addWidget(openDataDirBtn_);
     dataRow->addWidget(exportBtn);
     dataRow->addWidget(importBtn);
     dataRow->addStretch(1);
     body->addLayout(dataRow);
     auto* note = new QLabel(
-        QStringLiteral("导出账号配置与本地聊天数据备份，可设置备份口令保护。"), dataCard);
+        QStringLiteral("聊天数据库（chat_data）与收发文件（chat_files）按账号分目录保存在文档/lanchat下；可导出加密备份文件。"),
+        dataCard);
     note->setObjectName(QStringLiteral("Hint"));
     note->setWordWrap(true);
     body->addWidget(note);
@@ -1155,8 +1323,13 @@ QWidget* MainWindow::buildSettingsPage() {
     v->addStretch(1);
 
     scroll->setWidget(content);
-    outer->addWidget(scroll);
+    outer->addWidget(scroll, 1);
 
+    connect(openDataDirBtn_, &QPushButton::clicked, this, [this]() {
+        const QString target = dataDir_.isEmpty() ? ipc::IpcClient::defaultDataDir() : dataDir_;
+        QDir().mkpath(target);
+        QDesktopServices::openUrl(QUrl::fromLocalFile(target));
+    });
     connect(themeLightBtn_, &QPushButton::clicked, this, [this]() {
         applyTheme(QStringLiteral("light"));
         persistSettings();
@@ -1286,6 +1459,8 @@ void MainWindow::bootstrap() {
         if (!st) return;
         myId_ = s(st->user_id);
         myNick_ = s(st->nickname);
+        myAvatar_ = s(st->avatar);
+        if (!myId_.isEmpty()) setAvatarForId(myId_, myAvatar_);
         serverAddr_ = s(st->server_addr);
         serverFp_ = s(st->server_fingerprint);
         enterSends_ = st->enter_sends;
@@ -1310,6 +1485,7 @@ void MainWindow::loadAll() {
     loadSettings();
     updateConnectionState(QStringLiteral("Connected"), {});
     serverInfoLabel_->setText(serverAddr_.isEmpty() ? QStringLiteral("未设置") : serverAddr_);
+    refreshProfileCard();
 }
 
 void MainWindow::loadConversations() {
@@ -1337,9 +1513,16 @@ void MainWindow::loadContacts() {
         const auto* list = std::get_if<ipc::ContactList>(&r.result);
         if (!list) return;
         contacts_.clear();
-        for (const auto& c : list->contacts) contacts_.push_back(c);
+        for (const auto& c : list->contacts) {
+            contacts_.push_back(c);
+            setAvatarForId(s(c.user_id), s(c.avatar));
+        }
         contactModel_->setContacts(contacts_);
         rebuildContacts();
+        if (sessionList_) sessionList_->viewport()->update();
+        if (chat_) {
+            for (auto* lv : chat_->findChildren<QListView*>()) lv->viewport()->update();
+        }
     });
 }
 
@@ -1368,6 +1551,8 @@ void MainWindow::loadSettings() {
         enterSends_ = st->enter_sends;
         closeToTray_ = st->close_to_tray;
         notifications_ = st->notifications;
+        dataDir_ = s(st->data_dir);
+        if (dataDir_.isEmpty()) dataDir_ = ipc::IpcClient::defaultDataDir();
         QSignalBlocker b1a(themeLightBtn_);
         QSignalBlocker b1b(themeDarkBtn_);
         QSignalBlocker b2(enterSendsBox_);
@@ -1382,6 +1567,10 @@ void MainWindow::loadSettings() {
         applyTheme(s(st->theme));
         chat_->setEnterSends(enterSends_);
         serverInfoLabel_->setText(serverAddr_.isEmpty() ? QStringLiteral("未设置") : serverAddr_);
+        if (dataDirLabel_) {
+            dataDirLabel_->setText(QStringLiteral("当前账号存储目录：") + dataDir_);
+        }
+        refreshProfileCard();
     });
 }
 
@@ -1409,6 +1598,25 @@ void MainWindow::rebuildContacts() {
     QSignalBlocker block(contactList_);
     contactList_->clear();
 
+    QVector<Contact> entries = contacts_;
+    if (!myId_.isEmpty()) {
+        bool hasSelf = false;
+        for (const auto& c : entries) {
+            if (s(c.user_id) == myId_) {
+                hasSelf = true;
+                break;
+            }
+        }
+        if (!hasSelf) {
+            Contact me;
+            me.user_id = myId_.toStdString();
+            me.nickname = myNick_.toStdString();
+            me.avatar = myAvatar_.toStdString();
+            me.online = true;
+            entries.push_front(me);
+        }
+    }
+
     auto displayName = [](const Contact& c) {
         QString name = s(c.remark.empty() ? c.nickname : c.remark);
         if (name.isEmpty()) name = s(c.user_id);
@@ -1427,10 +1635,13 @@ void MainWindow::rebuildContacts() {
         item->setForeground(ThemeManager::instance().theme().muted);
     };
     auto addContact = [&](const Contact& c) {
-        const QString name = displayName(c);
+        const QString uid = s(c.user_id);
+        const bool isSelf = !myId_.isEmpty() && uid == myId_;
+        const QString baseName = displayName(c);
+        const QString shownName = isSelf ? baseName + QStringLiteral(" (我)") : baseName;
         auto* item = new QListWidgetItem(contactList_);
-        item->setData(Qt::UserRole, s(c.user_id));
-        item->setData(Qt::UserRole + 1, name + QStringLiteral(" ") + s(c.user_id));
+        item->setData(Qt::UserRole, uid);
+        item->setData(Qt::UserRole + 1, shownName + QStringLiteral(" ") + uid);
         item->setSizeHint(QSize(0, 58));
         auto* row = new QWidget(contactList_);
         auto* h = new QHBoxLayout(row);
@@ -1438,13 +1649,13 @@ void MainWindow::rebuildContacts() {
         h->setSpacing(10);
         auto* av = new AvatarWidget(row);
         av->setSize(38);
-        av->setIdentity(s(c.user_id), name);
+        av->setIdentity(uid, baseName);
         h->addWidget(av);
         auto* col = new QVBoxLayout();
         col->setSpacing(1);
-        auto* n = new QLabel(name, row);
+        auto* n = new QLabel(shownName, row);
         n->setStyleSheet(QStringLiteral("font-size:13px; font-weight:600;"));
-        auto* id = new QLabel(QStringLiteral("ID：") + s(c.user_id), row);
+        auto* id = new QLabel(QStringLiteral("ID：") + uid, row);
         id->setObjectName(QStringLiteral("Sub"));
         col->addWidget(n);
         col->addWidget(id);
@@ -1455,29 +1666,35 @@ void MainWindow::rebuildContacts() {
 
     QSet<QString> assigned;
     for (const auto& g : contactGroups_) {
-        const QString gid = s(g.group_id);
         QVector<Contact> members;
-        for (const auto& c : contacts_) {
-            if (assigned.contains(s(c.user_id))) continue;
+        for (const auto& c : entries) {
+            const QString uid = s(c.user_id);
+            if (assigned.contains(uid)) continue;
             for (const auto& m : g.member_ids) {
-                if (s(m) == s(c.user_id)) {
+                if (s(m) == uid) {
                     members.push_back(c);
-                    assigned.insert(s(c.user_id));
+                    assigned.insert(uid);
                     break;
                 }
             }
         }
         std::sort(members.begin(), members.end(), [&](const Contact& a, const Contact& b) {
+            const bool aSelf = s(a.user_id) == myId_;
+            const bool bSelf = s(b.user_id) == myId_;
+            if (aSelf != bSelf) return aSelf;
             return displayName(a).localeAwareCompare(displayName(b)) < 0;
         });
         addHeader(QStringLiteral("%1 · %2").arg(s(g.name)).arg(members.size()));
         for (const auto& c : members) addContact(c);
     }
     QVector<Contact> ungrouped;
-    for (const auto& c : contacts_) {
+    for (const auto& c : entries) {
         if (!assigned.contains(s(c.user_id))) ungrouped.push_back(c);
     }
     std::sort(ungrouped.begin(), ungrouped.end(), [&](const Contact& a, const Contact& b) {
+        const bool aSelf = s(a.user_id) == myId_;
+        const bool bSelf = s(b.user_id) == myId_;
+        if (aSelf != bSelf) return aSelf;
         return displayName(a).localeAwareCompare(displayName(b)) < 0;
     });
     if (!contactGroups_.isEmpty()) addHeader(QStringLiteral("未分组 · %1").arg(ungrouped.size()));
@@ -1522,6 +1739,17 @@ void MainWindow::rebuildContacts() {
             break;
         }
     }
+    if (!keep.isEmpty() && contactGroupsLabel_) {
+        const QString groupName = contactGroupNameFor(keep);
+        contactGroupsLabel_->setText(
+            groupName.isEmpty() ? QStringLiteral("未分组")
+                                : QStringLiteral("分组：") + groupName);
+        if (keep == myId_ && contactAvatar_ && contactName_) {
+            const QString display = myNick_.isEmpty() ? myId_ : myNick_;
+            contactAvatar_->setIdentity(myId_, display);
+            contactName_->setText(display + QStringLiteral("（我）"));
+        }
+    }
 }
 
 void MainWindow::loadContactGroups() {
@@ -1534,6 +1762,7 @@ void MainWindow::loadContactGroups() {
         contactGroups_.clear();
         for (const auto& g : list->groups) contactGroups_.push_back(g);
         rebuildContacts();
+        refreshProfileCard();
     });
 }
 
@@ -1552,7 +1781,28 @@ void MainWindow::persistContactGroups() {
             for (const auto& g : list->groups) contactGroups_.push_back(g);
         }
         rebuildContacts();
+        refreshProfileCard();
     });
+}
+
+QString MainWindow::contactGroupFor(const QString& userId) const {
+    if (userId.isEmpty()) return {};
+    for (const auto& g : contactGroups_) {
+        for (const auto& m : g.member_ids) {
+            if (s(m) == userId) return s(g.group_id);
+        }
+    }
+    return {};
+}
+
+QString MainWindow::contactGroupNameFor(const QString& userId) const {
+    if (userId.isEmpty()) return {};
+    for (const auto& g : contactGroups_) {
+        for (const auto& m : g.member_ids) {
+            if (s(m) == userId) return s(g.name);
+        }
+    }
+    return {};
 }
 
 void MainWindow::createContactGroup(const QStringList& members) {
@@ -1600,54 +1850,149 @@ void MainWindow::assignContactToGroup(const QString& contactId, const QString& g
     persistContactGroups();
 }
 
-void MainWindow::showContactGroupMenu(const QPoint& globalPos, const QString& contactId) {
+void MainWindow::showManageGroupsMenu() {
     QMenu menu(this);
     preparePopupMenu(&menu);
 
-    QString displayName = contactId;
-    for (const auto& c : contacts_) {
-        if (s(c.user_id) == contactId) {
-            const QString n = s(c.remark.empty() ? c.nickname : c.remark);
-            if (!n.isEmpty()) displayName = n;
-            break;
+    auto* createAct = menu.addAction(QStringLiteral("新建分组…"));
+    connect(createAct, &QAction::triggered, this, [this]() { createContactGroup(); });
+
+    if (!myId_.isEmpty()) {
+        auto* myMenu = menu.addMenu(QStringLiteral("设置我的分组"));
+        preparePopupMenu(myMenu);
+        const QString myGroup = contactGroupFor(myId_);
+        auto* ungroupedAct = myMenu->addAction(QStringLiteral("未分组（移出分组）"));
+        ungroupedAct->setCheckable(true);
+        ungroupedAct->setChecked(myGroup.isEmpty());
+        connect(ungroupedAct, &QAction::triggered, this, [this]() {
+            assignContactToGroup(myId_, QString());
+        });
+        if (!contactGroups_.isEmpty()) myMenu->addSeparator();
+        for (const auto& g : contactGroups_) {
+            const QString gid = s(g.group_id);
+            auto* act = myMenu->addAction(s(g.name));
+            act->setCheckable(true);
+            act->setChecked(gid == myGroup);
+            connect(act, &QAction::triggered, this, [this, gid]() {
+                assignContactToGroup(myId_, gid);
+            });
+        }
+        myMenu->addSeparator();
+        auto* createAndJoin = myMenu->addAction(QStringLiteral("新建分组并加入我…"));
+        connect(createAndJoin, &QAction::triggered, this, [this]() {
+            createContactGroup({myId_});
+        });
+    }
+
+    if (!contactGroups_.isEmpty()) {
+        menu.addSeparator();
+        auto* renameMenu = menu.addMenu(QStringLiteral("重命名分组"));
+        preparePopupMenu(renameMenu);
+        auto* delMenu = menu.addMenu(QStringLiteral("删除分组"));
+        preparePopupMenu(delMenu);
+        for (const auto& g : contactGroups_) {
+            const QString gid = s(g.group_id);
+            const QString gname = s(g.name);
+            auto* rAct = renameMenu->addAction(gname);
+            connect(rAct, &QAction::triggered, this, [this, gid, gname]() {
+                bool ok = false;
+                const QString next = QInputDialog::getText(
+                                         this, QStringLiteral("重命名分组"), QStringLiteral("分组名称"),
+                                         QLineEdit::Normal, gname, &ok)
+                                         .trimmed();
+                if (!ok || next.isEmpty() || next == gname) return;
+                for (const auto& other : contactGroups_) {
+                    if (s(other.name) == next) {
+                        Toast::showMessage(this, QStringLiteral("分组已存在"), 1);
+                        return;
+                    }
+                }
+                for (auto& cg : contactGroups_) {
+                    if (s(cg.group_id) == gid) {
+                        cg.name = next.toStdString();
+                        break;
+                    }
+                }
+                persistContactGroups();
+            });
+            auto* dAct = delMenu->addAction(gname);
+            connect(dAct, &QAction::triggered, this, [this, gid]() {
+                for (int i = 0; i < contactGroups_.size(); ++i) {
+                    if (s(contactGroups_.at(i).group_id) == gid) {
+                        contactGroups_.removeAt(i);
+                        break;
+                    }
+                }
+                persistContactGroups();
+            });
         }
     }
 
-    auto* chatAct = menu.addAction(QStringLiteral("发送消息"));
-    connect(chatAct, &QAction::triggered, this,
-            [this, contactId, displayName]() { openDirectChat(contactId, displayName); });
+    const QPoint pos = groupBtn_
+                           ? groupBtn_->mapToGlobal(QPoint(0, groupBtn_->height() + 4))
+                           : QCursor::pos();
+    menu.exec(pos);
+}
 
-    const QString directConvId = QStringLiteral("direct:") + contactId;
-    if (convCache_.contains(directConvId)) {
-        const Conversation conv = convCache_.value(directConvId);
-        auto* pinAct = menu.addAction(conv.pinned ? QStringLiteral("取消置顶")
-                                                  : QStringLiteral("置顶会话"));
-        auto* muteAct = menu.addAction(conv.muted ? QStringLiteral("开启消息提醒")
-                                                  : QStringLiteral("消息免打扰"));
-        connect(pinAct, &QAction::triggered, this, [this, directConvId, conv]() {
-            AppRequest req;
-            req.kind = AppRequest::Kind::SetConversationFlags;
-            req.text1 = directConvId.toStdString();
-            req.flag1 = !conv.pinned;
-            req.flag2 = conv.muted;
-            ipc_->request(req, [this](const AppResponse& r) {
-                if (!r.ok) Toast::showMessage(this, s(r.error), 1);
-            });
+void MainWindow::showContactGroupMenu(const QPoint& globalPos, const QString& contactId) {
+    QMenu menu(this);
+    preparePopupMenu(&menu);
+    const bool isSelf = !myId_.isEmpty() && contactId == myId_;
+
+    if (isSelf) {
+        auto* editAct = menu.addAction(QStringLiteral("编辑个人资料 / 头像"));
+        connect(editAct, &QAction::triggered, this, [this]() {
+            nav_->setPage(3);
+            pages_->setCurrentIndex(3);
+            refreshProfileCard();
         });
-        connect(muteAct, &QAction::triggered, this, [this, directConvId, conv]() {
-            AppRequest req;
-            req.kind = AppRequest::Kind::SetConversationFlags;
-            req.text1 = directConvId.toStdString();
-            req.flag1 = conv.pinned;
-            req.flag2 = !conv.muted;
-            ipc_->request(req, [this](const AppResponse& r) {
-                if (!r.ok) Toast::showMessage(this, s(r.error), 1);
+    } else {
+        QString displayName = contactId;
+        for (const auto& c : contacts_) {
+            if (s(c.user_id) == contactId) {
+                const QString n = s(c.remark.empty() ? c.nickname : c.remark);
+                if (!n.isEmpty()) displayName = n;
+                break;
+            }
+        }
+
+        auto* chatAct = menu.addAction(QStringLiteral("发送消息"));
+        connect(chatAct, &QAction::triggered, this,
+                [this, contactId, displayName]() { openDirectChat(contactId, displayName); });
+
+        const QString directConvId = QStringLiteral("direct:") + contactId;
+        if (convCache_.contains(directConvId)) {
+            const Conversation conv = convCache_.value(directConvId);
+            auto* pinAct = menu.addAction(conv.pinned ? QStringLiteral("取消置顶")
+                                                      : QStringLiteral("置顶会话"));
+            auto* muteAct = menu.addAction(conv.muted ? QStringLiteral("开启消息提醒")
+                                                      : QStringLiteral("消息免打扰"));
+            connect(pinAct, &QAction::triggered, this, [this, directConvId, conv]() {
+                AppRequest req;
+                req.kind = AppRequest::Kind::SetConversationFlags;
+                req.text1 = directConvId.toStdString();
+                req.flag1 = !conv.pinned;
+                req.flag2 = conv.muted;
+                ipc_->request(req, [this](const AppResponse& r) {
+                    if (!r.ok) Toast::showMessage(this, s(r.error), 1);
+                });
             });
-        });
+            connect(muteAct, &QAction::triggered, this, [this, directConvId, conv]() {
+                AppRequest req;
+                req.kind = AppRequest::Kind::SetConversationFlags;
+                req.text1 = directConvId.toStdString();
+                req.flag1 = conv.pinned;
+                req.flag2 = !conv.muted;
+                ipc_->request(req, [this](const AppResponse& r) {
+                    if (!r.ok) Toast::showMessage(this, s(r.error), 1);
+                });
+            });
+        }
     }
 
     menu.addSeparator();
-    auto* add = menu.addAction(QStringLiteral("新建分组…"));
+    auto* add = menu.addAction(isSelf ? QStringLiteral("新建分组并加入我…")
+                                      : QStringLiteral("新建分组…"));
     connect(add, &QAction::triggered, this,
             [this, contactId]() { createContactGroup({contactId}); });
 
@@ -1980,6 +2325,7 @@ void MainWindow::handleEvent(const ipc::CoreEvent& event) {
         contactGroups_.clear();
         for (const auto& g : e->groups.groups) contactGroups_.push_back(g);
         rebuildContacts();
+        refreshProfileCard();
     } else if (const auto* e = std::get_if<ipc::TransferProgressEvent>(&event.kind)) {
         handleTransfer(*e);
     } else if (std::holds_alternative<ipc::IdentityKeyChangedEvent>(event.kind)) {
@@ -2055,6 +2401,7 @@ void MainWindow::handleTransfer(const ipc::TransferProgressEvent& e) {
 }
 
 void MainWindow::handleContactChanged(const Contact& contact) {
+    setAvatarForId(s(contact.user_id), s(contact.avatar));
     bool found = false;
     for (auto& c : contacts_) {
         if (c.user_id == contact.user_id) {
@@ -2066,8 +2413,13 @@ void MainWindow::handleContactChanged(const Contact& contact) {
     if (!found) contacts_.push_back(contact);
     contactModel_->upsert(contact);
     rebuildContacts();
+    if (sessionList_) sessionList_->viewport()->update();
+    if (chat_) {
+        for (auto* lv : chat_->findChildren<QListView*>()) lv->viewport()->update();
+    }
     if (s(contact.user_id) == selectedContact_) {
         QString name = s(contact.remark.empty() ? contact.nickname : contact.remark);
+        if (name.isEmpty()) name = s(contact.user_id);
         contactAvatar_->setIdentity(s(contact.user_id), name);
         contactName_->setText(name);
         contactStatus_->setText(
@@ -2159,7 +2511,7 @@ void MainWindow::pickImage(const QString& convId) {
 
 void MainWindow::sendImage(const QString& convId, const QImage& image) {
     if (convId.isEmpty() || image.isNull()) return;
-    const QString dir = ipc::IpcClient::defaultDataDir() + QStringLiteral("/cache");
+    const QString dir = QDir::tempPath() + QStringLiteral("/lanchat-stage");
     QDir().mkpath(dir);
     const QString path =
         dir + QStringLiteral("/paste-%1.png").arg(QDateTime::currentMSecsSinceEpoch());
@@ -2564,7 +2916,7 @@ void MainWindow::forwardImageToTarget(const ImageViewerItem& item, const QImage&
 
     QString sendPath;
     if (!editedImage.isNull()) {
-        const QString dir = ipc::IpcClient::defaultDataDir() + QStringLiteral("/cache");
+        const QString dir = QDir::tempPath() + QStringLiteral("/lanchat-stage");
         QDir().mkpath(dir);
         sendPath = dir + QStringLiteral("/forward-%1.png").arg(QDateTime::currentMSecsSinceEpoch());
         if (!editedImage.save(sendPath, "PNG")) {
@@ -3148,13 +3500,16 @@ void MainWindow::showProfileMenu() {
     auto* who = menu.addAction(QStringLiteral("%1  (%2)").arg(myNick_, myId_));
     who->setEnabled(false);
     menu.addSeparator();
+    auto* editProfile = menu.addAction(QStringLiteral("编辑个人资料 / 分组"));
     auto* theme = menu.addAction(QStringLiteral("切换浅色/深色主题"));
     menu.addSeparator();
     auto* logout = menu.addAction(QStringLiteral("退出登录"));
     auto* quit = menu.addAction(QStringLiteral("退出程序"));
     QAction* chosen = menu.exec(QCursor::pos());
     if (!chosen) return;
-    if (chosen == theme) {
+    if (chosen == editProfile) {
+        if (nav_) nav_->setPage(3);
+    } else if (chosen == theme) {
         applyTheme(ThemeManager::instance().themeName() == QStringLiteral("light")
                        ? QStringLiteral("dark")
                        : QStringLiteral("light"));
@@ -3207,6 +3562,118 @@ void MainWindow::applyTheme(const QString& name) {
     if (loggedIn_ && filesView_) rebuildFiles();
 }
 
+void MainWindow::refreshProfileCard() {
+    if (!profileNickEdit_ || !profileGroupCombo_ || !profileAvatarPreview_) return;
+    if (profileIdLabel_) {
+        profileIdLabel_->setText(myId_.isEmpty() ? QStringLiteral("账号：未登录")
+                                                 : QStringLiteral("账号：") + myId_);
+    }
+    {
+        QSignalBlocker bn(profileNickEdit_);
+        profileNickEdit_->setText(myNick_);
+    }
+    draftAvatarSpec_ = myAvatar_;
+    const QString display = myNick_.isEmpty() ? myId_ : myNick_;
+    profileAvatarPreview_->setIdentity(myId_.isEmpty() ? QStringLiteral("me") : myId_, display);
+    profileAvatarPreview_->setAvatarSpec(draftAvatarSpec_);
+
+    if (profileAvatarGroup_) {
+        const bool prevExcl = profileAvatarGroup_->exclusive();
+        profileAvatarGroup_->setExclusive(false);
+        for (auto* btn : profilePresetBtns_) {
+            btn->setChecked(btn->property("avatarId").toString() == draftAvatarSpec_);
+        }
+        profileAvatarGroup_->setExclusive(prevExcl);
+    }
+
+    QSignalBlocker bg(profileGroupCombo_);
+    profileGroupCombo_->clear();
+    profileGroupCombo_->addItem(QStringLiteral("未分组"), QString());
+    const QString currentGroup = contactGroupFor(myId_);
+    int currentIdx = 0;
+    for (const auto& g : contactGroups_) {
+        const QString gid = s(g.group_id);
+        profileGroupCombo_->addItem(s(g.name), gid);
+        if (gid == currentGroup) currentIdx = profileGroupCombo_->count() - 1;
+    }
+    profileGroupCombo_->setCurrentIndex(currentIdx);
+}
+
+void MainWindow::pickProfileAvatar() {
+    const QString path = QFileDialog::getOpenFileName(
+        this, QStringLiteral("选择头像图片"), QDir::homePath(),
+        QStringLiteral("图片文件 (*.png *.jpg *.jpeg *.webp *.bmp)"));
+    if (path.isEmpty()) return;
+    QImage img(path);
+    if (img.isNull()) {
+        Toast::showMessage(this, QStringLiteral("无法读取所选图片"), 1);
+        return;
+    }
+    const QString encoded = encodeAvatarImage(img);
+    if (encoded.isEmpty()) {
+        Toast::showMessage(this, QStringLiteral("图片处理后仍过大，请换一张图片"), 1);
+        return;
+    }
+    draftAvatarSpec_ = encoded;
+    if (profileAvatarGroup_) {
+        const bool prevExcl = profileAvatarGroup_->exclusive();
+        profileAvatarGroup_->setExclusive(false);
+        for (auto* btn : profilePresetBtns_) btn->setChecked(false);
+        profileAvatarGroup_->setExclusive(prevExcl);
+    }
+    if (profileAvatarPreview_) {
+        profileAvatarPreview_->setAvatarSpec(draftAvatarSpec_);
+    }
+}
+
+void MainWindow::saveProfile() {
+    if (!loggedIn_ || !profileNickEdit_) return;
+    const QString nextNick = profileNickEdit_->text().trimmed();
+    if (nextNick.isEmpty()) {
+        Toast::showMessage(this, QStringLiteral("昵称不能为空"), 1);
+        profileNickEdit_->setFocus();
+        return;
+    }
+    const QString nextAvatar = draftAvatarSpec_;
+    const QString targetGroup =
+        profileGroupCombo_ ? profileGroupCombo_->currentData().toString() : QString();
+    const QString prevGroup = contactGroupFor(myId_);
+
+    if (profileSaveBtn_) profileSaveBtn_->setEnabled(false);
+
+    AppRequest req;
+    req.kind = AppRequest::Kind::UpdateProfile;
+    req.text1 = nextNick.toStdString();
+    req.text2 = nextAvatar.toStdString();
+    ipc_->request(req, [this, nextNick, nextAvatar, targetGroup, prevGroup](const AppResponse& r) {
+        if (profileSaveBtn_) profileSaveBtn_->setEnabled(true);
+        if (!r.ok) {
+            Toast::showMessage(this, QStringLiteral("保存个人资料失败：") + s(r.error), 1);
+            return;
+        }
+        if (const auto* acc = std::get_if<ipc::Account>(&r.result)) {
+            myNick_ = s(acc->nickname);
+            myAvatar_ = s(acc->avatar);
+        } else {
+            myNick_ = nextNick;
+            myAvatar_ = nextAvatar;
+        }
+        setAvatarForId(myId_, myAvatar_);
+        if (nav_) nav_->setIdentity(myId_, myNick_);
+        if (sessionList_) sessionList_->viewport()->update();
+        if (chat_) {
+            for (auto* lv : chat_->findChildren<QListView*>()) lv->viewport()->update();
+        }
+        if (targetGroup != prevGroup) {
+            assignContactToGroup(myId_, targetGroup);
+        } else {
+            rebuildContacts();
+            refreshProfileCard();
+        }
+        Toast::showMessage(this, QStringLiteral("个人资料已更新"));
+    });
+}
+
 void MainWindow::persistSettings() {
     if (!loggedIn_) return;
     AppRequest req;
@@ -3233,6 +3700,7 @@ void MainWindow::showLogin() {
     st.account_exists = !myId_.isEmpty();
     st.user_id = myId_.toStdString();
     st.nickname = myNick_.toStdString();
+    st.avatar = myAvatar_.toStdString();
     st.server_addr = serverAddr_.toStdString();
     st.server_fingerprint = serverFp_.toStdString();
     st.password_set = passwordSet_;
@@ -3245,6 +3713,8 @@ void MainWindow::showLogin() {
             if (r.ok) {
                 if (const auto* st = std::get_if<ipc::AppState>(&r.result)) {
                     myNick_ = s(st->nickname);
+                    myAvatar_ = s(st->avatar);
+                    setAvatarForId(myId_, myAvatar_);
                     serverAddr_ = s(st->server_addr);
                     serverFp_ = s(st->server_fingerprint);
                     applyTheme(s(st->theme));
@@ -3274,13 +3744,24 @@ void MainWindow::showLogin() {
 bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
     if (watched && watched->property("dragWindow").toBool()) {
         auto* w = qobject_cast<QWidget*>(watched);
+        auto isInteractiveWidget = [w](QWidget* cur) {
+            while (cur && cur != w) {
+                if (qobject_cast<QAbstractButton*>(cur) || qobject_cast<QLineEdit*>(cur) ||
+                    qobject_cast<QComboBox*>(cur) || qobject_cast<QAbstractSpinBox*>(cur) ||
+                    qobject_cast<QAbstractSlider*>(cur) || qobject_cast<QScrollBar*>(cur) ||
+                    qobject_cast<QTextEdit*>(cur) || qobject_cast<QPlainTextEdit*>(cur) ||
+                    qobject_cast<AvatarWidget*>(cur)) {
+                    return true;
+                }
+                cur = cur->parentWidget();
+            }
+            return false;
+        };
         if (event->type() == QEvent::MouseButtonPress) {
             auto* me = static_cast<QMouseEvent*>(event);
             if (me->button() == Qt::LeftButton && windowHandle() && w) {
                 QWidget* child = w->childAt(me->pos());
-                const bool interactive =
-                    qobject_cast<QAbstractButton*>(child) || qobject_cast<QLineEdit*>(child);
-                if (!interactive) {
+                if (!isInteractiveWidget(child)) {
                     windowHandle()->startSystemMove();
                     return true;
                 }
@@ -3289,9 +3770,7 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
             auto* me = static_cast<QMouseEvent*>(event);
             if (me->button() == Qt::LeftButton && w) {
                 QWidget* child = w->childAt(me->pos());
-                const bool interactive =
-                    qobject_cast<QAbstractButton*>(child) || qobject_cast<QLineEdit*>(child);
-                if (!interactive) {
+                if (!isInteractiveWidget(child)) {
                     isMaximized() ? showNormal() : showMaximized();
                     return true;
                 }

@@ -29,6 +29,8 @@ pub struct RegisterReq {
     pub spk_pub_hex: String,
     pub spk_sig_hex: String,
     pub opks: Vec<OpkItem>,
+    #[serde(default)]
+    pub avatar: String,
 }
 
 #[derive(Deserialize)]
@@ -47,7 +49,18 @@ pub struct RegisterResp {
 pub struct DirectoryEntry {
     pub user_id: String,
     pub display_name: String,
+    pub avatar: String,
     pub ik_sign_pub_hex: String,
+}
+
+#[derive(Deserialize)]
+pub struct ProfileUpdateReq {
+    pub user_id: String,
+    pub display_name: String,
+    #[serde(default)]
+    pub avatar: String,
+    pub timestamp_ms: i64,
+    pub signature_hex: String,
 }
 
 #[derive(Deserialize)]
@@ -82,6 +95,7 @@ pub fn api_router() -> Router<Arc<AppState>> {
     Router::new()
         .route("/api/v1/health", get(health))
         .route("/api/v1/register", post(register_user))
+        .route("/api/v1/profile", post(update_profile))
         .route("/api/v1/directory", get(get_directory))
         .route("/api/v1/blobs/init", post(blob_init))
         .route("/api/v1/blobs/{upload_id}/chunks/{index}", put(blob_put_chunk))
@@ -147,6 +161,10 @@ async fn register_user(
         opks.push((o.opk_id, p.to_vec()));
     }
 
+    if req.avatar.len() > 131_072 {
+        return Err(bad_request("avatar payload too large"));
+    }
+
     st.db
         .upsert_user(
             &req.user_id,
@@ -157,6 +175,7 @@ async fn register_user(
             &spk_pub,
             &spk_sig,
             &req.display_name,
+            &req.avatar,
             &opks,
         )
         .map_err(|e| (StatusCode::CONFLICT, e.to_string()))?;
@@ -165,6 +184,68 @@ async fn register_user(
         ok: true,
         server_fingerprint: st.cert_fingerprint.clone(),
     }))
+}
+
+async fn update_profile(
+    State(st): State<Arc<AppState>>,
+    Json(req): Json<ProfileUpdateReq>,
+) -> Result<StatusCode, (StatusCode, String)> {
+    const WINDOW_MS: i64 = 5 * 60 * 1000;
+    let display_name = req.display_name.trim().to_string();
+    if req.user_id.is_empty()
+        || display_name.is_empty()
+        || display_name.chars().count() > 64
+        || req.avatar.len() > 131_072
+    {
+        return Err(bad_request("invalid profile payload"));
+    }
+    if (now_ms() - req.timestamp_ms).abs() > WINDOW_MS {
+        return Err((StatusCode::UNAUTHORIZED, "timestamp out of window".into()));
+    }
+    let user = st
+        .db
+        .get_user(&req.user_id)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .ok_or((StatusCode::UNAUTHORIZED, "unknown user".into()))?;
+    let key: [u8; 32] = user
+        .ik_sign_pub
+        .as_slice()
+        .try_into()
+        .map_err(|_| (StatusCode::UNAUTHORIZED, "corrupt stored key".into()))?;
+    let vk = VerifyingKey::from_bytes(&key)
+        .map_err(|_| (StatusCode::UNAUTHORIZED, "invalid key".into()))?;
+    let sig_bytes = hex::decode(&req.signature_hex)
+        .map_err(|_| (StatusCode::UNAUTHORIZED, "bad signature hex".into()))?;
+    let sig = Signature::from_slice(&sig_bytes)
+        .map_err(|_| (StatusCode::UNAUTHORIZED, "bad signature".into()))?;
+    let payload = shared_proto::signing::update_profile_payload(
+        &req.user_id,
+        req.timestamp_ms,
+        &display_name,
+        &req.avatar,
+    );
+    vk.verify(payload.as_bytes(), &sig)
+        .map_err(|_| (StatusCode::UNAUTHORIZED, "signature verification failed".into()))?;
+
+    st.db
+        .update_user_profile(&req.user_id, &display_name, &req.avatar)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+
+    let env = shared_proto::relay::ServerEnvelope {
+        seq_id: 0,
+        payload: Some(shared_proto::relay::server_envelope::Payload::ProfileUpdated(
+            shared_proto::relay::ProfileUpdated {
+                user_id: req.user_id.clone(),
+                display_name,
+                avatar: req.avatar,
+            },
+        )),
+    };
+    let online = st.online.read().await;
+    for tx in online.values() {
+        let _ = tx.send(env.clone()).await;
+    }
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn get_directory(
@@ -181,14 +262,15 @@ async fn get_directory(
     let needle = q.q.unwrap_or_default().to_lowercase();
     let entries = rows
         .into_iter()
-        .filter(|(user_id, display_name, _)| {
+        .filter(|(user_id, display_name, _, _)| {
             needle.is_empty()
                 || user_id.to_lowercase().contains(&needle)
                 || display_name.to_lowercase().contains(&needle)
         })
-        .map(|(user_id, display_name, ik_sign)| DirectoryEntry {
+        .map(|(user_id, display_name, avatar, ik_sign)| DirectoryEntry {
             user_id,
             display_name,
+            avatar,
             ik_sign_pub_hex: hex::encode(ik_sign),
         })
         .collect();

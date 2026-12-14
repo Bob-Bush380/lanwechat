@@ -156,6 +156,18 @@ foreach ($doc in @("README.md", "ARCHITECTURE.md")) {
     if (Test-Path $src) { Copy-Item -LiteralPath $src -Destination $ServerDir }
 }
 
+# Windows PowerShell 5.1 parses BOM-less .ps1 as GBK, which breaks Chinese
+# messages in the launcher. Normalize every packaged script to UTF-8 with BOM.
+foreach ($ps1 in Get-ChildItem -LiteralPath $ServerDir -Filter "*.ps1" -File) {
+    $bytes = [System.IO.File]::ReadAllBytes($ps1.FullName)
+    $hasBom = $bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF
+    if (-not $hasBom) {
+        $text = [System.Text.Encoding]::UTF8.GetString($bytes)
+        [System.IO.File]::WriteAllText($ps1.FullName, $text, (New-Object System.Text.UTF8Encoding($true)))
+        Write-Host "==> added UTF-8 BOM to $($ps1.Name)"
+    }
+}
+
 $ServerInfo = [ordered]@{
     product = "LAN WECHAT"
     package = "server"
@@ -192,7 +204,8 @@ if (-not $SkipInstaller) {
     $IsccCandidates = @(
         $env:INNO_SETUP_HOME,
         "C:\Program Files (x86)\Inno Setup 6",
-        "C:\Program Files\Inno Setup 6"
+        "C:\Program Files\Inno Setup 6",
+        (Join-Path $env:LOCALAPPDATA "Programs\Inno Setup 6")
     ) | Where-Object { $_ }
     $Iscc = $null
     foreach ($c in $IsccCandidates) {

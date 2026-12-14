@@ -30,6 +30,7 @@ add_executable(wechat-ui WIN32
     src/ui/main_window.cpp
     src/third_party/qrcodegen/qrcodegen.cpp
     src/third_party/qrcodegen/qrcodegen.hpp
+    resources/avatars.qrc
 )
 
 target_include_directories(wechat-ui PRIVATE
