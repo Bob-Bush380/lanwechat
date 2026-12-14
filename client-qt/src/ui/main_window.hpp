@@ -77,7 +77,9 @@ private:
     void assignContactToGroup(const QString& contactId, const QString& groupId);
     void persistContactGroups();
 
-    void selectConversation(const QString& convId);
+    void selectConversation(const QString& convId, const QString& scrollToUuid = {});
+    void fetchOlderAndLocate(const QString& convId, const QString& msgUuid, qint64 beforeId,
+                             int remainingPages);
     void selectSessionRow(const QModelIndex& index);
     void upsertConversation(const ipc::Conversation& conv);
     void removeConversation(const QString& convId);

@@ -11,11 +11,12 @@ use rand::RngCore;
 use shared_proto::relay::{
     server_envelope, AuthChallenge, AuthResult, ContactGroupSnapshot, DeliverCipherMessage,
     GroupStateFetchResp, GroupStateSync, ListGroupsResp, PreKeyFetchResp, PresenceQueryResp,
-    ServerEnvelope, TargetType,
+    RevokeSignal, ServerEnvelope, TargetType,
 };
 use tokio::sync::mpsc;
 use tracing::{info, warn};
 
+use crate::db::RevokeRecord;
 use crate::state::AppState;
 
 fn now_ms() -> i64 {
@@ -146,6 +147,27 @@ async fn handle_socket(mut socket: WebSocket, state: Arc<AppState>) {
                 )),
             };
             let _ = tx.send(pkt).await;
+        }
+    }
+
+    // Replay revokes that were broadcast while this user was offline, after the
+    // backlog so the client always sees the original message before its revoke.
+    if let Ok(revokes) = state.db.fetch_revokes(&authed_user) {
+        for r in revokes {
+            let pkt = ServerEnvelope {
+                seq_id: 0,
+                payload: Some(server_envelope::Payload::RevokeSignal(RevokeSignal {
+                    msg_uuid: r.msg_uuid.clone(),
+                    target_type: r.target_type,
+                    target_id: r.target_id.clone(),
+                    sender_signature: r.sender_signature.clone(),
+                    revoked_at_ms: r.revoked_at_ms,
+                    sender_id: r.sender_id.clone(),
+                })),
+            };
+            if tx.send(pkt).await.is_ok() {
+                let _ = state.db.delete_revoke(&authed_user, &r.msg_uuid);
+            }
         }
     }
 
@@ -502,6 +524,102 @@ async fn handle_client_envelope(
                     .await;
             }
         }
+        Some(server_envelope::Payload::RevokeSignal(sig)) => {
+            let target_type =
+                TargetType::try_from(sig.target_type).unwrap_or(TargetType::Unspecified);
+            if sig.msg_uuid.is_empty() || sig.target_id.is_empty() {
+                return;
+            }
+            let canonical =
+                shared_proto::signing::revoke_payload(&sig.msg_uuid, &sig.target_id, sig.revoked_at_ms);
+            if !verify_identity_signature(state, sender_id, canonical.as_bytes(), &sig.sender_signature) {
+                warn!(
+                    user = %sender_id,
+                    msg_uuid = %sig.msg_uuid,
+                    "rejected RevokeSignal with invalid sender signature"
+                );
+                return;
+            }
+
+            let recipients: Vec<String> = match target_type {
+                TargetType::Direct => vec![sig.target_id.clone()],
+                TargetType::Group => match state.db.is_group_member(&sig.target_id, sender_id) {
+                    Ok(true) => state
+                        .db
+                        .get_group_members(&sig.target_id)
+                        .unwrap_or_default()
+                        .into_iter()
+                        .filter(|uid| uid != sender_id)
+                        .collect(),
+                    Ok(false) => {
+                        warn!(
+                            user = %sender_id,
+                            group = %sig.target_id,
+                            "rejected RevokeSignal from non-member"
+                        );
+                        Vec::new()
+                    }
+                    Err(_) => Vec::new(),
+                },
+                TargetType::Unspecified => Vec::new(),
+            };
+
+            for rcpt in recipients {
+                let rec = RevokeRecord {
+                    recipient_id: rcpt.clone(),
+                    msg_uuid: sig.msg_uuid.clone(),
+                    target_type: sig.target_type,
+                    sender_id: sender_id.to_string(),
+                    target_id: sig.target_id.clone(),
+                    sender_signature: sig.sender_signature.clone(),
+                    revoked_at_ms: sig.revoked_at_ms,
+                };
+                if let Err(e) = state.db.queue_revoke(&rec) {
+                    warn!(error = %e, "failed to queue revoke");
+                }
+                // The relay is authoritative for who sent this: receivers must
+                // not trust a client-supplied identity.
+                let mut out = sig.clone();
+                out.sender_id = sender_id.to_string();
+                let rcpt_tx = {
+                    let online = state.online.read().await;
+                    online.get(&rcpt).cloned()
+                };
+                if let Some(rcpt_tx) = rcpt_tx {
+                    let delivered = rcpt_tx
+                        .send(ServerEnvelope {
+                            seq_id: 0,
+                            payload: Some(server_envelope::Payload::RevokeSignal(out)),
+                        })
+                        .await
+                        .is_ok();
+                    if delivered {
+                        let _ = state.db.delete_revoke(&rcpt, &sig.msg_uuid);
+                    }
+                }
+            }
+        }
         _ => {}
     }
+}
+
+fn verify_identity_signature(
+    state: &AppState,
+    user_id: &str,
+    message: &[u8],
+    sig_bytes: &[u8],
+) -> bool {
+    let Ok(Some(user)) = state.db.get_user(user_id) else {
+        return false;
+    };
+    let Ok(key) = <[u8; 32]>::try_from(user.ik_sign_pub.as_slice()) else {
+        return false;
+    };
+    let Ok(vk) = VerifyingKey::from_bytes(&key) else {
+        return false;
+    };
+    let Ok(sig) = Signature::from_slice(sig_bytes) else {
+        return false;
+    };
+    vk.verify(message, &sig).is_ok()
 }

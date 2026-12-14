@@ -1030,15 +1030,47 @@ MessageListView::MessageListView(QWidget* parent) : QListView(parent) {
             QTimer::singleShot(0, this, [this]() { scrollToBottom(true); });
         }
     });
+    highlightTimer_ = new QTimer(this);
+    highlightTimer_->setSingleShot(true);
+    highlightTimer_->setInterval(1800);
+    connect(highlightTimer_, &QTimer::timeout, this, [this]() {
+        if (delegate_) delegate_->highlightUuid.clear();
+        viewport()->update();
+    });
 }
 
 void MessageListView::setConversation(const QString& convId, bool group) {
     convId_ = convId;
     group_ = group;
     delegate_->showSenderName = group;
+    delegate_->highlightUuid.clear();
+    if (highlightTimer_) highlightTimer_->stop();
     model_->clear();
     scrollBtn_->hide();
     verticalScrollBar()->setValue(0);
+}
+
+void MessageListView::scrollToMessage(const QString& uuid) {
+    const int idx = model_->indexOfUuid(uuid);
+    if (idx < 0) return;
+    const QModelIndex mi = model_->index(idx);
+    delegate_->highlightUuid = uuid;
+    setCurrentIndex(mi);
+    doItemsLayout();
+    scrollTo(mi, QAbstractItemView::PositionAtCenter);
+    viewport()->update();
+    if (highlightTimer_) highlightTimer_->start();
+
+    QTimer::singleShot(30, this, [this, uuid]() {
+        const int row = model_->indexOfUuid(uuid);
+        if (row < 0) return;
+        const QModelIndex idx2 = model_->index(row);
+        scrollTo(idx2, QAbstractItemView::PositionAtCenter);
+        setCurrentIndex(idx2);
+        scrollBtn_->setVisible(!isNearBottom());
+        if (scrollBtn_->isVisible()) scrollBtn_->raise();
+        viewport()->update();
+    });
 }
 
 void MessageListView::scrollToBottom(bool force) {
@@ -1153,11 +1185,18 @@ ChatPanel::ChatPanel(QWidget* parent) : QWidget(parent) {
     ev->setAlignment(Qt::AlignCenter);
     ev->setSpacing(10);
     auto* logo = new QLabel(emptyPage_);
-    logo->setPixmap(iconPixmap(Icon::Chat, QColor(142, 142, 147, 110), 76));
+    QPixmap emptyPm(72, 72);
+    emptyPm.fill(Qt::transparent);
+    {
+        QPainter lp(&emptyPm);
+        lp.setOpacity(0.55);
+        lp.drawPixmap(0, 0, appLogoPixmap(72, 2.0));
+    }
+    logo->setPixmap(emptyPm);
     logo->setAlignment(Qt::AlignCenter);
     ev->addWidget(logo);
-    auto* name = new QLabel(QStringLiteral("LAN WECHAT"), emptyPage_);
-    name->setStyleSheet(QStringLiteral("font-size:16px; font-weight:600; letter-spacing:1.5px; color:#9A9AA0;"));
+    auto* name = new QLabel(QStringLiteral("邻犀"), emptyPage_);
+    name->setStyleSheet(QStringLiteral("font-size:17px; font-weight:600; letter-spacing:2px; color:#9A9AA0;"));
     name->setAlignment(Qt::AlignCenter);
     ev->addWidget(name);
     auto* actionHint = new QLabel(QStringLiteral("选择一个会话开始聊天，或按 Ctrl+F 查找内容"), emptyPage_);
@@ -1359,11 +1398,7 @@ void ChatPanel::updateTransfer(const QString& attachmentId, const QString& msgUu
 }
 
 void ChatPanel::scrollToMessage(const QString& uuid) {
-    const int idx = list_->messages()->indexOfUuid(uuid);
-    if (idx < 0) return;
-    const QModelIndex mi = list_->messages()->index(idx);
-    list_->scrollTo(mi, QAbstractItemView::PositionAtCenter);
-    list_->setCurrentIndex(mi);
+    list_->scrollToMessage(uuid);
 }
 
 bool ChatPanel::hasMessage(const QString& uuid) const {

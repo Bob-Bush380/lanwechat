@@ -2,14 +2,61 @@
 
 use std::path::Path;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crypto_e2ee::chunk_aead::FileCryptoHeader;
+use crypto_e2ee::identity::IdentityKeyPair;
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 use tracing::{debug, warn};
 
 use crate::net_client::HttpsClient;
+
+fn now_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+/// Deletes an already-uploaded blob from the relay so a revoked message does
+/// not leave its ciphertext behind until TTL expiry.
+///
+/// The request is signed with the uploader's identity key; the relay rejects
+/// anything that is not signed by the original uploader.
+pub async fn delete_blob(
+    addr: &str,
+    tls_cfg: Arc<rustls::ClientConfig>,
+    uploader_id: &str,
+    identity: &IdentityKeyPair,
+    blob_id: &str,
+) -> anyhow::Result<()> {
+    let ts = now_ms();
+    let payload = shared_proto::signing::delete_blob_payload(blob_id, ts);
+    let signature = identity.sign(payload.as_bytes());
+
+    let mut client = HttpsClient::connect(addr, tls_cfg).await?;
+    let path = format!("/api/v1/blobs/{blob_id}");
+    let headers = [
+        ("X-User-Id", uploader_id.to_string()),
+        ("X-Timestamp", ts.to_string()),
+        ("X-Signature", hex::encode(signature)),
+    ];
+    let result = client
+        .request(hyper::Method::DELETE, &path, addr, &headers, Vec::new())
+        .await;
+    client.close();
+
+    let (status, body) = result?;
+    if !status.is_success() && status.as_u16() != 404 {
+        anyhow::bail!(
+            "blob delete failed ({status}): {}",
+            String::from_utf8_lossy(&body)
+        );
+    }
+    debug!(blob_id = %blob_id, "blob removed from relay");
+    Ok(())
+}
 
 pub const UPLOAD_CHUNK_SIZE: u32 = 1024 * 1024; // 1 MiB plaintext per chunk
 

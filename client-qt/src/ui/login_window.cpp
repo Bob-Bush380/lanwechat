@@ -30,9 +30,9 @@ protected:
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing, true);
         QLinearGradient g(0, 0, width(), height());
-        g.setColorAt(0, QColor("#08C765"));
-        g.setColorAt(0.55, QColor("#06A854"));
-        g.setColorAt(1, QColor("#047A3E"));
+        g.setColorAt(0, QColor("#1E3A8A"));
+        g.setColorAt(0.55, QColor("#0284C7"));
+        g.setColorAt(1, QColor("#0D9488"));
         QPainterPath bg;
         bg.addRoundedRect(rect(), 14, 14);
         p.fillPath(bg, g);
@@ -46,57 +46,52 @@ protected:
         p.setBrush(QColor(255, 255, 255, 10));
         p.drawEllipse(QPointF(width() * 0.30, height() * 0.24), 90, 90);
 
-        // decorative encrypted bubbles
-        auto bubble = [&](const QRectF& r, const QColor& c, bool tailRight) {
-            QPainterPath path;
-            path.addRoundedRect(r, 14, 14);
-            QPainterPath tail;
-            if (tailRight) {
-                tail.moveTo(r.right() - 12, r.bottom() - 1);
-                tail.lineTo(r.right() + 12, r.bottom() + 10);
-                tail.lineTo(r.right() - 26, r.bottom() - 1);
-            } else {
-                tail.moveTo(r.left() + 12, r.bottom() - 1);
-                tail.lineTo(r.left() - 12, r.bottom() + 10);
-                tail.lineTo(r.left() + 26, r.bottom() - 1);
-            }
-            path.addPath(tail);
-            p.fillPath(path, c);
-        };
+        // Decorative geometric LAN transfer cards & orbital signal arcs
         p.setBrush(Qt::NoBrush);
-        bubble(QRectF(52, height() * 0.34, 210, 60), QColor(255, 255, 255, 235), false);
-        bubble(QRectF(120, height() * 0.34 + 84, 214, 72), QColor(255, 255, 255, 40), true);
-        p.setPen(QPen(QColor(255, 255, 255, 160), 2));
-        p.drawLine(QPointF(72, height() * 0.34 + 22), QPointF(214, height() * 0.34 + 22));
-        p.drawLine(QPointF(72, height() * 0.34 + 38), QPointF(176, height() * 0.34 + 38));
-        p.setPen(QPen(QColor(255, 255, 255, 90), 2));
-        p.drawLine(QPointF(142, height() * 0.34 + 112), QPointF(286, height() * 0.34 + 112));
-        p.drawLine(QPointF(142, height() * 0.34 + 130), QPointF(250, height() * 0.34 + 130));
+        p.setPen(QPen(QColor(255, 255, 255, 36), 1.4, Qt::DashLine));
+        p.drawEllipse(QPointF(width() * 0.50, height() * 0.44), 126, 126);
+        p.setPen(QPen(QColor(255, 255, 255, 24), 1.2));
+        p.drawEllipse(QPointF(width() * 0.50, height() * 0.44), 166, 166);
+
+        auto drawCard = [&](const QRectF& r, const QColor& fill, bool darkInk) {
+            QPainterPath card;
+            card.addRoundedRect(r, 12, 12);
+            p.fillPath(card, fill);
+            p.setPen(Qt::NoPen);
+            p.setBrush(darkInk ? QColor("#0284C7") : QColor(255, 255, 255, 200));
+            p.drawEllipse(QPointF(r.left() + 24, r.center().y()), 9, 9);
+            p.setBrush(darkInk ? QColor(15, 23, 42, 145) : QColor(255, 255, 255, 175));
+            p.drawRoundedRect(QRectF(r.left() + 44, r.top() + 17, r.width() - 68, 7), 3.5, 3.5);
+            p.setBrush(darkInk ? QColor(15, 23, 42, 75) : QColor(255, 255, 255, 105));
+            p.drawRoundedRect(QRectF(r.left() + 44, r.top() + 33, r.width() - 102, 7), 3.5, 3.5);
+        };
+        drawCard(QRectF(50, height() * 0.34, 220, 56), QColor(255, 255, 255, 235), true);
+        drawCard(QRectF(112, height() * 0.34 + 80, 220, 56), QColor(255, 255, 255, 42), false);
 
         // brand logo badge
-        const QPixmap logo = appLogoPixmap(58, 2.0);
-        p.drawPixmap(qRound(width() / 2.0 - 29), qRound(height() * 0.21 - 29), logo);
+        const QPixmap logo = appLogoPixmap(62, 2.0);
+        p.drawPixmap(qRound(width() / 2.0 - 31), qRound(height() * 0.21 - 31), logo);
 
         p.setPen(Qt::white);
         QFont f = font();
-        f.setPixelSize(27);
+        f.setPixelSize(28);
         f.setWeight(QFont::Bold);
-        f.setLetterSpacing(QFont::AbsoluteSpacing, 2.5);
+        f.setLetterSpacing(QFont::AbsoluteSpacing, 4.0);
         p.setFont(f);
         p.drawText(QRect(0, height() - 168, width(), 40), Qt::AlignCenter,
-                   QStringLiteral("LAN WECHAT"));
+                   QStringLiteral("邻犀"));
         f.setPixelSize(13);
         f.setWeight(QFont::Normal);
-        f.setLetterSpacing(QFont::AbsoluteSpacing, 1.2);
+        f.setLetterSpacing(QFont::AbsoluteSpacing, 1.5);
         p.setFont(f);
-        p.setPen(QColor(255, 255, 255, 210));
-        p.drawText(QRect(0, height() - 128, width(), 24), Qt::AlignCenter,
+        p.setPen(QColor(255, 255, 255, 220));
+        p.drawText(QRect(0, height() - 126, width(), 24), Qt::AlignCenter,
                    QStringLiteral("局域网即时通讯"));
         f.setPixelSize(11);
         p.setFont(f);
-        p.setPen(QColor(255, 255, 255, 140));
+        p.setPen(QColor(255, 255, 255, 150));
         p.drawText(QRect(0, height() - 40, width(), 20), Qt::AlignCenter,
-                   QStringLiteral("轻量 · 简洁 · 高效"));
+                   QStringLiteral("轻量 · 极速 · 稳定互联"));
         p.restore();
     }
 };

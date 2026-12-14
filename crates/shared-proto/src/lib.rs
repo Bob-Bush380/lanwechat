@@ -12,6 +12,22 @@ pub mod relay {
 
 /// Maximum IPC frame size (16 MiB). Large files/images must pass local paths, never raw bytes.
 pub const MAX_IPC_FRAME_BYTES: usize = 16 * 1024 * 1024;
+
+/// Canonical byte strings signed with a user's Ed25519 identity key.
+///
+/// The relay and the client must build these exactly the same way, otherwise
+/// signature verification fails, so they live here instead of being duplicated.
+pub mod signing {
+    /// Signed by the uploader when deleting a blob: `DELETE /api/v1/blobs/{id}`.
+    pub fn delete_blob_payload(blob_id: &str, timestamp_ms: i64) -> String {
+        format!("lanwechat.delete-blob.v1\n{blob_id}\n{timestamp_ms}")
+    }
+
+    /// Signed by the sender when emitting a `RevokeSignal`.
+    pub fn revoke_payload(msg_uuid: &str, target_id: &str, revoked_at_ms: i64) -> String {
+        format!("lanwechat.revoke.v1\n{msg_uuid}\n{target_id}\n{revoked_at_ms}")
+    }
+}
 pub const IPC_PROTOCOL_VERSION: u32 = 1;
 
 #[derive(Debug, Error)]

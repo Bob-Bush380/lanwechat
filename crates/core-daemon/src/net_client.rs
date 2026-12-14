@@ -404,6 +404,7 @@ pub enum NetEvent {
     AuthFailed(String),
     Kicked(String),
     Delivered(shared_proto::relay::DeliverCipherMessage),
+    RevokePushed(shared_proto::relay::RevokeSignal),
     GroupStatePushed(shared_proto::relay::GroupStateSync),
     ContactGroupsPushed(shared_proto::relay::ContactGroupSnapshot),
     Toast(String),
@@ -645,6 +646,9 @@ async fn serve(
                             }
                             Some(server_envelope::Payload::GroupStateSync(g)) => {
                                 let _ = events.send(NetEvent::GroupStatePushed(g));
+                            }
+                            Some(server_envelope::Payload::RevokeSignal(r)) => {
+                                let _ = events.send(NetEvent::RevokePushed(r));
                             }
                             Some(server_envelope::Payload::ContactGroups(snapshot)) => {
                                 let _ = events.send(NetEvent::ContactGroupsPushed(snapshot));

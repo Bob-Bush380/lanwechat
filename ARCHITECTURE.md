@@ -72,13 +72,14 @@ LAN WECHAT 采用「瘦 UI + 本地核心 + 盲中继」三层结构。UI 不直
 - `DeliverCipherMessage` + `DeliveryAck`：在线投递；离线时写入队列，登录后按序补发并等待 ACK。
 - `GroupStateSync` / `GroupStateFetch*`：群状态签名链同步。
 - `PresenceQuery*`：批量查询在线用户；核心侧缓存并在连接/联系人变化时刷新。
-- `RevokeSignal`：协议已定义，服务端处理尚未实现；目前撤回依赖双方本地消息状态与后续同步。
+- `RevokeSignal`：撤回广播。发送方在本地撤回后用身份私钥签名 `lanwechat.revoke.v1\n{msg_uuid}\n{target_id}\n{revoked_at_ms}`，中继验签后按 direct/group 扇出；离线接收方进入 `revoke_queue`，重连后在离线消息之后补发并即时出队。撤回不再只依赖双方本地状态。
 
 中继的 HTTP 面：
 
 - `POST /api/v1/register`：注册用户与 PreKey。
 - `GET /api/v1/directory?q=`：`lan_visible` 模式下按 ID/昵称搜索。
 - `POST /api/v1/blobs/init`、`PUT /chunks/{i}`、`POST /complete`、`GET /blobs/{id}`：盲 Blob 分片。
+- `DELETE /api/v1/blobs/{id}`：撤回时清除密文。请求必须带 `X-User-Id`、`X-Timestamp`、`X-Signature`（Ed25519 签名 `lanwechat.delete-blob.v1\n{blob_id}\n{ts}`，时间窗 ±5 分钟），且只有原上传者可删；成功后整目录删除并移除数据库记录。
 - 中继数据库只存用户公钥、密文块、离线密文与最小元数据；测试会扫描数据目录确认无明文。
 
 ## 4. 本地核心
@@ -156,5 +157,5 @@ Pending → Active → Completed
 
 - Windows 未启用 SQLCipher；使用 DPAPI + 应用层 AEAD，详见 README。
 - 被移出成员的本地群状态不会收到服务端回推，成员人数可能滞后。
-- `RevokeSignal` 服务端广播未实现；撤回目前依赖本地状态与消息更新。
+- 撤回只能清除中继上的密文；对方已下载到本地的明文无法回收。时间窗：文本 2 分钟，图片/文件 3 小时（从消息创建时刻起算，覆盖大文件上传耗时）。
 - Linux 图形界面未在本机做双端人工验收；构建、打包脚本与 CI 矩阵已提供。

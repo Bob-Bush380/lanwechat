@@ -157,4 +157,7 @@ message RevokeSignal {
   string target_id = 3;
   bytes sender_signature = 4;
   int64 revoked_at_ms = 5;
+  // Filled in by the relay from the authenticated connection, never trusted
+  // from the client payload. Receivers use it to require author == revoker.
+  string sender_id = 6;
 }

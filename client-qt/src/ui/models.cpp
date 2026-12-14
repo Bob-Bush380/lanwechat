@@ -816,7 +816,12 @@ void MessageItemDelegate::paint(QPainter* p, const QStyleOptionViewItem& opt,
     p->translate(opt.rect.topLeft());
     p->setRenderHint(QPainter::Antialiasing, true);
 
-    if (opt.state & QStyle::State_Selected) {
+    const bool isHighlighted =
+        !highlightUuid.isEmpty() && QString::fromStdString(msg.msg_uuid) == highlightUuid;
+    if (isHighlighted) {
+        p->fillRect(QRect(0, 0, opt.rect.width(), l.height),
+                    t.dark ? QColor(7, 193, 96, 44) : QColor(7, 193, 96, 32));
+    } else if (opt.state & QStyle::State_Selected) {
         p->fillRect(QRect(0, 0, opt.rect.width(), l.height),
                     t.dark ? QColor(255, 255, 255, 12) : QColor(0, 0, 0, 10));
     }
@@ -939,6 +944,23 @@ void MessageItemDelegate::paint(QPainter* p, const QStyleOptionViewItem& opt,
             p->drawText(l.status.adjusted(0, 0, -18, 0), Qt::AlignRight | Qt::AlignVCenter,
                         QStringLiteral("发送失败"));
             p->drawPixmap(l.retry, iconPixmap(Icon::Retry, t.danger, 13));
+        }
+    }
+
+    if (isHighlighted) {
+        QRect ringRect;
+        if (standaloneImage && !l.image.isNull())
+            ringRect = l.image;
+        else if (standaloneFile && !l.attachment.isNull())
+            ringRect = l.attachment;
+        else if (!l.bubble.isNull())
+            ringRect = l.bubble;
+        if (!ringRect.isNull()) {
+            p->save();
+            p->setPen(QPen(t.accent, 2.0));
+            p->setBrush(Qt::NoBrush);
+            p->drawRoundedRect(QRectF(ringRect).adjusted(-1.5, -1.5, 1.5, 1.5), 8, 8);
+            p->restore();
         }
     }
 

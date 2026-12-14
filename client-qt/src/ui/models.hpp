@@ -142,6 +142,7 @@ public:
 
     std::function<void(const ipc::Message&, MsgAction)> onAction;
     bool showSenderName = false;
+    QString highlightUuid;
 
 private:
     struct Layout {

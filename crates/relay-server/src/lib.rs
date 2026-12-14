@@ -164,5 +164,11 @@ pub fn run_janitor_once(state: &AppState) {
             info!(count = n, "pruned stale offline envelopes");
         }
     }
+    // Undelivered revoke signals are only useful for a bounded window.
+    if let Ok(n) = state.db.prune_revoke_queue(30 * 24 * 3600) {
+        if n > 0 {
+            info!(count = n, "pruned stale revoke signals");
+        }
+    }
 }
 

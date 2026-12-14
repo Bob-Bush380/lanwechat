@@ -44,6 +44,18 @@ pub struct BlobRecord {
     pub expires_at: i64,
 }
 
+/// One pending `RevokeSignal` for a recipient that has not acknowledged it yet.
+#[derive(Clone, Debug)]
+pub struct RevokeRecord {
+    pub recipient_id: String,
+    pub msg_uuid: String,
+    pub target_type: i32,
+    pub sender_id: String,
+    pub target_id: String,
+    pub sender_signature: Vec<u8>,
+    pub revoked_at_ms: i64,
+}
+
 fn now_secs() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -134,6 +146,19 @@ impl RelayDb {
                 snapshot BLOB NOT NULL,
                 updated_by TEXT NOT NULL,
                 updated_at INTEGER NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS revoke_queue (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                recipient_id TEXT NOT NULL,
+                msg_uuid TEXT NOT NULL,
+                target_type INTEGER NOT NULL,
+                sender_id TEXT NOT NULL,
+                target_id TEXT NOT NULL,
+                sender_signature BLOB NOT NULL,
+                revoked_at_ms INTEGER NOT NULL,
+                created_at INTEGER NOT NULL,
+                UNIQUE(recipient_id, msg_uuid)
             );
             ",
         )?;
@@ -546,6 +571,80 @@ impl RelayDb {
         Ok(())
     }
 
+    // ---- pending revoke signals -----------------------------------------
+
+    /// Queue a revoke for a recipient. Re-queuing the same message replaces the
+    /// previous row so a repeat revoke never duplicates.
+    pub fn queue_revoke(&self, rec: &RevokeRecord) -> anyhow::Result<()> {
+        self.conn.lock().unwrap().execute(
+            "INSERT INTO revoke_queue
+                (recipient_id, msg_uuid, target_type, sender_id, target_id,
+                 sender_signature, revoked_at_ms, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+             ON CONFLICT(recipient_id, msg_uuid) DO UPDATE SET
+                 target_type = excluded.target_type,
+                 target_id = excluded.target_id,
+                 sender_signature = excluded.sender_signature,
+                 revoked_at_ms = excluded.revoked_at_ms",
+            params![
+                rec.recipient_id,
+                rec.msg_uuid,
+                rec.target_type,
+                rec.sender_id,
+                rec.target_id,
+                rec.sender_signature,
+                rec.revoked_at_ms,
+                now_secs()
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn fetch_revokes(&self, recipient_id: &str) -> anyhow::Result<Vec<RevokeRecord>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT recipient_id, msg_uuid, target_type, sender_id, target_id,
+                    sender_signature, revoked_at_ms
+             FROM revoke_queue WHERE recipient_id = ?1 ORDER BY id ASC",
+        )?;
+        let rows = stmt.query_map(params![recipient_id], |r| {
+            Ok(RevokeRecord {
+                recipient_id: r.get(0)?,
+                msg_uuid: r.get(1)?,
+                target_type: r.get(2)?,
+                sender_id: r.get(3)?,
+                target_id: r.get(4)?,
+                sender_signature: r.get(5)?,
+                revoked_at_ms: r.get(6)?,
+            })
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    }
+
+    pub fn delete_revoke(&self, recipient_id: &str, msg_uuid: &str) -> anyhow::Result<()> {
+        self.conn.lock().unwrap().execute(
+            "DELETE FROM revoke_queue WHERE recipient_id = ?1 AND msg_uuid = ?2",
+            params![recipient_id, msg_uuid],
+        )?;
+        Ok(())
+    }
+
+    pub fn prune_revoke_queue(&self, older_than_secs: i64) -> anyhow::Result<usize> {
+        let cutoff = now_secs() - older_than_secs;
+        Ok(self
+            .conn
+            .lock()
+            .unwrap()
+            .execute(
+                "DELETE FROM revoke_queue WHERE created_at < ?1",
+                params![cutoff],
+            )?)
+    }
+
     pub fn save_contact_groups(
         &self,
         snapshot: &[u8],
@@ -629,5 +728,27 @@ mod tests {
     fn directory_mode_defaults() {
         assert_eq!(DirectoryMode::parse("strict").unwrap(), DirectoryMode::Strict);
         assert!(DirectoryMode::parse("bogus").is_err());
+    }
+
+    #[test]
+    fn revoke_queue_dedupes_and_clears() {
+        let (_dir, db) = test_db();
+        let rec = RevokeRecord {
+            recipient_id: "alice".to_string(),
+            msg_uuid: "m1".to_string(),
+            target_type: 1,
+            sender_id: "bob".to_string(),
+            target_id: "alice".to_string(),
+            sender_signature: vec![7u8; 64],
+            revoked_at_ms: 1_700_000_000_000,
+        };
+        db.queue_revoke(&rec).unwrap();
+        db.queue_revoke(&rec).unwrap();
+        let rows = db.fetch_revokes("alice").unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].sender_signature.len(), 64);
+
+        db.delete_revoke("alice", "m1").unwrap();
+        assert!(db.fetch_revokes("alice").unwrap().is_empty());
     }
 }

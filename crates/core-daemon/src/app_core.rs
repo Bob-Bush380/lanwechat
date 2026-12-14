@@ -44,6 +44,16 @@ use crate::wire::{
 
 const PAGE_SIZE: usize = 40;
 const REVOKE_WINDOW_MS: i64 = 120_000;
+/// Images and files may take minutes to upload, so they get a much longer
+/// recall window than plain text.
+const ATTACHMENT_REVOKE_WINDOW_MS: i64 = 3 * 60 * 60 * 1000;
+
+fn revoke_window_ms(msg_type: &str) -> i64 {
+    match msg_type {
+        "Image" | "File" => ATTACHMENT_REVOKE_WINDOW_MS,
+        _ => REVOKE_WINDOW_MS,
+    }
+}
 
 #[derive(Clone)]
 pub struct Account {
@@ -541,6 +551,11 @@ impl AppCore {
                     if let Err(e) = self.handle_delivery(deliver).await {
                         warn!(error = %e, "incoming delivery handling failed");
                         let _ = self.ack(&[]).await;
+                    }
+                }
+                Ok(NetEvent::RevokePushed(sig)) => {
+                    if let Err(e) = self.handle_revoke_push(&sig).await {
+                        warn!(error = %e, "revoke push handling failed");
                     }
                 }
                 Ok(NetEvent::GroupStatePushed(sync)) => {
@@ -1938,7 +1953,10 @@ impl AppCore {
         if m.sender_id != acc.user_id {
             anyhow::bail!("只能撤回自己发送的消息");
         }
-        if now_ms() - m.created_at_ms > REVOKE_WINDOW_MS {
+        if now_ms() - m.created_at_ms > revoke_window_ms(&m.msg_type) {
+            if revoke_window_ms(&m.msg_type) > REVOKE_WINDOW_MS {
+                anyhow::bail!("超过 3 小时，无法撤回");
+            }
             anyhow::bail!("超过 2 分钟，无法撤回");
         }
         let conv = self
@@ -1981,6 +1999,39 @@ impl AppCore {
         }
         self.db.lock().unwrap().mark_message_revoked(msg_uuid)?;
         self.emit_message_updated(msg_uuid);
+
+        // Server-level revoke broadcast: a light, decryptable-free notification
+        // so peers (and peers that failed to open the ratchet message) still
+        // drop the message. Signed so the relay can prove it came from us.
+        let revoked_at_ms = now_ms();
+        let target_type = if conv.conv_type == "group" {
+            TargetType::Group
+        } else {
+            TargetType::Direct
+        };
+        let canonical =
+            shared_proto::signing::revoke_payload(msg_uuid, &conv.peer_id, revoked_at_ms);
+        let signal = shared_proto::relay::RevokeSignal {
+            msg_uuid: msg_uuid.to_string(),
+            target_type: target_type as i32,
+            target_id: conv.peer_id.clone(),
+            sender_signature: acc.identity.sign(canonical.as_bytes()),
+            revoked_at_ms,
+            sender_id: acc.user_id.clone(),
+        };
+        if let Some(net) = self.net_handle().await {
+            let _ = net
+                .fire(ServerEnvelope {
+                    seq_id: 0,
+                    payload: Some(server_envelope::Payload::RevokeSignal(signal)),
+                })
+                .await;
+        }
+
+        // Revoking an image/file also erases its ciphertext from the relay
+        // instead of waiting for the TTL janitor.
+        self.purge_revoked_attachment(&acc, m.attachment_id.as_deref());
+
         let c = self.build_conversation(&conv.conv_id)?;
         self.emit(ipc::CoreEvent {
             kind: Some(ipc::core_event::Kind::ConversationChanged(
@@ -1989,6 +2040,88 @@ impl AppCore {
                 },
             )),
         });
+        Ok(())
+    }
+
+    /// Fire-and-forget removal of the ciphertext blobs backing a revoked
+    /// image/file message (main file plus its thumbnail).
+    fn purge_revoked_attachment(&self, acc: &Account, attachment_id: Option<&str>) {
+        let Some(aid) = attachment_id else { return };
+        let rec = {
+            self.db
+                .lock()
+                .unwrap()
+                .get_attachment(aid)
+                .ok()
+                .flatten()
+        };
+        let Some(rec) = rec else { return };
+        let mut blob_ids: Vec<String> = Vec::new();
+        if !rec.blob_id.is_empty() {
+            blob_ids.push(rec.blob_id.clone());
+        }
+        if !rec.thumb_blob_id.is_empty() {
+            blob_ids.push(rec.thumb_blob_id.clone());
+        }
+        if blob_ids.is_empty() {
+            return;
+        }
+        let Ok(addr) = self.server_addr() else { return };
+        let cfg = self.tls_cfg();
+        let uploader = acc.user_id.clone();
+        let identity = acc.identity.clone();
+        tokio::spawn(async move {
+            for blob_id in blob_ids {
+                if let Err(e) =
+                    attachments::delete_blob(&addr, cfg.clone(), &uploader, &identity, &blob_id)
+                        .await
+                {
+                    warn!(blob_id = %blob_id, error = %e, "revoked blob purge failed");
+                }
+            }
+        });
+    }
+
+    /// Applies a relay-broadcast `RevokeSignal`. Idempotent: the same revoke may
+    /// also arrive as an encrypted control message.
+    async fn handle_revoke_push(
+        &self,
+        sig: &shared_proto::relay::RevokeSignal,
+    ) -> anyhow::Result<()> {
+        let stored = {
+            self.db
+                .lock()
+                .unwrap()
+                .get_message(&sig.msg_uuid)
+                .ok()
+                .flatten()
+        };
+        let Some(m) = stored else { return Ok(()) };
+        if m.is_revoked {
+            return Ok(());
+        }
+        // Only the author may revoke, so a peer cannot hide someone else's
+        // message by replaying a revoke with a guessed uuid.
+        if !sig.sender_id.is_empty() && m.sender_id != sig.sender_id {
+            warn!(
+                msg_uuid = %sig.msg_uuid,
+                claimed = %sig.sender_id,
+                author = %m.sender_id,
+                "ignored revoke from a non-author"
+            );
+            return Ok(());
+        }
+        self.db.lock().unwrap().mark_message_revoked(&sig.msg_uuid)?;
+        self.emit_message_updated(&sig.msg_uuid);
+        if let Ok(c) = self.build_conversation(&m.conv_id) {
+            self.emit(ipc::CoreEvent {
+                kind: Some(ipc::core_event::Kind::ConversationChanged(
+                    ipc::ConversationChangedEvent {
+                        conversation: Some(c),
+                    },
+                )),
+            });
+        }
         Ok(())
     }
 
@@ -3840,4 +3973,23 @@ fn verify_login_password(salt_hex: &str, expected_hash: &str, password: &str) ->
         .zip(expected_hash.bytes())
         .fold(0u8, |acc, (a, b)| acc | (a ^ b))
         == 0
+}
+
+#[cfg(test)]
+mod revoke_window_tests {
+    use super::{revoke_window_ms, ATTACHMENT_REVOKE_WINDOW_MS, REVOKE_WINDOW_MS};
+
+    #[test]
+    fn text_keeps_two_minutes() {
+        assert_eq!(revoke_window_ms("Text"), REVOKE_WINDOW_MS);
+        assert_eq!(revoke_window_ms("System"), REVOKE_WINDOW_MS);
+        assert_eq!(REVOKE_WINDOW_MS, 120_000);
+    }
+
+    #[test]
+    fn images_and_files_get_three_hours() {
+        assert_eq!(revoke_window_ms("Image"), ATTACHMENT_REVOKE_WINDOW_MS);
+        assert_eq!(revoke_window_ms("File"), ATTACHMENT_REVOKE_WINDOW_MS);
+        assert_eq!(ATTACHMENT_REVOKE_WINDOW_MS, 3 * 60 * 60 * 1000);
+    }
 }

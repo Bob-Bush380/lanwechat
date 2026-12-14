@@ -29,15 +29,15 @@ public:
         auto* logo = new QLabel(this);
         logo->setPixmap(ui::appLogoPixmap(56, 2.0));
         v->addWidget(logo);
-        auto* title = new QLabel(QStringLiteral("LAN WECHAT"), this);
+        auto* title = new QLabel(QStringLiteral("邻犀"), this);
         title->setStyleSheet(
-            QStringLiteral("font-size:22px; font-weight:600; letter-spacing:2px; color:#1A1A1A;"));
+            QStringLiteral("font-size:22px; font-weight:700; letter-spacing:3px; color:#1A1A1A;"));
         v->addWidget(title);
         auto* sub = new QLabel(QStringLiteral("局域网即时通讯"), this);
         sub->setStyleSheet(QStringLiteral("font-size:12px; color:#7A7A7A;"));
         v->addWidget(sub);
         status_ = new QLabel(QStringLiteral("正在启动服务…"), this);
-        status_->setStyleSheet(QStringLiteral("font-size:12px; color:#07A854;"));
+        status_->setStyleSheet(QStringLiteral("font-size:12px; color:#0284C7;"));
         v->addSpacing(10);
         v->addWidget(status_);
         v->addStretch(1);
@@ -77,7 +77,8 @@ private:
 
 int main(int argc, char** argv) {
     QApplication app(argc, argv);
-    QApplication::setApplicationName(QStringLiteral("LAN WECHAT"));
+    QApplication::setApplicationName(QStringLiteral("邻犀"));
+    QApplication::setApplicationDisplayName(QStringLiteral("邻犀"));
     QApplication::setOrganizationName(QStringLiteral("LanWeChat"));
     QApplication::setApplicationVersion(QStringLiteral("0.1.0"));
     QApplication::setWindowIcon(ui::appLogoIcon());

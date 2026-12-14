@@ -26,6 +26,7 @@
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
+#include <QListView>
 #include <QListWidget>
 #include <QMenu>
 #include <QMouseEvent>
@@ -44,6 +45,7 @@
 #include <QSpinBox>
 #include <QStandardPaths>
 #include <QStyleOptionComboBox>
+#include <QStyleOptionSpinBox>
 #include <QStylePainter>
 #include <QTimer>
 #include <QToolButton>
@@ -117,6 +119,11 @@ public:
     const QColor& editColor() const { return editColor_; }
     bool hasEdits() const { return bakedDirty_ || !marks_.isEmpty(); }
     bool canUndo() const { return !marks_.isEmpty(); }
+    void setDarkTheme(bool dark) {
+        if (darkTheme_ == dark) return;
+        darkTheme_ = dark;
+        update();
+    }
 
     void setEditMode(bool enabled) {
         editMode_ = enabled;
@@ -457,9 +464,9 @@ protected:
 
     void paintEvent(QPaintEvent*) override {
         QPainter p(this);
-        p.fillRect(rect(), QColor("#0E0E10"));
+        p.fillRect(rect(), darkTheme_ ? QColor("#0E0E10") : QColor("#F0F1F4"));
         if (image_.isNull()) {
-            p.setPen(QColor("#8E8E93"));
+            p.setPen(darkTheme_ ? QColor("#8E8E93") : QColor("#7F7F87"));
             QFont f = p.font();
             f.setPixelSize(13);
             p.setFont(f);
@@ -687,6 +694,7 @@ private:
     bool ocrSelecting_ = false;
     int selStartIdx_ = -1;
     int selEndIdx_ = -1;
+    bool darkTheme_ = false;
     QPoint last_;
 };
 
@@ -728,8 +736,6 @@ void ImageViewer::initUi(const QString& title, QWidget* parent) {
     auto* frame = new QFrame(this);
     frame_ = frame;
     frame->setObjectName(QStringLiteral("ViewerFrame"));
-    frame->setStyleSheet(QStringLiteral(
-        "#ViewerFrame { background:#111113; border:1px solid #2C2C30; border-radius:14px; }"));
     outerLayout_->addWidget(frame);
 
     auto* root = new QVBoxLayout(frame);
@@ -739,18 +745,15 @@ void ImageViewer::initUi(const QString& title, QWidget* parent) {
     titleBar_ = new QWidget(frame);
     titleBar_->setObjectName(QStringLiteral("ViewerTitleBar"));
     titleBar_->setFixedHeight(50);
-    titleBar_->setStyleSheet(QStringLiteral("background:transparent;"));
     auto* bl = new QHBoxLayout(titleBar_);
     bl->setContentsMargins(16, 0, 10, 0);
     bl->setSpacing(4);
     titleLabel_ = new QLabel(title, titleBar_);
-    titleLabel_->setStyleSheet(QStringLiteral("color:#F2F2F7; font-size:13px; font-weight:600;"));
     titleLabel_->setMinimumWidth(60);
     titleLabel_->setMaximumWidth(280);
     bl->addWidget(titleLabel_, 0, Qt::AlignVCenter);
     counterLabel_ = new QLabel(titleBar_);
     counterLabel_->setObjectName(QStringLiteral("ViewerCounter"));
-    counterLabel_->setStyleSheet(QStringLiteral("color:#8E8E93; font-size:11px; padding-left:4px;"));
     bl->addWidget(counterLabel_, 0, Qt::AlignVCenter);
     bl->addStretch(1);
 
@@ -767,13 +770,8 @@ void ImageViewer::initUi(const QString& title, QWidget* parent) {
         else
             b->setFixedWidth(30);
         b->setCursor(Qt::PointingHandCursor);
-        b->setStyleSheet(QStringLiteral(
-            "QToolButton { color:#D1D1D6; border:0; border-radius:7px; padding:0 8px; font-size:%1px; font-weight:%2; }"
-            "QToolButton:hover { background:#2A2A2E; color:#FFFFFF; }"
-            "QToolButton:checked { background:#07C160; color:#FFFFFF; }"
-            "QToolButton:pressed { background:#3A3A3E; }")
-                             .arg(textMode ? 12 : 14)
-                             .arg(textMode ? 500 : 400));
+        b->setProperty("textMode", textMode);
+        topBarBtns_.append(b);
         bl->addWidget(b);
         return b;
     };
@@ -791,31 +789,21 @@ void ImageViewer::initUi(const QString& title, QWidget* parent) {
 
     maxBtn_ = new QToolButton(titleBar_);
     maxBtn_->setFixedSize(30, 30);
-    maxBtn_->setIcon(makeIcon(Icon::Maximize, QColor("#D1D1D6"), 13));
     maxBtn_->setToolTip(QStringLiteral("最大化 / 还原"));
     maxBtn_->setCursor(Qt::PointingHandCursor);
-    maxBtn_->setStyleSheet(QStringLiteral(
-        "QToolButton { border:0; border-radius:7px; }"
-        "QToolButton:hover { background:#2A2A2E; }"));
     bl->addWidget(maxBtn_);
 
-    auto* closeBtn = new QToolButton(titleBar_);
-    closeBtn->setFixedSize(30, 30);
-    closeBtn->setIcon(makeIcon(Icon::Close, QColor("#D1D1D6"), 13));
-    closeBtn->setToolTip(QStringLiteral("关闭 (Esc)"));
-    closeBtn->setCursor(Qt::PointingHandCursor);
-    closeBtn->setStyleSheet(QStringLiteral(
-        "QToolButton { border:0; border-radius:7px; }"
-        "QToolButton:hover { background:#FA5151; }"));
-    bl->addWidget(closeBtn);
+    closeBtn_ = new QToolButton(titleBar_);
+    closeBtn_->setFixedSize(30, 30);
+    closeBtn_->setToolTip(QStringLiteral("关闭 (Esc)"));
+    closeBtn_->setCursor(Qt::PointingHandCursor);
+    bl->addWidget(closeBtn_);
     root->addWidget(titleBar_);
 
     // Inline editor sub-toolbar (hidden until editBtn_ is toggled)
     editBar_ = new QWidget(frame);
     editBar_->setObjectName(QStringLiteral("ViewerEditBar"));
     editBar_->setFixedHeight(44);
-    editBar_->setStyleSheet(QStringLiteral(
-        "#ViewerEditBar { background:#18181B; border-top:1px solid #2C2C30; border-bottom:1px solid #2C2C30; }"));
     auto* el = new QHBoxLayout(editBar_);
     el->setContentsMargins(16, 0, 16, 0);
     el->setSpacing(6);
@@ -828,10 +816,6 @@ void ImageViewer::initUi(const QString& title, QWidget* parent) {
         b->setFixedHeight(28);
         b->setCursor(Qt::PointingHandCursor);
         b->setProperty("editTool", int(tool));
-        b->setStyleSheet(QStringLiteral(
-            "QToolButton { color:#D1D1D6; border:1px solid transparent; border-radius:6px; padding:0 10px; font-size:12px; }"
-            "QToolButton:hover { background:#2A2A2E; color:#FFFFFF; }"
-            "QToolButton:checked { background:#07C160; color:#FFFFFF; }"));
         connect(b, &QToolButton::clicked, this, [this, tool]() {
             canvas_->setEditTool(tool);
             syncEditToolbar();
@@ -855,10 +839,6 @@ void ImageViewer::initUi(const QString& title, QWidget* parent) {
         cb->setCheckable(true);
         cb->setCursor(Qt::PointingHandCursor);
         cb->setProperty("swatchColor", c.name());
-        cb->setStyleSheet(QStringLiteral(
-            "QToolButton { background:%1; border:2px solid #3A3A3E; border-radius:10px; }"
-            "QToolButton:checked { border:2px solid #FFFFFF; }")
-                              .arg(c.name()));
         connect(cb, &QToolButton::clicked, this, [this, c]() {
             canvas_->setEditColor(c);
             syncEditToolbar();
@@ -869,29 +849,29 @@ void ImageViewer::initUi(const QString& title, QWidget* parent) {
 
     el->addStretch(1);
 
-    auto addEditAction = [&](const QString& label, const QString& css, auto slot) {
+    auto addEditAction = [&](const QString& label, auto slot, bool primary = false) {
         auto* b = new QToolButton(editBar_);
         b->setText(label);
         b->setFixedHeight(28);
         b->setCursor(Qt::PointingHandCursor);
-        b->setStyleSheet(css);
         connect(b, &QToolButton::clicked, this, slot);
+        if (primary)
+            editDoneBtn_ = b;
+        else
+            editActionBtns_.append(b);
         el->addWidget(b);
         return b;
     };
-    const QString actCss = QStringLiteral(
-        "QToolButton { color:#D1D1D6; background:#26262A; border:0; border-radius:6px; padding:0 12px; font-size:12px; }"
-        "QToolButton:hover { background:#323238; color:#FFFFFF; }");
-    const QString doneCss = QStringLiteral(
-        "QToolButton { color:#FFFFFF; background:#07C160; border:0; border-radius:6px; padding:0 14px; font-size:12px; font-weight:600; }"
-        "QToolButton:hover { background:#06AD56; }");
-    addEditAction(QStringLiteral("撤销"), actCss, [this]() { canvas_->undo(); });
-    addEditAction(QStringLiteral("还原"), actCss, [this]() { canvas_->restoreOriginal(); });
-    addEditAction(QStringLiteral("完成修改"), doneCss, [this]() {
-        canvas_->commitEdits();
-        toggleEditMode(false);
-        Toast::showMessage(this, QStringLiteral("修改已应用，可复制、转发或另存为"));
-    });
+    addEditAction(QStringLiteral("撤销"), [this]() { canvas_->undo(); });
+    addEditAction(QStringLiteral("还原"), [this]() { canvas_->restoreOriginal(); });
+    addEditAction(
+        QStringLiteral("完成修改"),
+        [this]() {
+            canvas_->commitEdits();
+            toggleEditMode(false);
+            Toast::showMessage(this, QStringLiteral("修改已应用，可复制、转发或另存为"));
+        },
+        true);
     editBar_->hide();
     root->addWidget(editBar_);
 
@@ -907,29 +887,21 @@ void ImageViewer::initUi(const QString& title, QWidget* parent) {
     ocrPanel_ = new QWidget(frame);
     ocrPanel_->setObjectName(QStringLiteral("ViewerOcrPanel"));
     ocrPanel_->setFixedWidth(332);
-    ocrPanel_->setStyleSheet(QStringLiteral(
-        "#ViewerOcrPanel { background:#18181B; border-left:1px solid #2C2C30; }"));
     auto* ocrLay = new QVBoxLayout(ocrPanel_);
     ocrLay->setContentsMargins(14, 12, 14, 14);
     ocrLay->setSpacing(10);
 
     auto* ocrHead = new QHBoxLayout();
-    auto* ocrTitle = new QLabel(QStringLiteral("识别文字"), ocrPanel_);
-    ocrTitle->setStyleSheet(QStringLiteral("color:#F2F2F7; font-size:14px; font-weight:600;"));
-    ocrHead->addWidget(ocrTitle);
+    ocrTitleLabel_ = new QLabel(QStringLiteral("识别文字"), ocrPanel_);
+    ocrHead->addWidget(ocrTitleLabel_);
     ocrHead->addStretch(1);
     ocrStatusLabel_ = new QLabel(QString(), ocrPanel_);
-    ocrStatusLabel_->setStyleSheet(QStringLiteral("color:#8E8E93; font-size:11px;"));
     ocrHead->addWidget(ocrStatusLabel_);
-    auto* ocrCloseBtn = new QToolButton(ocrPanel_);
-    ocrCloseBtn->setFixedSize(24, 24);
-    ocrCloseBtn->setIcon(makeIcon(Icon::Close, QColor("#A0A0A6"), 11));
-    ocrCloseBtn->setToolTip(QStringLiteral("收起文字识别"));
-    ocrCloseBtn->setCursor(Qt::PointingHandCursor);
-    ocrCloseBtn->setStyleSheet(QStringLiteral(
-        "QToolButton { border:0; border-radius:6px; }"
-        "QToolButton:hover { background:#2A2A2E; }"));
-    connect(ocrCloseBtn, &QToolButton::clicked, this, [this]() {
+    ocrCloseBtn_ = new QToolButton(ocrPanel_);
+    ocrCloseBtn_->setFixedSize(24, 24);
+    ocrCloseBtn_->setToolTip(QStringLiteral("收起文字识别"));
+    ocrCloseBtn_->setCursor(Qt::PointingHandCursor);
+    connect(ocrCloseBtn_, &QToolButton::clicked, this, [this]() {
         ocrPanel_->hide();
         if (canvas_) canvas_->clearOcrTokens();
         if (ocrBtn_) {
@@ -938,14 +910,11 @@ void ImageViewer::initUi(const QString& title, QWidget* parent) {
         }
         updateHintLabel();
     });
-    ocrHead->addWidget(ocrCloseBtn);
+    ocrHead->addWidget(ocrCloseBtn_);
     ocrLay->addLayout(ocrHead);
 
     ocrEdit_ = new QPlainTextEdit(ocrPanel_);
     ocrEdit_->setPlaceholderText(QStringLiteral("识别结果将显示在这里，也可以直接在左侧图片上划选文字"));
-    ocrEdit_->setStyleSheet(QStringLiteral(
-        "QPlainTextEdit { background:#111113; color:#F2F2F7; border:1px solid #2C2C30; "
-        "border-radius:8px; padding:10px; font-size:13px; selection-background-color:#07C160; }"));
     ocrLay->addWidget(ocrEdit_, 1);
 
     auto* ocrFoot = new QHBoxLayout();
@@ -953,11 +922,6 @@ void ImageViewer::initUi(const QString& title, QWidget* parent) {
     ocrRetryBtn_ = new QPushButton(QStringLiteral("重新识别"), ocrPanel_);
     ocrRetryBtn_->setCursor(Qt::PointingHandCursor);
     ocrRetryBtn_->setFixedHeight(32);
-    ocrRetryBtn_->setStyleSheet(QStringLiteral(
-        "QPushButton { background:#26262A; color:#E5E5EA; border:1px solid #35353A; "
-        "border-radius:6px; padding:0 12px; font-size:12px; }"
-        "QPushButton:hover { background:#323238; }"
-        "QPushButton:disabled { color:#6E6E73; }"));
     connect(ocrRetryBtn_, &QPushButton::clicked, this, &ImageViewer::startOcrRecognition);
     ocrFoot->addWidget(ocrRetryBtn_);
     ocrFoot->addStretch(1);
@@ -966,22 +930,12 @@ void ImageViewer::initUi(const QString& title, QWidget* parent) {
     ocrCopySelBtn_->setCursor(Qt::PointingHandCursor);
     ocrCopySelBtn_->setFixedHeight(32);
     ocrCopySelBtn_->setEnabled(false);
-    ocrCopySelBtn_->setStyleSheet(QStringLiteral(
-        "QPushButton { background:#26262A; color:#E5E5EA; border:1px solid #35353A; "
-        "border-radius:6px; padding:0 12px; font-size:12px; }"
-        "QPushButton:hover { background:#323238; }"
-        "QPushButton:disabled { color:#6E6E73; border-color:#2A2A2E; }"));
     connect(ocrCopySelBtn_, &QPushButton::clicked, this, &ImageViewer::copyOcrSelection);
     ocrFoot->addWidget(ocrCopySelBtn_);
 
     ocrCopyBtn_ = new QPushButton(QStringLiteral("复制全部"), ocrPanel_);
     ocrCopyBtn_->setCursor(Qt::PointingHandCursor);
     ocrCopyBtn_->setFixedHeight(32);
-    ocrCopyBtn_->setStyleSheet(QStringLiteral(
-        "QPushButton { background:#07C160; color:#FFFFFF; border:0; border-radius:6px; "
-        "padding:0 14px; font-size:12px; font-weight:600; }"
-        "QPushButton:hover { background:#06AD56; }"
-        "QPushButton:disabled { background:#27533B; color:#8E8E93; }"));
     connect(ocrCopyBtn_, &QPushButton::clicked, this, [this]() {
         if (!ocrEdit_) return;
         const QString text = ocrEdit_->toPlainText().trimmed();
@@ -1002,9 +956,9 @@ void ImageViewer::initUi(const QString& title, QWidget* parent) {
     hintLabel_ = new QLabel(
         QStringLiteral("按住顶部栏或空白背景拖动窗口 · 滚轮缩放 · 拖动图片平移 · 右键更多操作 · 双击 1:1"),
         frame);
+    hintLabel_->setObjectName(QStringLiteral("ViewerHintBar"));
     hintLabel_->setAlignment(Qt::AlignCenter);
     hintLabel_->setFixedHeight(30);
-    hintLabel_->setStyleSheet(QStringLiteral("color:#7C7C80; font-size:11px; background:transparent;"));
     root->addWidget(hintLabel_);
 
     auto addNav = [&](const QString& text, const QString& tip) {
@@ -1014,10 +968,6 @@ void ImageViewer::initUi(const QString& title, QWidget* parent) {
         b->setAccessibleName(tip);
         b->setFixedSize(40, 40);
         b->setCursor(Qt::PointingHandCursor);
-        b->setStyleSheet(QStringLiteral(
-            "QToolButton { color:#FFFFFF; background:rgba(28,28,30,0.72); border:1px solid "
-            "rgba(255,255,255,0.12); border-radius:20px; font-size:22px; }"
-            "QToolButton:hover { background:rgba(58,58,60,0.92); }"));
         b->raise();
         return b;
     };
@@ -1050,9 +1000,10 @@ void ImageViewer::initUi(const QString& title, QWidget* parent) {
     connect(sysBtn, &QToolButton::clicked, this, &ImageViewer::openWithSystemDefault);
     connect(saveBtn, &QToolButton::clicked, this, &ImageViewer::saveCurrent);
     connect(maxBtn_, &QToolButton::clicked, this, &ImageViewer::toggleMaximizeRestore);
-    connect(closeBtn, &QToolButton::clicked, this, &QDialog::accept);
+    connect(closeBtn_, &QToolButton::clicked, this, &QDialog::accept);
     connect(prevBtn_, &QToolButton::clicked, this, [this]() { showImage(index_ - 1); });
     connect(nextBtn_, &QToolButton::clicked, this, [this]() { showImage(index_ + 1); });
+    connect(&ThemeManager::instance(), &ThemeManager::themeChanged, this, &ImageViewer::applyTheme);
 
     canvas->onZoomChanged = [actualBtn](int pct) {
         actualBtn->setToolTip(QStringLiteral("缩放 %1% · 点击切换 1:1").arg(pct));
@@ -1088,6 +1039,7 @@ void ImageViewer::initUi(const QString& title, QWidget* parent) {
         canvas_->setFocus();
     });
 
+    applyTheme();
     showImage(index_);
 }
 
@@ -1105,17 +1057,188 @@ void ImageViewer::toggleMaximizeRestore() {
 
 void ImageViewer::updateWindowChromeState() {
     const bool max = isMaximized();
+    const bool dark = ThemeManager::instance().theme().dark;
     if (outerLayout_) {
         outerLayout_->setContentsMargins(max ? 0 : 10, max ? 0 : 10, max ? 0 : 10, max ? 0 : 10);
     }
     if (frame_) {
+        const QString bg = dark ? QStringLiteral("#111113") : QStringLiteral("#FFFFFF");
+        const QString border = dark ? QStringLiteral("#2C2C30") : QStringLiteral("#DCDCE0");
         frame_->setStyleSheet(max
-            ? QStringLiteral("#ViewerFrame { background:#111113; border:none; border-radius:0px; }")
-            : QStringLiteral("#ViewerFrame { background:#111113; border:1px solid #2C2C30; border-radius:14px; }"));
+            ? QStringLiteral("#ViewerFrame { background:%1; border:none; border-radius:0px; }").arg(bg)
+            : QStringLiteral("#ViewerFrame { background:%1; border:1px solid %2; border-radius:14px; }")
+                  .arg(bg, border));
     }
+    const QColor iconCol = dark ? QColor("#D1D1D6") : QColor("#3A3A42");
     if (maxBtn_) {
-        maxBtn_->setIcon(makeIcon(max ? Icon::Restore : Icon::Maximize, QColor("#D1D1D6"), 13));
+        maxBtn_->setIcon(makeIcon(max ? Icon::Restore : Icon::Maximize, iconCol, 13));
     }
+}
+
+void ImageViewer::applyTheme() {
+    const bool dark = ThemeManager::instance().theme().dark;
+    updateWindowChromeState();
+    if (canvas_) canvas_->setDarkTheme(dark);
+
+    const QString titleBarBg = dark ? QStringLiteral("#151518") : QStringLiteral("#F8F8FA");
+    const QString divCol = dark ? QStringLiteral("#26262A") : QStringLiteral("#EAEAEF");
+    if (titleBar_) {
+        titleBar_->setStyleSheet(QStringLiteral(
+            "#ViewerTitleBar { background:%1; border-bottom:1px solid %2; "
+            "border-top-left-radius:13px; border-top-right-radius:13px; }")
+                                     .arg(titleBarBg, divCol));
+    }
+    if (titleLabel_) {
+        titleLabel_->setStyleSheet(
+            QStringLiteral("color:%1; font-size:13px; font-weight:600; background:transparent;")
+                .arg(dark ? QStringLiteral("#F2F2F7") : QStringLiteral("#1A1A1E")));
+    }
+    if (counterLabel_) {
+        counterLabel_->setStyleSheet(
+            QStringLiteral("color:%1; font-size:11px; padding-left:4px; background:transparent;")
+                .arg(dark ? QStringLiteral("#8E8E93") : QStringLiteral("#7F7F87")));
+    }
+
+    const QString btnFg = dark ? QStringLiteral("#D1D1D6") : QStringLiteral("#2C2C32");
+    const QString btnHover = dark ? QStringLiteral("#2A2A2E") : QStringLiteral("#EAEAEF");
+    const QString btnHoverFg = dark ? QStringLiteral("#FFFFFF") : QStringLiteral("#111114");
+    const QString btnPress = dark ? QStringLiteral("#3A3A3E") : QStringLiteral("#DFDFE6");
+    for (auto* b : topBarBtns_) {
+        if (!b) continue;
+        const bool textMode = b->property("textMode").toBool();
+        b->setStyleSheet(QStringLiteral(
+            "QToolButton { color:%1; background:transparent; border:0; border-radius:7px; padding:0 8px; font-size:%2px; font-weight:%3; }"
+            "QToolButton:hover { background:%4; color:%5; }"
+            "QToolButton:checked { background:#07C160; color:#FFFFFF; }"
+            "QToolButton:pressed { background:%6; }")
+                             .arg(btnFg)
+                             .arg(textMode ? 12 : 14)
+                             .arg(textMode ? 500 : 400)
+                             .arg(btnHover, btnHoverFg, btnPress));
+    }
+
+    const QColor winIconCol = dark ? QColor("#D1D1D6") : QColor("#3A3A42");
+    if (maxBtn_) {
+        maxBtn_->setStyleSheet(
+            QStringLiteral("QToolButton { border:0; border-radius:7px; background:transparent; }"
+                           "QToolButton:hover { background:%1; }")
+                .arg(btnHover));
+        maxBtn_->setIcon(makeIcon(isMaximized() ? Icon::Restore : Icon::Maximize, winIconCol, 13));
+    }
+    if (closeBtn_) {
+        closeBtn_->setIcon(makeIcon(Icon::Close, winIconCol, 13));
+        closeBtn_->setStyleSheet(QStringLiteral(
+            "QToolButton { border:0; border-radius:7px; background:transparent; }"
+            "QToolButton:hover { background:#FA5151; }"));
+    }
+
+    if (editBar_) {
+        editBar_->setStyleSheet(QStringLiteral(
+            "#ViewerEditBar { background:%1; border-bottom:1px solid %2; }")
+                                    .arg(dark ? QStringLiteral("#18181B") : QStringLiteral("#F4F4F7"),
+                                         dark ? QStringLiteral("#2C2C30") : QStringLiteral("#E5E5EA")));
+    }
+    for (auto* b : toolBtns_) {
+        if (!b) continue;
+        b->setStyleSheet(QStringLiteral(
+            "QToolButton { color:%1; border:1px solid transparent; border-radius:6px; padding:0 10px; font-size:12px; background:transparent; }"
+            "QToolButton:hover { background:%2; color:%3; }"
+            "QToolButton:checked { background:#07C160; color:#FFFFFF; }")
+                             .arg(btnFg, btnHover, btnHoverFg));
+    }
+    const QString swatchRing = dark ? QStringLiteral("#3A3A3E") : QStringLiteral("#CFCFD6");
+    const QString swatchActive = dark ? QStringLiteral("#FFFFFF") : QStringLiteral("#111114");
+    for (auto* cb : colorBtns_) {
+        if (!cb) continue;
+        const QString col = cb->property("swatchColor").toString();
+        cb->setStyleSheet(QStringLiteral(
+            "QToolButton { background:%1; border:2px solid %2; border-radius:10px; }"
+            "QToolButton:checked { border:2px solid %3; }")
+                              .arg(col, swatchRing, swatchActive));
+    }
+    const QString actCss = dark
+        ? QStringLiteral("QToolButton { color:#D1D1D6; background:#26262A; border:0; border-radius:6px; padding:0 12px; font-size:12px; }"
+                         "QToolButton:hover { background:#323238; color:#FFFFFF; }")
+        : QStringLiteral("QToolButton { color:#2C2C32; background:#FFFFFF; border:1px solid #DCDCE2; border-radius:6px; padding:0 12px; font-size:12px; }"
+                         "QToolButton:hover { background:#EFEFF4; color:#111114; }");
+    for (auto* b : editActionBtns_) {
+        if (b) b->setStyleSheet(actCss);
+    }
+    if (editDoneBtn_) {
+        editDoneBtn_->setStyleSheet(QStringLiteral(
+            "QToolButton { color:#FFFFFF; background:#07C160; border:0; border-radius:6px; padding:0 14px; font-size:12px; font-weight:600; }"
+            "QToolButton:hover { background:#06AD56; }"));
+    }
+
+    if (ocrPanel_) {
+        ocrPanel_->setStyleSheet(QStringLiteral(
+            "#ViewerOcrPanel { background:%1; border-left:1px solid %2; }")
+                                     .arg(dark ? QStringLiteral("#18181B") : QStringLiteral("#FFFFFF"),
+                                          dark ? QStringLiteral("#2C2C30") : QStringLiteral("#E5E5EA")));
+    }
+    if (ocrTitleLabel_) {
+        ocrTitleLabel_->setStyleSheet(
+            QStringLiteral("color:%1; font-size:14px; font-weight:600; background:transparent;")
+                .arg(dark ? QStringLiteral("#F2F2F7") : QStringLiteral("#1A1A1E")));
+    }
+    if (ocrStatusLabel_) {
+        ocrStatusLabel_->setStyleSheet(
+            QStringLiteral("color:%1; font-size:11px; background:transparent;")
+                .arg(dark ? QStringLiteral("#8E8E93") : QStringLiteral("#7F7F87")));
+    }
+    if (ocrCloseBtn_) {
+        ocrCloseBtn_->setIcon(makeIcon(Icon::Close, dark ? QColor("#A0A0A6") : QColor("#6E6E76"), 11));
+        ocrCloseBtn_->setStyleSheet(QStringLiteral(
+            "QToolButton { border:0; border-radius:6px; background:transparent; }"
+            "QToolButton:hover { background:%1; }")
+                                        .arg(btnHover));
+    }
+    if (ocrEdit_) {
+        ocrEdit_->setStyleSheet(dark
+            ? QStringLiteral("QPlainTextEdit { background:#111113; color:#F2F2F7; border:1px solid #2C2C30; "
+                             "border-radius:8px; padding:10px; font-size:13px; selection-background-color:#07C160; }")
+            : QStringLiteral("QPlainTextEdit { background:#F7F7FA; color:#1A1A1E; border:1px solid #E2E2E8; "
+                             "border-radius:8px; padding:10px; font-size:13px; selection-background-color:#07C160; selection-color:#FFFFFF; }"));
+    }
+    const QString secBtnCss = dark
+        ? QStringLiteral("QPushButton { background:#26262A; color:#E5E5EA; border:1px solid #35353A; "
+                         "border-radius:6px; padding:0 12px; font-size:12px; }"
+                         "QPushButton:hover { background:#323238; }"
+                         "QPushButton:disabled { color:#6E6E73; border-color:#2A2A2E; }")
+        : QStringLiteral("QPushButton { background:#FFFFFF; color:#222226; border:1px solid #DCDCE2; "
+                         "border-radius:6px; padding:0 12px; font-size:12px; }"
+                         "QPushButton:hover { background:#F2F2F6; }"
+                         "QPushButton:disabled { color:#AEAEB4; border-color:#EBEBF0; }");
+    if (ocrRetryBtn_) ocrRetryBtn_->setStyleSheet(secBtnCss);
+    if (ocrCopySelBtn_) ocrCopySelBtn_->setStyleSheet(secBtnCss);
+    if (ocrCopyBtn_) {
+        ocrCopyBtn_->setStyleSheet(dark
+            ? QStringLiteral("QPushButton { background:#07C160; color:#FFFFFF; border:0; border-radius:6px; "
+                             "padding:0 14px; font-size:12px; font-weight:600; }"
+                             "QPushButton:hover { background:#06AD56; }"
+                             "QPushButton:disabled { background:#27533B; color:#8E8E93; }")
+            : QStringLiteral("QPushButton { background:#07C160; color:#FFFFFF; border:0; border-radius:6px; "
+                             "padding:0 14px; font-size:12px; font-weight:600; }"
+                             "QPushButton:hover { background:#06AD56; }"
+                             "QPushButton:disabled { background:#A5DFBF; color:#FFFFFF; }"));
+    }
+
+    if (hintLabel_) {
+        hintLabel_->setStyleSheet(dark
+            ? QStringLiteral("#ViewerHintBar { color:#7C7C80; font-size:11px; background:transparent; }")
+            : QStringLiteral("#ViewerHintBar { color:#7A7A82; font-size:11px; background:#F8F8FA; "
+                             "border-top:1px solid #EAEAEF; border-bottom-left-radius:13px; border-bottom-right-radius:13px; }"));
+    }
+
+    const QString navCss = dark
+        ? QStringLiteral("QToolButton { color:#FFFFFF; background:rgba(28,28,30,0.72); border:1px solid "
+                         "rgba(255,255,255,0.12); border-radius:20px; font-size:22px; }"
+                         "QToolButton:hover { background:rgba(58,58,60,0.92); }")
+        : QStringLiteral("QToolButton { color:#222226; background:rgba(255,255,255,0.90); border:1px solid "
+                         "rgba(0,0,0,0.10); border-radius:20px; font-size:22px; }"
+                         "QToolButton:hover { background:#FFFFFF; }");
+    if (prevBtn_) prevBtn_->setStyleSheet(navCss);
+    if (nextBtn_) nextBtn_->setStyleSheet(navCss);
 }
 
 bool ImageViewer::eventFilter(QObject* watched, QEvent* event) {
@@ -1669,7 +1792,9 @@ void ImageViewer::locateCurrent() {
         Toast::showMessage(this, QStringLiteral("无法定位到聊天位置"), 1);
         return;
     }
-    onLocate_(it);
+    auto cb = onLocate_;
+    close();
+    if (cb) cb(it);
 }
 
 void ImageViewer::openWithSystemDefault() {
@@ -1698,12 +1823,20 @@ void ImageViewer::saveCurrent() {
 void ImageViewer::showContextMenu(const QPoint& globalPos) {
     QMenu menu(this);
     preparePopupMenu(&menu);
-    menu.setStyleSheet(QStringLiteral(
-        "QMenu { background:#252528; color:#F2F2F7; border:1px solid #3A3A3E; border-radius:8px; padding:6px; min-width:176px; }"
-        "QMenu::item { color:#F2F2F7; padding:8px 18px; border-radius:6px; font-size:13px; background:transparent; }"
-        "QMenu::item:selected { background:#07C160; color:#FFFFFF; }"
-        "QMenu::item:disabled { color:#6E6E73; background:transparent; }"
-        "QMenu::separator { height:1px; background:#38383D; margin:5px 8px; }"));
+    const bool dark = ThemeManager::instance().theme().dark;
+    menu.setStyleSheet(dark
+        ? QStringLiteral(
+              "QMenu { background:#252528; color:#F2F2F7; border:1px solid #3A3A3E; border-radius:8px; padding:6px; min-width:176px; }"
+              "QMenu::item { color:#F2F2F7; padding:8px 18px; border-radius:6px; font-size:13px; background:transparent; }"
+              "QMenu::item:selected { background:#07C160; color:#FFFFFF; }"
+              "QMenu::item:disabled { color:#6E6E73; background:transparent; }"
+              "QMenu::separator { height:1px; background:#38383D; margin:5px 8px; }")
+        : QStringLiteral(
+              "QMenu { background:#FFFFFF; color:#191919; border:1px solid #DCDCE0; border-radius:8px; padding:6px; min-width:176px; }"
+              "QMenu::item { color:#191919; padding:8px 18px; border-radius:6px; font-size:13px; background:transparent; }"
+              "QMenu::item:selected { background:#07C160; color:#FFFFFF; }"
+              "QMenu::item:disabled { color:#A0A0A8; background:transparent; }"
+              "QMenu::separator { height:1px; background:#ECECF0; margin:5px 8px; }"));
 
     QAction* actCopySel = nullptr;
     if (canvas_ && canvas_->hasOcrSelection()) {
@@ -1906,6 +2039,10 @@ public:
         setFixedSize(44, 24);
         setCursor(Qt::PointingHandCursor);
     }
+    void setDarkTheme(bool dark) {
+        darkTheme_ = dark;
+        update();
+    }
     QSize sizeHint() const override { return QSize(44, 24); }
 
 protected:
@@ -1913,13 +2050,17 @@ protected:
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing, true);
         p.setPen(Qt::NoPen);
-        p.setBrush(isChecked() ? QColor("#07C160") : QColor("#4A4A4F"));
+        const QColor offCol = darkTheme_ ? QColor("#4A4A4F") : QColor("#D1D1D6");
+        p.setBrush(isChecked() ? QColor("#07C160") : offCol);
         p.drawRoundedRect(QRectF(0, 0, width(), height()), height() / 2.0, height() / 2.0);
         const qreal d = height() - 6.0;
         const qreal x = isChecked() ? (width() - d - 3.0) : 3.0;
         p.setBrush(QColor("#FFFFFF"));
         p.drawEllipse(QRectF(x, 3.0, d, d));
     }
+
+private:
+    bool darkTheme_ = false;
 };
 
 class PrintComboBox : public QComboBox {
@@ -1928,17 +2069,60 @@ public:
         setCursor(Qt::PointingHandCursor);
         setFixedHeight(32);
         setMinimumWidth(190);
-        setStyleSheet(QStringLiteral(
-            "QComboBox { background:#2D2D32; color:#F2F2F7; border:1px solid #3C3C42; "
-            "border-radius:6px; padding:4px 32px 4px 10px; font-size:13px; }"
-            "QComboBox:hover { border-color:#505058; }"
-            "QComboBox:focus { border-color:#07C160; }"
-            "QComboBox::drop-down { border:none; width:26px; background:transparent; }"
-            "QComboBox::down-arrow { image:none; width:0px; height:0px; }"
-            "QComboBox QAbstractItemView { background:#252529; color:#F2F2F7; border:1px solid #3A3A3F; "
-            "padding:4px; selection-background-color:#07C160; selection-color:#FFFFFF; outline:none; }"
-            "QComboBox QAbstractItemView::item { color:#F2F2F7; padding:6px 10px; }"
-            "QComboBox QAbstractItemView::item:selected { background:#07C160; color:#FFFFFF; }"));
+        setMaxVisibleItems(6);
+        auto* lv = new QListView(this);
+        lv->setUniformItemSizes(true);
+        lv->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+        lv->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        setView(lv);
+        setDarkTheme(ThemeManager::instance().theme().dark);
+    }
+
+    void setDarkTheme(bool dark) {
+        darkTheme_ = dark;
+        setStyleSheet(dark
+            ? QStringLiteral(
+                  "QComboBox { combobox-popup: 0; background:#2D2D32; color:#F2F2F7; border:1px solid #3C3C42; "
+                  "border-radius:6px; padding:4px 32px 4px 10px; font-size:13px; }"
+                  "QComboBox:hover { border-color:#505058; }"
+                  "QComboBox:focus { border-color:#07C160; }"
+                  "QComboBox::drop-down { border:none; width:26px; background:transparent; }"
+                  "QComboBox::down-arrow { image:none; width:0px; height:0px; }"
+                  "QComboBox QAbstractItemView { background:#262629; color:#F2F2F7; border:1px solid #3E3E44; "
+                  "border-radius:8px; padding:4px; selection-background-color:#38383E; selection-color:#FFFFFF; outline:none; }"
+                  "QComboBox QAbstractItemView::item { color:#F2F2F7; padding:7px 10px; border-radius:5px; min-height:22px; }"
+                  "QComboBox QAbstractItemView::item:hover { background:#35353B; }"
+                  "QComboBox QAbstractItemView::item:selected { background:#07C160; color:#FFFFFF; }"
+                  "QComboBox QAbstractItemView QScrollBar:vertical { background:transparent; width:6px; margin:4px 1px; }"
+                  "QComboBox QAbstractItemView QScrollBar::handle:vertical { background:#4E4E56; border-radius:3px; min-height:24px; }"
+                  "QComboBox QAbstractItemView QScrollBar::add-line:vertical, "
+                  "QComboBox QAbstractItemView QScrollBar::sub-line:vertical { height:0; }")
+            : QStringLiteral(
+                  "QComboBox { combobox-popup: 0; background:#F7F7FA; color:#1A1A1E; border:1px solid #DCDCE2; "
+                  "border-radius:6px; padding:4px 32px 4px 10px; font-size:13px; }"
+                  "QComboBox:hover { border-color:#C2C2CC; }"
+                  "QComboBox:focus { border-color:#07C160; }"
+                  "QComboBox::drop-down { border:none; width:26px; background:transparent; }"
+                  "QComboBox::down-arrow { image:none; width:0px; height:0px; }"
+                  "QComboBox QAbstractItemView { background:#FFFFFF; color:#1A1A1E; border:1px solid #DCDCE2; "
+                  "border-radius:8px; padding:4px; selection-background-color:#E6F7EE; selection-color:#07C160; outline:none; }"
+                  "QComboBox QAbstractItemView::item { color:#1A1A1E; padding:7px 10px; border-radius:5px; min-height:22px; }"
+                  "QComboBox QAbstractItemView::item:hover { background:#F2F2F6; }"
+                  "QComboBox QAbstractItemView::item:selected { background:#07C160; color:#FFFFFF; }"
+                  "QComboBox QAbstractItemView QScrollBar:vertical { background:transparent; width:6px; margin:4px 1px; }"
+                  "QComboBox QAbstractItemView QScrollBar::handle:vertical { background:#CCCCCC; border-radius:3px; min-height:24px; }"
+                  "QComboBox QAbstractItemView QScrollBar::add-line:vertical, "
+                  "QComboBox QAbstractItemView QScrollBar::sub-line:vertical { height:0; }"));
+        update();
+    }
+
+    void showPopup() override {
+        QComboBox::showPopup();
+        if (auto* v = view()) {
+            if (auto* popup = v->window()) {
+                popup->setWindowFlags(popup->windowFlags() | Qt::NoDropShadowWindowHint);
+            }
+        }
     }
 
 protected:
@@ -1955,13 +2139,117 @@ protected:
         p.setPen(pen);
         const qreal cx = badge.center().x() + 0.5;
         const qreal cy = badge.center().y() + 0.5;
-        // Up chevron
         p.drawLine(QPointF(cx - 3.2, cy - 1.6), QPointF(cx, cy - 4.4));
         p.drawLine(QPointF(cx, cy - 4.4), QPointF(cx + 3.2, cy - 1.6));
-        // Down chevron
         p.drawLine(QPointF(cx - 3.2, cy + 1.6), QPointF(cx, cy + 4.4));
         p.drawLine(QPointF(cx, cy + 4.4), QPointF(cx + 3.2, cy + 1.6));
     }
+
+private:
+    bool darkTheme_ = false;
+};
+
+class PrintSpinBox : public QSpinBox {
+public:
+    explicit PrintSpinBox(QWidget* parent = nullptr) : QSpinBox(parent) {
+        setMouseTracking(true);
+        setFixedSize(96, 32);
+        setDarkTheme(ThemeManager::instance().theme().dark);
+    }
+
+    void setDarkTheme(bool dark) {
+        darkTheme_ = dark;
+        setStyleSheet(dark
+            ? QStringLiteral(
+                  "QSpinBox { background:#2D2D32; color:#F2F2F7; border:1px solid #3C3C42; border-radius:6px; "
+                  "padding:4px 28px 4px 10px; font-size:13px; }"
+                  "QSpinBox:hover { border-color:#505058; }"
+                  "QSpinBox:focus { border-color:#07C160; }"
+                  "QSpinBox::up-button, QSpinBox::down-button { width:24px; border:none; background:transparent; }"
+                  "QSpinBox::up-arrow, QSpinBox::down-arrow { image:none; width:0px; height:0px; }")
+            : QStringLiteral(
+                  "QSpinBox { background:#F7F7FA; color:#1A1A1E; border:1px solid #DCDCE2; border-radius:6px; "
+                  "padding:4px 28px 4px 10px; font-size:13px; }"
+                  "QSpinBox:hover { border-color:#C2C2CC; }"
+                  "QSpinBox:focus { border-color:#07C160; }"
+                  "QSpinBox::up-button, QSpinBox::down-button { width:24px; border:none; background:transparent; }"
+                  "QSpinBox::up-arrow, QSpinBox::down-arrow { image:none; width:0px; height:0px; }"));
+        update();
+    }
+
+protected:
+    void mouseMoveEvent(QMouseEvent* e) override {
+        QStyleOptionSpinBox opt;
+        initStyleOption(&opt);
+        const QStyle::SubControl sc = style()->hitTestComplexControl(QStyle::CC_SpinBox, &opt, e->pos(), this);
+        if (sc != hoverSub_) {
+            hoverSub_ = sc;
+            update();
+        }
+        QSpinBox::mouseMoveEvent(e);
+    }
+
+    void leaveEvent(QEvent* e) override {
+        if (hoverSub_ != QStyle::SC_None) {
+            hoverSub_ = QStyle::SC_None;
+            update();
+        }
+        QSpinBox::leaveEvent(e);
+    }
+
+    void paintEvent(QPaintEvent* e) override {
+        QSpinBox::paintEvent(e);
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing, true);
+
+        const QRectF cap(width() - 25.5, 4.5, 20.0, height() - 9.0);
+        const QColor capBg = darkTheme_ ? QColor("#35353B") : QColor("#ECECF2");
+        const QColor capBorder = darkTheme_ ? QColor("#4A4A52") : QColor("#D5D5DF");
+        const QColor hoverFill = darkTheme_ ? QColor("#45454E") : QColor("#DFDFE8");
+        const QColor arrowCol = darkTheme_ ? QColor("#D1D1D6") : QColor("#4A4A52");
+
+        p.setPen(QPen(capBorder, 1.0));
+        p.setBrush(capBg);
+        p.drawRoundedRect(cap, 4.5, 4.5);
+
+        const qreal midY = cap.center().y();
+        if (hoverSub_ == QStyle::SC_SpinBoxUp) {
+            QPainterPath clipUp;
+            clipUp.addRoundedRect(cap, 4.5, 4.5);
+            p.save();
+            p.setClipPath(clipUp);
+            p.setPen(Qt::NoPen);
+            p.setBrush(hoverFill);
+            p.drawRect(QRectF(cap.left(), cap.top(), cap.width(), cap.height() / 2.0));
+            p.restore();
+        } else if (hoverSub_ == QStyle::SC_SpinBoxDown) {
+            QPainterPath clipDn;
+            clipDn.addRoundedRect(cap, 4.5, 4.5);
+            p.save();
+            p.setClipPath(clipDn);
+            p.setPen(Qt::NoPen);
+            p.setBrush(hoverFill);
+            p.drawRect(QRectF(cap.left(), midY, cap.width(), cap.height() / 2.0));
+            p.restore();
+        }
+
+        p.setPen(QPen(capBorder, 0.8));
+        p.drawLine(QPointF(cap.left() + 3.0, midY), QPointF(cap.right() - 3.0, midY));
+
+        QPen ap(arrowCol, 1.35, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
+        p.setPen(ap);
+        const qreal cx = cap.center().x();
+        const qreal upY = cap.top() + cap.height() * 0.27;
+        const qreal dnY = cap.top() + cap.height() * 0.73;
+        p.drawLine(QPointF(cx - 3.0, upY + 1.6), QPointF(cx, upY - 1.4));
+        p.drawLine(QPointF(cx, upY - 1.4), QPointF(cx + 3.0, upY + 1.6));
+        p.drawLine(QPointF(cx - 3.0, dnY - 1.6), QPointF(cx, dnY + 1.4));
+        p.drawLine(QPointF(cx, dnY + 1.4), QPointF(cx + 3.0, dnY - 1.6));
+    }
+
+private:
+    bool darkTheme_ = false;
+    QStyle::SubControl hoverSub_ = QStyle::SC_None;
 };
 
 class PrintSheetPreview : public QWidget {
@@ -1969,6 +2257,12 @@ public:
     explicit PrintSheetPreview(const QImage& image, QWidget* parent = nullptr)
         : QWidget(parent), image_(image) {
         setMinimumSize(260, 360);
+    }
+
+    void setDarkTheme(bool dark) {
+        if (darkTheme_ == dark) return;
+        darkTheme_ = dark;
+        update();
     }
 
     void setOptions(const QSizeF& paperMm, bool landscape, bool autoFill, bool autoRotate) {
@@ -1983,8 +2277,8 @@ protected:
     void paintEvent(QPaintEvent*) override {
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing, true);
-        p.setPen(QPen(QColor("#2A2A2E"), 1));
-        p.setBrush(QColor("#171719"));
+        p.setPen(QPen(darkTheme_ ? QColor("#2A2A2E") : QColor("#DCDCE2"), 1));
+        p.setBrush(darkTheme_ ? QColor("#171719") : QColor("#E9EAEE"));
         p.drawRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), 10, 10);
 
         QSizeF sheetMm = paperMm_;
@@ -2005,7 +2299,7 @@ protected:
 
         // Subtle sheet shadow
         p.setPen(Qt::NoPen);
-        p.setBrush(QColor(0, 0, 0, 95));
+        p.setBrush(darkTheme_ ? QColor(0, 0, 0, 95) : QColor(0, 0, 0, 34));
         p.drawRect(sheetRect.translated(2, 4));
 
         // White paper sheet
@@ -2021,6 +2315,7 @@ private:
     bool landscape_ = false;
     bool autoFill_ = false;
     bool autoRotate_ = true;
+    bool darkTheme_ = false;
 };
 
 static QPageSize pageSizeFromKey(const QString& key) {
@@ -2053,8 +2348,6 @@ PrintPreviewDialog::PrintPreviewDialog(const QImage& image, const QString& title
     auto* frame = new QFrame(this);
     frame_ = frame;
     frame->setObjectName(QStringLiteral("PrintDialogFrame"));
-    frame->setStyleSheet(QStringLiteral(
-        "#PrintDialogFrame { background:#1C1C1E; border:1px solid #303034; border-radius:12px; }"));
     outerLayout_->addWidget(frame);
 
     auto* root = new QVBoxLayout(frame);
@@ -2068,29 +2361,24 @@ PrintPreviewDialog::PrintPreviewDialog(const QImage& image, const QString& title
     auto* tbLay = new QHBoxLayout(titleBar_);
     tbLay->setContentsMargins(16, 0, 10, 0);
     tbLay->setSpacing(4);
-    auto* hdrTitle = new QLabel(QStringLiteral("打印"), titleBar_);
-    hdrTitle->setStyleSheet(QStringLiteral("color:#B8B8BE; font-size:12px; font-weight:500;"));
-    tbLay->addWidget(hdrTitle);
+    hdrTitle_ = new QLabel(QStringLiteral("打印"), titleBar_);
+    tbLay->addWidget(hdrTitle_);
     tbLay->addStretch(1);
 
-    auto makeWinBtn = [&](Icon ic, const QString& tip, bool danger = false) {
+    auto makeWinBtn = [&](const QString& tip) {
         auto* b = new QToolButton(titleBar_);
         b->setFixedSize(30, 28);
-        b->setIcon(makeIcon(ic, QColor("#D1D1D6"), 12));
         b->setToolTip(tip);
         b->setCursor(Qt::PointingHandCursor);
-        b->setStyleSheet(danger
-            ? QStringLiteral("QToolButton { border:0; border-radius:6px; } QToolButton:hover { background:#FA5151; }")
-            : QStringLiteral("QToolButton { border:0; border-radius:6px; } QToolButton:hover { background:#2D2D32; }"));
         tbLay->addWidget(b);
         return b;
     };
-    auto* minBtn = makeWinBtn(Icon::Minus, QStringLiteral("最小化"));
-    maxBtn_ = makeWinBtn(Icon::Maximize, QStringLiteral("最大化 / 还原"));
-    auto* closeBtn = makeWinBtn(Icon::Close, QStringLiteral("关闭"), true);
-    connect(minBtn, &QToolButton::clicked, this, &QWidget::showMinimized);
+    minBtn_ = makeWinBtn(QStringLiteral("最小化"));
+    maxBtn_ = makeWinBtn(QStringLiteral("最大化 / 还原"));
+    closeBtn_ = makeWinBtn(QStringLiteral("关闭"));
+    connect(minBtn_, &QToolButton::clicked, this, &QWidget::showMinimized);
     connect(maxBtn_, &QToolButton::clicked, this, &PrintPreviewDialog::toggleMaximizeRestore);
-    connect(closeBtn, &QToolButton::clicked, this, &QDialog::reject);
+    connect(closeBtn_, &QToolButton::clicked, this, &QDialog::reject);
     root->addWidget(titleBar_);
 
     auto* body = new QHBoxLayout();
@@ -2110,19 +2398,18 @@ PrintPreviewDialog::PrintPreviewDialog(const QImage& image, const QString& title
     auto makeCard = [&]() {
         auto* card = new QFrame(frame);
         card->setObjectName(QStringLiteral("PrintCard"));
-        card->setStyleSheet(QStringLiteral(
-            "#PrintCard { background:#252528; border:1px solid #303035; border-radius:10px; }"));
+        cards_.append(card);
         return card;
     };
     auto makeLabel = [&](const QString& text, QWidget* p) {
         auto* lbl = new QLabel(text, p);
-        lbl->setStyleSheet(QStringLiteral("color:#E5E5EA; font-size:14px; font-weight:500; background:transparent;"));
+        fieldLabels_.append(lbl);
         return lbl;
     };
     auto makeDivider = [&](QWidget* p) {
         auto* line = new QFrame(p);
         line->setFixedHeight(1);
-        line->setStyleSheet(QStringLiteral("background:#343439; border:none;"));
+        dividers_.append(line);
         return line;
     };
 
@@ -2160,16 +2447,9 @@ PrintPreviewDialog::PrintPreviewDialog(const QImage& image, const QString& title
     lCopies->setContentsMargins(16, 12, 16, 12);
     lCopies->addWidget(makeLabel(QStringLiteral("份数"), cCopies));
     lCopies->addStretch(1);
-    copiesSpin_ = new QSpinBox(cCopies);
+    copiesSpin_ = new PrintSpinBox(cCopies);
     copiesSpin_->setRange(1, 99);
     copiesSpin_->setValue(1);
-    copiesSpin_->setFixedSize(96, 32);
-    copiesSpin_->setStyleSheet(QStringLiteral(
-        "QSpinBox { background:#2D2D32; color:#F2F2F7; border:1px solid #3C3C42; border-radius:6px; "
-        "padding:4px 8px; font-size:13px; }"
-        "QSpinBox:focus { border-color:#07C160; }"
-        "QSpinBox::up-button, QSpinBox::down-button { width:20px; background:#34343A; border:none; }"
-        "QSpinBox::up-button:hover, QSpinBox::down-button:hover { background:#44444C; }"));
     lCopies->addWidget(copiesSpin_);
     rightCol->addWidget(cCopies);
 
@@ -2232,39 +2512,38 @@ PrintPreviewDialog::PrintPreviewDialog(const QImage& image, const QString& title
     auto* btnRow = new QHBoxLayout();
     btnRow->addStretch(1);
     btnRow->setSpacing(10);
-    auto* cancelBtn = new QPushButton(QStringLiteral("取消"), frame);
-    cancelBtn->setFixedSize(94, 34);
-    cancelBtn->setCursor(Qt::PointingHandCursor);
-    cancelBtn->setStyleSheet(QStringLiteral(
-        "QPushButton { background:#2D2D31; color:#E5E5EA; border:1px solid #3C3C42; "
-        "border-radius:6px; font-size:13px; }"
-        "QPushButton:hover { background:#38383E; }"));
-    connect(cancelBtn, &QPushButton::clicked, this, &QDialog::reject);
-    btnRow->addWidget(cancelBtn);
+    cancelBtn_ = new QPushButton(QStringLiteral("取消"), frame);
+    cancelBtn_->setFixedSize(94, 34);
+    cancelBtn_->setCursor(Qt::PointingHandCursor);
+    connect(cancelBtn_, &QPushButton::clicked, this, &QDialog::reject);
+    btnRow->addWidget(cancelBtn_);
 
-    auto* okBtn = new QPushButton(QStringLiteral("打印"), frame);
-    okBtn->setFixedSize(94, 34);
-    okBtn->setCursor(Qt::PointingHandCursor);
-    okBtn->setStyleSheet(QStringLiteral(
+    okBtn_ = new QPushButton(QStringLiteral("打印"), frame);
+    okBtn_->setFixedSize(94, 34);
+    okBtn_->setCursor(Qt::PointingHandCursor);
+    okBtn_->setStyleSheet(QStringLiteral(
         "QPushButton { background:#07C160; color:#FFFFFF; border:none; border-radius:6px; "
         "font-size:13px; font-weight:600; }"
         "QPushButton:hover { background:#06AD56; }"
         "QPushButton:pressed { background:#059B4C; }"));
-    connect(okBtn, &QPushButton::clicked, this, &PrintPreviewDialog::executePrint);
-    btnRow->addWidget(okBtn);
+    connect(okBtn_, &QPushButton::clicked, this, &PrintPreviewDialog::executePrint);
+    btnRow->addWidget(okBtn_);
     rightCol->addLayout(btnRow);
 
     body->addLayout(rightCol, 7);
     root->addLayout(body, 1);
 
     titleBar_->installEventFilter(this);
-    hdrTitle->installEventFilter(this);
+    hdrTitle_->installEventFilter(this);
 
     connect(paperCombo_, &QComboBox::currentIndexChanged, this, [this]() { updatePreview(); });
     connect(orientCombo_, &QComboBox::currentIndexChanged, this, [this]() { updatePreview(); });
     connect(autoFillSwitch_, &QAbstractButton::toggled, this, [this](bool) { updatePreview(); });
     connect(autoRotateSwitch_, &QAbstractButton::toggled, this, [this](bool) { updatePreview(); });
+    connect(&ThemeManager::instance(), &ThemeManager::themeChanged, this,
+            &PrintPreviewDialog::applyTheme);
 
+    applyTheme();
     updatePreview();
 
     if (parent) {
@@ -2304,7 +2583,7 @@ void PrintPreviewDialog::executePrint() {
             QStringLiteral("PDF 文件 (*.pdf)"));
         if (pdfPath.isEmpty()) return;
         QPdfWriter writer(pdfPath);
-        writer.setTitle(title_.isEmpty() ? QStringLiteral("LanWeChat Print") : title_);
+        writer.setTitle(title_.isEmpty() ? QStringLiteral("邻犀打印") : title_);
         writer.setPageSize(pageSize);
         writer.setPageOrientation(orient);
         if (autoFill) writer.setPageMargins(QMarginsF(0, 0, 0, 0));
@@ -2319,7 +2598,7 @@ void PrintPreviewDialog::executePrint() {
 #ifdef LANWECHAT_HAS_PRINTSUPPORT
     const QPrinterInfo pi = QPrinterInfo::printerInfo(targetKey);
     QPrinter printer(pi.isNull() ? QPrinterInfo::defaultPrinter() : pi, QPrinter::HighResolution);
-    printer.setDocName(title_.isEmpty() ? QStringLiteral("LanWeChat 图片") : title_);
+    printer.setDocName(title_.isEmpty() ? QStringLiteral("邻犀图片") : title_);
     printer.setCopyCount(copies);
     printer.setPageSize(pageSize);
     printer.setPageOrientation(orient);
@@ -2362,16 +2641,86 @@ void PrintPreviewDialog::toggleMaximizeRestore() {
 
 void PrintPreviewDialog::updateWindowChromeState() {
     const bool max = isMaximized();
+    const bool dark = ThemeManager::instance().theme().dark;
     if (outerLayout_) {
         outerLayout_->setContentsMargins(max ? 0 : 10, max ? 0 : 10, max ? 0 : 10, max ? 0 : 10);
     }
     if (frame_) {
+        const QString bg = dark ? QStringLiteral("#1C1C1E") : QStringLiteral("#F5F5F7");
+        const QString border = dark ? QStringLiteral("#303034") : QStringLiteral("#DCDCE0");
         frame_->setStyleSheet(max
-            ? QStringLiteral("#PrintDialogFrame { background:#1C1C1E; border:none; border-radius:0px; }")
-            : QStringLiteral("#PrintDialogFrame { background:#1C1C1E; border:1px solid #303034; border-radius:12px; }"));
+            ? QStringLiteral("#PrintDialogFrame { background:%1; border:none; border-radius:0px; }").arg(bg)
+            : QStringLiteral("#PrintDialogFrame { background:%1; border:1px solid %2; border-radius:12px; }")
+                  .arg(bg, border));
+    }
+    const QColor iconCol = dark ? QColor("#D1D1D6") : QColor("#3A3A42");
+    if (maxBtn_) {
+        maxBtn_->setIcon(makeIcon(max ? Icon::Restore : Icon::Maximize, iconCol, 12));
+    }
+}
+
+void PrintPreviewDialog::applyTheme() {
+    const bool dark = ThemeManager::instance().theme().dark;
+    updateWindowChromeState();
+
+    if (hdrTitle_) {
+        hdrTitle_->setStyleSheet(
+            QStringLiteral("color:%1; font-size:12px; font-weight:500; background:transparent;")
+                .arg(dark ? QStringLiteral("#B8B8BE") : QStringLiteral("#3A3A40")));
+    }
+    const QColor winIconCol = dark ? QColor("#D1D1D6") : QColor("#3A3A42");
+    const QString winHover = dark ? QStringLiteral("#2D2D32") : QStringLiteral("#E6E6EC");
+    if (minBtn_) {
+        minBtn_->setIcon(makeIcon(Icon::Minus, winIconCol, 12));
+        minBtn_->setStyleSheet(QStringLiteral("QToolButton { border:0; border-radius:6px; background:transparent; } QToolButton:hover { background:%1; }").arg(winHover));
     }
     if (maxBtn_) {
-        maxBtn_->setIcon(makeIcon(max ? Icon::Restore : Icon::Maximize, QColor("#D1D1D6"), 12));
+        maxBtn_->setIcon(makeIcon(isMaximized() ? Icon::Restore : Icon::Maximize, winIconCol, 12));
+        maxBtn_->setStyleSheet(QStringLiteral("QToolButton { border:0; border-radius:6px; background:transparent; } QToolButton:hover { background:%1; }").arg(winHover));
+    }
+    if (closeBtn_) {
+        closeBtn_->setIcon(makeIcon(Icon::Close, winIconCol, 12));
+        closeBtn_->setStyleSheet(QStringLiteral("QToolButton { border:0; border-radius:6px; background:transparent; } QToolButton:hover { background:#FA5151; }"));
+    }
+
+    if (auto* preview = static_cast<PrintSheetPreview*>(previewWidget_)) preview->setDarkTheme(dark);
+
+    const QString cardCss = dark
+        ? QStringLiteral("#PrintCard { background:#252528; border:1px solid #303035; border-radius:10px; }")
+        : QStringLiteral("#PrintCard { background:#FFFFFF; border:1px solid #E5E5EA; border-radius:10px; }");
+    for (auto* c : cards_) {
+        if (c) c->setStyleSheet(cardCss);
+    }
+
+    const QString lblCss =
+        QStringLiteral("color:%1; font-size:14px; font-weight:500; background:transparent;")
+            .arg(dark ? QStringLiteral("#E5E5EA") : QStringLiteral("#1A1A1E"));
+    for (auto* lbl : fieldLabels_) {
+        if (lbl) lbl->setStyleSheet(lblCss);
+    }
+
+    const QString divCss =
+        QStringLiteral("background:%1; border:none;")
+            .arg(dark ? QStringLiteral("#343439") : QStringLiteral("#ECECF0"));
+    for (auto* d : dividers_) {
+        if (d) d->setStyleSheet(divCss);
+    }
+
+    if (auto* c = static_cast<PrintComboBox*>(printerCombo_)) c->setDarkTheme(dark);
+    if (auto* c = static_cast<PrintComboBox*>(paperCombo_)) c->setDarkTheme(dark);
+    if (auto* c = static_cast<PrintComboBox*>(orientCombo_)) c->setDarkTheme(dark);
+    if (auto* sp = static_cast<PrintSpinBox*>(copiesSpin_)) sp->setDarkTheme(dark);
+    if (auto* sw = static_cast<PrintSwitch*>(autoFillSwitch_)) sw->setDarkTheme(dark);
+    if (auto* sw = static_cast<PrintSwitch*>(autoRotateSwitch_)) sw->setDarkTheme(dark);
+
+    if (cancelBtn_) {
+        cancelBtn_->setStyleSheet(dark
+            ? QStringLiteral("QPushButton { background:#2D2D31; color:#E5E5EA; border:1px solid #3C3C42; "
+                             "border-radius:6px; font-size:13px; }"
+                             "QPushButton:hover { background:#38383E; }")
+            : QStringLiteral("QPushButton { background:#FFFFFF; color:#1A1A1E; border:1px solid #D5D5DC; "
+                             "border-radius:6px; font-size:13px; }"
+                             "QPushButton:hover { background:#EFEFF4; }"));
     }
 }
 

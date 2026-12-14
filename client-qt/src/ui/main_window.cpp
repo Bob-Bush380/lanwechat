@@ -560,7 +560,7 @@ static QStringList pickContacts(QWidget* parent, const QVector<Contact>& contact
 
 MainWindow::MainWindow(ipc::IpcClient* ipc, QWidget* parent) : QMainWindow(parent), ipc_(ipc) {
     setObjectName(QStringLiteral("Root"));
-    setWindowTitle(QStringLiteral("LAN WECHAT"));
+    setWindowTitle(QStringLiteral("邻犀"));
     setWindowFlags(Qt::Window | Qt::FramelessWindowHint);
     setMinimumSize(980, 620);
     resize(1180, 780);
@@ -1149,7 +1149,7 @@ QWidget* MainWindow::buildSettingsPage() {
     v->addWidget(accountCard);
 
     versionLabel_ = new QLabel(
-        QStringLiteral("LAN WECHAT 0.1.0 · IPC 协议 v2 · Milestone 6"), content);
+        QStringLiteral("邻犀 0.1.0 · IPC 协议 v2"), content);
     versionLabel_->setObjectName(QStringLiteral("Hint"));
     v->addWidget(versionLabel_);
     v->addStretch(1);
@@ -1181,8 +1181,8 @@ QWidget* MainWindow::buildSettingsPage() {
     connect(exportBtn, &QPushButton::clicked, this, [this]() {
         const QString path = QFileDialog::getSaveFileName(
             this, QStringLiteral("导出聊天备份"),
-            QDir::homePath() + QStringLiteral("/lanwechat-backup.lanwx"),
-            QStringLiteral("LAN WECHAT 备份 (*.lanwx)"));
+            QDir::homePath() + QStringLiteral("/linxi-backup.lanwx"),
+            QStringLiteral("邻犀备份 (*.lanwx)"));
         if (path.isEmpty()) return;
         bool ok = false;
         const QString pass = QInputDialog::getText(this, QStringLiteral("设置备份口令"),
@@ -1205,7 +1205,7 @@ QWidget* MainWindow::buildSettingsPage() {
     connect(importBtn, &QPushButton::clicked, this, [this]() {
         const QString path = QFileDialog::getOpenFileName(
             this, QStringLiteral("导入备份"), QDir::homePath(),
-            QStringLiteral("LAN WECHAT 备份 (*.lanwx)"));
+            QStringLiteral("邻犀备份 (*.lanwx)"));
         if (path.isEmpty()) return;
         bool ok = false;
         const QString pass = QInputDialog::getText(this, QStringLiteral("输入备份口令"),
@@ -1243,7 +1243,7 @@ QWidget* MainWindow::buildSettingsPage() {
 void MainWindow::buildTray() {
     if (!QSystemTrayIcon::isSystemTrayAvailable()) return;
     tray_ = new QSystemTrayIcon(appLogoIcon(), this);
-    tray_->setToolTip(QStringLiteral("LAN WECHAT"));
+    tray_->setToolTip(QStringLiteral("邻犀"));
     auto* menu = new QMenu(this);
     showAction_ = menu->addAction(QStringLiteral("显示主窗口"));
     menu->addSeparator();
@@ -1727,7 +1727,7 @@ void MainWindow::selectSessionRow(const QModelIndex& index) {
     selectConversation(index.data(SessionListModel::ConvIdRole).toString());
 }
 
-void MainWindow::selectConversation(const QString& convId) {
+void MainWindow::selectConversation(const QString& convId, const QString& scrollToUuid) {
     if (convId.isEmpty()) return;
     Conversation conv;
     const auto it = convCache_.find(convId);
@@ -1752,8 +1752,25 @@ void MainWindow::selectConversation(const QString& convId) {
     } else {
         return;
     }
+
+    if (sessionModel_ && sessionList_) {
+        const int sRow = sessionModel_->indexOf(convId);
+        if (sRow >= 0) {
+            sessionList_->setCurrentIndex(sessionModel_->index(sRow));
+        }
+    }
+
+    if (!scrollToUuid.isEmpty() && currentConvId_ == convId && chat_->hasMessage(scrollToUuid)) {
+        pages_->setCurrentIndex(0);
+        nav_->setPage(0);
+        pendingScrollUuid_.clear();
+        chat_->scrollToMessage(scrollToUuid);
+        markConversationRead(convId);
+        return;
+    }
+
     currentConvId_ = convId;
-    pendingScrollUuid_.clear();
+    pendingScrollUuid_ = scrollToUuid;
     const bool group = conv.conv_type == "group";
     chat_->setConversation(conv, group);
     pages_->setCurrentIndex(0);
@@ -1776,11 +1793,16 @@ void MainWindow::selectConversation(const QString& convId) {
         for (const auto& m : list->messages) msgs.push_back(m);
         chat_->setMessages(msgs, list->has_more);
         if (!pendingScrollUuid_.isEmpty()) {
-            if (chat_->hasMessage(pendingScrollUuid_))
-                chat_->scrollToMessage(pendingScrollUuid_);
-            else
-                Toast::showMessage(this, QStringLiteral("该消息较早，请向上滚动加载"), 1);
-            pendingScrollUuid_.clear();
+            const QString targetUuid = pendingScrollUuid_;
+            if (chat_->hasMessage(targetUuid)) {
+                pendingScrollUuid_.clear();
+                chat_->scrollToMessage(targetUuid);
+            } else if (list->has_more && chat_->firstLocalId() > 0) {
+                fetchOlderAndLocate(convId, targetUuid, chat_->firstLocalId(), 12);
+            } else {
+                pendingScrollUuid_.clear();
+                Toast::showMessage(this, QStringLiteral("未找到该聊天记录"), 1);
+            }
         }
     });
 
@@ -1811,9 +1833,60 @@ void MainWindow::selectConversation(const QString& convId) {
     markConversationRead(convId);
 }
 
+void MainWindow::fetchOlderAndLocate(const QString& convId, const QString& msgUuid, qint64 beforeId,
+                                     int remainingPages) {
+    if (convId.isEmpty() || msgUuid.isEmpty() || currentConvId_ != convId ||
+        pendingScrollUuid_ != msgUuid)
+        return;
+    if (remainingPages <= 0 || beforeId <= 0) {
+        pendingScrollUuid_.clear();
+        Toast::showMessage(this, QStringLiteral("该消息较早，请向上滚动加载"), 1);
+        return;
+    }
+    AppRequest req;
+    req.kind = AppRequest::Kind::ListMessages;
+    req.text1 = convId.toStdString();
+    req.number1 = static_cast<quint64>(beforeId);
+    req.number2 = 50;
+    ipc_->request(req, [this, convId, msgUuid, remainingPages](const AppResponse& r) {
+        if (currentConvId_ != convId || pendingScrollUuid_ != msgUuid) return;
+        if (!r.ok) {
+            pendingScrollUuid_.clear();
+            return;
+        }
+        const auto* list = std::get_if<ipc::MessageList>(&r.result);
+        if (!list) {
+            pendingScrollUuid_.clear();
+            return;
+        }
+        QVector<Message> older;
+        for (const auto& m : list->messages) older.push_back(m);
+        chat_->prependMessages(older, list->has_more);
+        if (chat_->hasMessage(msgUuid)) {
+            pendingScrollUuid_.clear();
+            chat_->scrollToMessage(msgUuid);
+            return;
+        }
+        if (list->has_more && !older.isEmpty() && chat_->firstLocalId() > 0) {
+            fetchOlderAndLocate(convId, msgUuid, chat_->firstLocalId(), remainingPages - 1);
+        } else {
+            pendingScrollUuid_.clear();
+            Toast::showMessage(this, QStringLiteral("未找到该聊天记录"), 1);
+        }
+    });
+}
+
 void MainWindow::openConversation(const QString& convId, const QString& msgUuid) {
-    pendingScrollUuid_ = msgUuid;
-    selectConversation(convId);
+    if (!msgUuid.isEmpty() && currentConvId_ == convId && !chat_->hasMessage(msgUuid)) {
+        if (pages_) pages_->setCurrentIndex(0);
+        if (nav_) nav_->setPage(0);
+        pendingScrollUuid_ = msgUuid;
+        if (chat_->firstLocalId() > 0) {
+            fetchOlderAndLocate(convId, msgUuid, chat_->firstLocalId(), 12);
+            return;
+        }
+    }
+    selectConversation(convId, msgUuid);
 }
 
 void MainWindow::openDirectChat(const QString& peerId, const QString& title) {
@@ -2127,10 +2200,16 @@ void MainWindow::sendAttachment(const QString& convId, const QString& path) {
 void MainWindow::handleMessageAction(const Message& msg, MsgAction action) {
     switch (action) {
         case MsgAction::Image:
-            if (msg.has_attachment) openAttachment(msg.attachment, false, s(msg.conv_id));
+            if (msg.has_attachment) {
+                const QString cid = s(msg.conv_id).isEmpty() ? currentConvId_ : s(msg.conv_id);
+                openAttachment(msg.attachment, false, cid);
+            }
             break;
         case MsgAction::File:
-            if (msg.has_attachment) openAttachment(msg.attachment, false, s(msg.conv_id));
+            if (msg.has_attachment) {
+                const QString cid = s(msg.conv_id).isEmpty() ? currentConvId_ : s(msg.conv_id);
+                openAttachment(msg.attachment, false, cid);
+            }
             break;
         case MsgAction::Pause:
             if (msg.has_attachment) {
@@ -2214,8 +2293,13 @@ void MainWindow::showMessageMenu(const QPoint& globalPos, const Message& msg) {
     }
     menu.addSeparator();
     QAction* revoke = nullptr;
+    // Images/files get a longer window than text so a slow multi-GB upload does
+    // not burn the whole window before it even finishes.
+    const bool attachment_like =
+        msg.has_attachment || msg.msg_type == "Image" || msg.msg_type == "File";
+    const qint64 revoke_window_ms = attachment_like ? 3LL * 60 * 60 * 1000 : 120000LL;
     if (msg.is_mine && !msg.is_revoked &&
-        QDateTime::currentMSecsSinceEpoch() - msg.created_at_ms < 120000)
+        QDateTime::currentMSecsSinceEpoch() - msg.created_at_ms < revoke_window_ms)
         revoke = menu.addAction(QStringLiteral("撤回"));
     auto* del = addDangerMenuAction(&menu, QStringLiteral("删除"));
     QAction* chosen = menu.exec(globalPos);
@@ -2225,7 +2309,8 @@ void MainWindow::showMessageMenu(const QPoint& globalPos, const Message& msg) {
     } else if (chosen == reply) {
         chat_->setReplyTarget(msg);
     } else if (open && chosen == open) {
-        openAttachment(msg.attachment, false, s(msg.conv_id));
+        const QString cid = s(msg.conv_id).isEmpty() ? currentConvId_ : s(msg.conv_id);
+        openAttachment(msg.attachment, false, cid);
     } else if (save && chosen == save) {
         openAttachment(msg.attachment, true);
     } else if (reveal && chosen == reveal) {
@@ -2344,7 +2429,9 @@ void MainWindow::openAttachment(const Attachment& att, bool saveAs, const QStrin
                 ImageViewerItem item;
                 item.path = p;
                 item.title = s(m.attachment.file_name);
-                item.convId = s(m.conv_id);
+                item.convId = !s(m.conv_id).isEmpty()
+                                  ? s(m.conv_id)
+                                  : (!knownConvId.isEmpty() ? knownConvId : currentConvId_);
                 item.msgUuid = s(m.msg_uuid);
                 item.attachmentId = s(m.attachment.attachment_id);
                 if (item.attachmentId == targetAid ||
@@ -2544,7 +2631,10 @@ void MainWindow::showChatFiles(const QString& convId) {
         fetch(dlg->filesWidget()->isCurrentScope());
     });
     connect(dlg->filesWidget(), &ChatFilesWidget::openRequested, this,
-            [this, convId](const Attachment& att) { openAttachment(att, false, convId); });
+            [this, dlg, convId](const Attachment& att) {
+                const QString scopedConv = dlg->filesWidget()->isCurrentScope() ? convId : QString();
+                openAttachment(att, false, scopedConv);
+            });
     connect(dlg->filesWidget(), &ChatFilesWidget::saveRequested, this,
             [this](const Attachment& att) { openAttachment(att, true); });
     connect(dlg->filesWidget(), &ChatFilesWidget::locateRequested, this,
@@ -2552,6 +2642,9 @@ void MainWindow::showChatFiles(const QString& convId) {
                 if (convId.isEmpty() || att.msg_uuid.empty()) return;
                 dlg->accept();
                 openConversation(convId, QString::fromStdString(att.msg_uuid));
+                showNormal();
+                raise();
+                activateWindow();
             });
 
     fetch(!convId.isEmpty());

@@ -213,9 +213,10 @@ QCheckBox { spacing: 8px; }
 QCheckBox::indicator, QAbstractItemView::indicator { width: 16px; height: 16px; border: 1.5px solid %14; border-radius: 4px; background: transparent; }
 QCheckBox::indicator:hover, QAbstractItemView::indicator:hover { border-color: %9; }
 QCheckBox::indicator:checked, QAbstractItemView::indicator:checked { background: %9; border-color: %9; image: url("%23"); }
-QComboBox { background: %10; border: 1px solid %5; border-radius: 6px; padding: 6px 10px; }
-QComboBox::drop-down { border: none; width: 20px; }
-QComboBox QAbstractItemView { background: %7; border: 1px solid %5; selection-background-color: %11; }
+QComboBox { combobox-popup: 0; background: %10; border: 1px solid %5; border-radius: 6px; padding: 6px 10px; }
+QComboBox::drop-down { border: none; width: 22px; background: transparent; }
+QComboBox QAbstractItemView { background: %7; color: %1; border: 1px solid %5; border-radius: 8px; padding: 4px; selection-background-color: %9; selection-color: #FFFFFF; outline: none; }
+QComboBox QAbstractItemView::item { padding: 6px 10px; border-radius: 5px; }
 
 QDialog { background: %4; }
 QToolTip { background: %7; color: %1; border: 1px solid %5; padding: 5px 8px; border-radius: 6px; }
@@ -729,49 +730,71 @@ QPixmap appLogoPixmap(int size, qreal dpr) {
     p.setRenderHint(QPainter::Antialiasing, true);
     p.scale(size / 64.0, size / 64.0);
 
+    // Rich sapphire-blue to luminous cyan-teal squircle
     QLinearGradient bgGrad(4, 4, 60, 60);
-    bgGrad.setColorAt(0.0, QColor("#16DC72"));
-    bgGrad.setColorAt(0.55, QColor("#07C160"));
-    bgGrad.setColorAt(1.0, QColor("#059B4C"));
+    bgGrad.setColorAt(0.0, QColor("#1D4ED8"));
+    bgGrad.setColorAt(0.52, QColor("#0284C7"));
+    bgGrad.setColorAt(1.0, QColor("#0D9488"));
     QPainterPath squircle;
-    squircle.addRoundedRect(QRectF(2, 2, 60, 60), 14.5, 14.5);
+    squircle.addRoundedRect(QRectF(2, 2, 60, 60), 15.0, 15.0);
     p.setPen(Qt::NoPen);
     p.setBrush(bgGrad);
     p.drawPath(squircle);
 
-    // Back-right mint bubble
-    QPainterPath b2;
-    b2.addEllipse(QPointF(40.5, 36.0), 12.8, 10.8);
-    QPainterPath t2;
-    t2.moveTo(45.5, 44.5);
-    t2.lineTo(50.5, 48.2);
-    t2.lineTo(41.2, 46.2);
-    t2.closeSubpath();
-    b2.addPath(t2);
-    p.setBrush(QColor(220, 250, 232, 245));
-    p.drawPath(b2);
-    p.setBrush(QColor("#07B65A"));
-    p.drawEllipse(QPointF(36.2, 35.0), 1.55, 1.55);
-    p.drawEllipse(QPointF(44.4, 35.0), 1.55, 1.55);
+    // Subtle top-left glass sheen & inner rim
+    p.save();
+    p.setClipPath(squircle);
+    QRadialGradient glow(QPointF(16.0, 14.0), 42.0);
+    glow.setColorAt(0.0, QColor(255, 255, 255, 58));
+    glow.setColorAt(1.0, QColor(255, 255, 255, 0));
+    p.setBrush(glow);
+    p.drawEllipse(QPointF(16.0, 14.0), 42.0, 42.0);
+    p.restore();
+    p.setPen(QPen(QColor(255, 255, 255, 42), 1.1));
+    p.setBrush(Qt::NoBrush);
+    p.drawRoundedRect(QRectF(2.6, 2.6, 58.8, 58.8), 14.4, 14.4);
 
-    // Subtle soft shadow under front-left bubble
-    p.setBrush(QColor(0, 60, 25, 38));
-    p.drawEllipse(QPointF(25.0, 27.8), 15.8, 13.0);
+    // LAN transmission ripples radiating from bottom-left origin node
+    const QPointF node(17.5, 46.5);
+    p.setBrush(Qt::NoBrush);
+    QPen arcPen1(QColor(255, 255, 255, 190), 2.1, Qt::SolidLine, Qt::RoundCap);
+    p.setPen(arcPen1);
+    p.drawArc(QRectF(node.x() - 8.5, node.y() - 8.5, 17.0, 17.0), 12 * 16, 66 * 16);
+    QPen arcPen2(QColor(255, 255, 255, 115), 2.0, Qt::SolidLine, Qt::RoundCap);
+    p.setPen(arcPen2);
+    p.drawArc(QRectF(node.x() - 14.5, node.y() - 14.5, 29.0, 29.0), 16 * 16, 58 * 16);
 
-    // Front-left white bubble
-    QPainterPath b1;
-    b1.addEllipse(QPointF(25.0, 26.5), 15.6, 12.8);
-    QPainterPath t1;
-    t1.moveTo(17.5, 36.8);
-    t1.lineTo(12.2, 42.2);
-    t1.lineTo(23.2, 38.6);
-    t1.closeSubpath();
-    b1.addPath(t1);
-    p.setBrush(Qt::white);
-    p.drawPath(b1);
-    p.setBrush(QColor("#07B95C"));
-    p.drawEllipse(QPointF(19.6, 25.0), 1.85, 1.85);
-    p.drawEllipse(QPointF(30.0, 25.0), 1.85, 1.85);
+    p.setPen(Qt::NoPen);
+    p.setBrush(QColor(255, 255, 255, 65));
+    p.drawEllipse(node, 5.2, 5.2);
+    p.setBrush(QColor("#FFFFFF"));
+    p.drawEllipse(node, 2.9, 2.9);
+
+    // Subtle soft shadow behind origami swift
+    p.setBrush(QColor(8, 35, 92, 48));
+    QPolygonF shadowWing;
+    shadowWing << QPointF(16.0, 29.8) << QPointF(49.5, 16.3) << QPointF(37.2, 48.8)
+               << QPointF(29.8, 36.2);
+    p.drawPolygon(shadowWing);
+
+    // Faceted 3D origami swift / paper-dart soaring top-right
+    QPolygonF upperWing;
+    upperWing << QPointF(15.2, 28.0) << QPointF(49.5, 14.5) << QPointF(29.2, 33.8);
+    p.setBrush(QColor("#FFFFFF"));
+    p.drawPolygon(upperWing);
+
+    QPolygonF lowerWing;
+    lowerWing << QPointF(29.2, 33.8) << QPointF(49.5, 14.5) << QPointF(36.8, 47.2)
+              << QPointF(31.2, 38.4);
+    p.setBrush(QColor("#CCFBF1"));
+    p.drawPolygon(lowerWing);
+
+    QPolygonF keelFold;
+    keelFold << QPointF(29.2, 33.8) << QPointF(49.5, 14.5) << QPointF(31.4, 39.2)
+             << QPointF(26.8, 41.2);
+    p.setBrush(QColor("#7DD3FC"));
+    p.drawPolygon(keelFold);
+
     return pm;
 }
 

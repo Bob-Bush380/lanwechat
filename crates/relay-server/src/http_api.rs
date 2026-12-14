@@ -8,6 +8,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use crypto_e2ee::identity::PreKeyBundle;
+use ed25519_dalek::{Signature, Verifier, VerifyingKey};
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 use tokio_util::io::ReaderStream;
@@ -85,7 +86,10 @@ pub fn api_router() -> Router<Arc<AppState>> {
         .route("/api/v1/blobs/init", post(blob_init))
         .route("/api/v1/blobs/{upload_id}/chunks/{index}", put(blob_put_chunk))
         .route("/api/v1/blobs/{upload_id}/complete", post(blob_complete))
-        .route("/api/v1/blobs/{blob_id}", get(blob_download))
+        .route(
+            "/api/v1/blobs/{blob_id}",
+            get(blob_download).delete(blob_delete),
+        )
         .layer(DefaultBodyLimit::max(16 * 1024 * 1024))
 }
 
@@ -196,6 +200,89 @@ fn now_secs() -> i64 {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0)
+}
+
+fn now_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+/// Deletes are signed with the uploader's Ed25519 identity key so a relay that
+/// only trusts `uploader_id` strings cannot be tricked into wiping someone
+/// else's blob. Returns the authenticated user id.
+fn verify_blob_delete_auth(
+    st: &AppState,
+    headers: &HeaderMap,
+    blob_id: &str,
+) -> Result<String, (StatusCode, String)> {
+    const WINDOW_MS: i64 = 5 * 60 * 1000;
+    let header_str = |name: &str| -> Option<String> {
+        headers
+            .get(name)
+            .and_then(|v| v.to_str().ok())
+            .map(|s| s.trim().to_string())
+    };
+    let user_id = header_str("x-user-id")
+        .ok_or((StatusCode::UNAUTHORIZED, "missing X-User-Id".into()))?;
+    let ts: i64 = header_str("x-timestamp")
+        .and_then(|s| s.parse().ok())
+        .ok_or((StatusCode::UNAUTHORIZED, "missing X-Timestamp".into()))?;
+    let sig_hex = header_str("x-signature")
+        .ok_or((StatusCode::UNAUTHORIZED, "missing X-Signature".into()))?;
+
+    if (now_ms() - ts).abs() > WINDOW_MS {
+        return Err((StatusCode::UNAUTHORIZED, "timestamp out of window".into()));
+    }
+
+    let user = st
+        .db
+        .get_user(&user_id)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .ok_or((StatusCode::UNAUTHORIZED, "unknown user".into()))?;
+    let key: [u8; 32] = user
+        .ik_sign_pub
+        .as_slice()
+        .try_into()
+        .map_err(|_| (StatusCode::UNAUTHORIZED, "corrupt stored key".into()))?;
+    let vk = VerifyingKey::from_bytes(&key)
+        .map_err(|_| (StatusCode::UNAUTHORIZED, "invalid key".into()))?;
+    let sig_bytes =
+        hex::decode(&sig_hex).map_err(|_| (StatusCode::UNAUTHORIZED, "bad signature hex".into()))?;
+    let sig = Signature::from_slice(&sig_bytes)
+        .map_err(|_| (StatusCode::UNAUTHORIZED, "bad signature".into()))?;
+
+    let payload = shared_proto::signing::delete_blob_payload(blob_id, ts);
+    vk.verify(payload.as_bytes(), &sig)
+        .map_err(|_| (StatusCode::UNAUTHORIZED, "signature verification failed".into()))?;
+    Ok(user_id)
+}
+
+async fn blob_delete(
+    State(st): State<Arc<AppState>>,
+    Path(blob_id): Path<String>,
+    headers: HeaderMap,
+) -> Result<StatusCode, (StatusCode, String)> {
+    let user_id = verify_blob_delete_auth(&st, &headers, &blob_id)?;
+    let rec = st
+        .db
+        .get_blob(&blob_id)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .ok_or((StatusCode::NOT_FOUND, "blob not found".into()))?;
+    if rec.uploader_id != user_id {
+        return Err((
+            StatusCode::FORBIDDEN,
+            "only the uploader can delete this blob".into(),
+        ));
+    }
+    if !rec.storage_path.is_empty() {
+        let _ = tokio::fs::remove_dir_all(&rec.storage_path).await;
+    }
+    st.db
+        .delete_blob(&blob_id)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 fn expected_chunk_len(rec: &BlobRecord, index: u32) -> u64 {

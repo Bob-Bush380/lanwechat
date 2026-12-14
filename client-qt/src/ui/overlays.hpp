@@ -76,6 +76,7 @@ private:
     void beginWindowDrag(const QPoint& globalPos);
     void toggleMaximizeRestore();
     void updateWindowChromeState();
+    void applyTheme();
     QString materializeCurrentTempFile() const;
     ImageViewerItem currentItem() const;
 
@@ -91,19 +92,25 @@ private:
     QLabel* hintLabel_ = nullptr;
     QWidget* editBar_ = nullptr;
     QWidget* ocrPanel_ = nullptr;
+    QLabel* ocrTitleLabel_ = nullptr;
     QLabel* ocrStatusLabel_ = nullptr;
     QPlainTextEdit* ocrEdit_ = nullptr;
     QPushButton* ocrRetryBtn_ = nullptr;
     QPushButton* ocrCopySelBtn_ = nullptr;
     QPushButton* ocrCopyBtn_ = nullptr;
+    QToolButton* ocrCloseBtn_ = nullptr;
     QToolButton* editBtn_ = nullptr;
     QToolButton* ocrBtn_ = nullptr;
     QToolButton* locateBtn_ = nullptr;
     QToolButton* maxBtn_ = nullptr;
+    QToolButton* closeBtn_ = nullptr;
     QToolButton* prevBtn_ = nullptr;
     QToolButton* nextBtn_ = nullptr;
+    QVector<QToolButton*> topBarBtns_;
     QVector<QToolButton*> toolBtns_;
     QVector<QToolButton*> colorBtns_;
+    QVector<QToolButton*> editActionBtns_;
+    QToolButton* editDoneBtn_ = nullptr;
     quint64 ocrSeq_ = 0;
     bool draggingWin_ = false;
     QPoint dragWinOffset_;
@@ -127,12 +134,14 @@ private:
     void executePrint();
     void toggleMaximizeRestore();
     void updateWindowChromeState();
+    void applyTheme();
 
     QImage image_;
     QString title_;
     QVBoxLayout* outerLayout_ = nullptr;
     QWidget* frame_ = nullptr;
     QWidget* titleBar_ = nullptr;
+    QLabel* hdrTitle_ = nullptr;
     QWidget* previewWidget_ = nullptr;
     QComboBox* printerCombo_ = nullptr;
     QSpinBox* copiesSpin_ = nullptr;
@@ -140,7 +149,14 @@ private:
     QComboBox* orientCombo_ = nullptr;
     QAbstractButton* autoFillSwitch_ = nullptr;
     QAbstractButton* autoRotateSwitch_ = nullptr;
+    QToolButton* minBtn_ = nullptr;
     QToolButton* maxBtn_ = nullptr;
+    QToolButton* closeBtn_ = nullptr;
+    QPushButton* cancelBtn_ = nullptr;
+    QPushButton* okBtn_ = nullptr;
+    QVector<QWidget*> cards_;
+    QVector<QLabel*> fieldLabels_;
+    QVector<QWidget*> dividers_;
     bool draggingWin_ = false;
     QPoint dragWinOffset_;
 };

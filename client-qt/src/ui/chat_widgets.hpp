@@ -174,6 +174,7 @@ public:
     void setConversation(const QString& convId, bool group);
     MessageListModel* messages() const { return model_; }
     void scrollToBottom(bool force = false);
+    void scrollToMessage(const QString& uuid);
     bool isNearBottom() const;
     void notifyNewMessage();
 
@@ -197,6 +198,7 @@ private:
     MessageListModel* model_;
     MessageItemDelegate* delegate_;
     QToolButton* scrollBtn_;
+    QTimer* highlightTimer_ = nullptr;
     QString convId_;
     bool group_ = false;
     int insertFirst_ = -1;

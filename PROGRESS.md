@@ -65,7 +65,7 @@
 - 群信息：短群 ID + tooltip、角色本地化、成员列表、群主「移出成员」。
 - 踢人：Alice 移出 Charlie 后 epoch 递增，Alice 发送新群密钥消息，Bob 正常解密；Charlie 不可见/不可解密。
 - 修复：群首条消息、`GroupState` 链应用 `old=None` 重复分发 sender key、系统消息识别 `System`/`sender_id=="system"`。
-- 已知限制：被移出成员不会收到更新后的 GroupState，其本地成员数仍显示旧值；服务端 `RevokeSignal` 处理未实现。
+- 已知限制：被移出成员不会收到更新后的 GroupState，其本地成员数仍显示旧值；`RevokeSignal` 广播已于 2026-12-14 补齐，见「撤回加固」小节。
 
 ## Milestone 5：图片、大文件分块 E2EE 断点续传与截屏/灯箱
 
@@ -223,10 +223,24 @@
 - 旧合并目录 `dist\LanWeChat` 和旧合并 zip 在打包时清理。
 - Inno Setup 改为只安装客户端，默认源目录 `dist\LanWeChat-Client`。
 
+## 撤回加固：服务端删 Blob + RevokeSignal 广播（2026-12-14）
+
+状态：**已完成（headless 集成测试 5/5 通过）**
+
+背景：撤回此前只改双方本地状态，密文文件仍留在 `server-data\blobs` 直到 7 天 TTL；离线用户只能靠一条加密控制消息补发。
+
+- 新增 `DELETE /api/v1/blobs/{id}`：客户端用身份私钥签名 `lanwechat.delete-blob.v1\n{blob_id}\n{ts}`，通过 `X-User-Id` / `X-Timestamp` / `X-Signature` 提交；中继校验 ±5 分钟时间窗、Ed25519 签名与 `uploader_id` 归属，随后整目录删除并清理 `blob_objects` 记录。非上传者返回 403，未签名返回 401。
+- 撤回图片/文件时，核心在本地标记撤回后异步删除主文件与缩略图两个 blob；对方已下载的本地明文不受影响。
+- `RevokeSignal` 全链路打通：核心用身份私钥签名 `lanwechat.revoke.v1\n{msg_uuid}\n{target_id}\n{revoked_at_ms}` 发给中继；中继验签、校验群成员身份后按 direct/group 扇出；在线接收方即时收到，离线接收方写入新表 `revoke_queue`，重连时在离线消息之后补发并在投递成功后出队，另有 30 天 janitor 清理。
+- 签名规范化字符串集中在 `shared_proto::signing`，避免客户端与服务端各写一份导致签名不一致。
+- 兼容性：DB 新增 `revoke_queue` 表（`CREATE TABLE IF NOT EXISTS`），旧库直接升级；协议字段 `RevokeSignal` 早已存在，无 wire 变更。
+- 新增测试 `revoke_file_purges_relay_blob_and_notifies_peer` 与 `revoke_signal_is_queued_for_offline_peer`，断言 blob 目录消失、对方看到撤回、离线队列入队与出队。
+- 撤回时间窗分档（2026-12-14）：文本仍为 2 分钟；图片/文件放宽到 3 小时，避免大文件上传耗时把窗口耗光。判断集中在 `revoke_window_ms()`，Qt 端 `main_window.cpp` 同步，附 `revoke_window_tests` 单测。
+
 ## 待办 / 风险
 
 1. 在真实 Linux 桌面（Ubuntu 22.04/24.04）完成双端截图、灯箱与附件人工验收；CI 目前只构建 `.deb`/AppDir。
 2. 修复快速 Ctrl+Home 分页并发复用旧游标。
-3. 服务端向被移出成员推送 GroupState；实现 `RevokeSignal` 广播。
+3. 服务端向被移出成员推送 GroupState（`RevokeSignal` 广播已完成）。
 4. Windows 未启用 SQLCipher 需在构建机安装 Strawberry Perl + NASM，随后切换 `bundled-sqlcipher-vendored-openssl`。
 5. Inno Setup 安装包需在安装 ISCC 的机器上生成。
