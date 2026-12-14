@@ -46,7 +46,7 @@ impl Default for ServerConfig {
             directory_mode: DirectoryMode::LanVisible,
             enable_mdns: true,
             server_name: "LanWeChat-Relay".to_string(),
-            max_blob_size: 2 * 1024 * 1024 * 1024, // 2 GiB
+            max_blob_size: 16 * 1024 * 1024 * 1024, // 16 GiB
             blob_ttl_hours: 168,                   // 7 days
             max_offline_per_user: 10_000,
         }
@@ -60,7 +60,7 @@ impl Default for ServerConfig {
 /// server_name = "LanWeChat-Relay"
 /// directory_mode = "lan_visible"   # strict | lan_visible
 /// enable_mdns = true
-/// max_blob_size = 2147483648
+/// max_blob_size = 17179869184
 /// blob_ttl_hours = 168
 /// max_offline_per_user = 10000
 /// ```

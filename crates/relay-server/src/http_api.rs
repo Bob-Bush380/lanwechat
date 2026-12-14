@@ -251,7 +251,18 @@ async fn blob_init(
                 return Err((StatusCode::CONFLICT, "resume parameters mismatch".into()));
             }
             let dir = std::path::PathBuf::from(&rec.storage_path);
-            let existing = scan_existing_chunks(&dir);
+            let existing = if rec.completed && dir.join("blob.enc").is_file() {
+                (0..rec.chunk_count).collect()
+            } else {
+                scan_existing_chunks(&dir)
+                    .into_iter()
+                    .filter(|&idx| {
+                        std::fs::metadata(dir.join(format!("chunk_{idx:06}.bin")))
+                            .map(|m| m.len() == expected_chunk_len(&rec, idx))
+                            .unwrap_or(false)
+                    })
+                    .collect()
+            };
             return Ok(Json(BlobInitResp {
                 upload_id: rec.blob_id,
                 chunk_count: rec.chunk_count,
@@ -347,6 +358,15 @@ async fn blob_complete(
         .ok_or((StatusCode::NOT_FOUND, "upload_id not found".into()))?;
 
     let dir = std::path::PathBuf::from(&rec.storage_path);
+    let merged_path = dir.join("blob.enc");
+    if rec.completed {
+        if let Ok(meta) = tokio::fs::metadata(&merged_path).await {
+            return Ok(Json(BlobCompleteResp {
+                blob_id: upload_id,
+                total_ciphertext_size: meta.len(),
+            }));
+        }
+    }
     let existing = scan_existing_chunks(&dir);
     if existing.len() as u32 != rec.chunk_count {
         let missing: Vec<u32> = (0..rec.chunk_count)
@@ -355,7 +375,6 @@ async fn blob_complete(
         return Err(bad_request(format!("missing chunks: {missing:?}")));
     }
 
-    let merged_path = dir.join("blob.enc");
     let mut out = tokio::fs::File::create(&merged_path)
         .await
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
@@ -369,13 +388,14 @@ async fn blob_complete(
         if meta.len() != expected_chunk_len(&rec, idx) {
             return Err(bad_request(format!("chunk {idx} size mismatch")));
         }
-        let data = tokio::fs::read(&cp)
+        let mut chunk_file = tokio::fs::File::open(&cp)
             .await
             .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
-        out.write_all(&data)
+        let copied = tokio::io::copy(&mut chunk_file, &mut out)
             .await
             .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
-        total_written += data.len() as u64;
+        total_written += copied;
+        drop(chunk_file);
         let _ = tokio::fs::remove_file(&cp).await;
     }
     out.flush()

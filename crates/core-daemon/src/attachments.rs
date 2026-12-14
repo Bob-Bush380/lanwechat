@@ -1,6 +1,7 @@
 //! Chunked AEAD blob upload / download with resumable bitmaps.
 
 use std::path::Path;
+use std::sync::Arc;
 use std::time::Duration;
 
 use crypto_e2ee::chunk_aead::FileCryptoHeader;
@@ -11,6 +12,19 @@ use tracing::{debug, warn};
 use crate::net_client::HttpsClient;
 
 pub const UPLOAD_CHUNK_SIZE: u32 = 1024 * 1024; // 1 MiB plaintext per chunk
+
+/// Chooses a chunk size tuned for file size (up to 4 MiB for multi-GB files)
+/// to minimize HTTP roundtrips and SQLite checkpoint overhead while staying well
+/// under the relay's 8 MiB chunk cap.
+pub fn recommended_chunk_size(total_size: u64) -> u32 {
+    if total_size >= 512 * 1024 * 1024 {
+        4 * 1024 * 1024
+    } else if total_size >= 64 * 1024 * 1024 {
+        2 * 1024 * 1024
+    } else {
+        UPLOAD_CHUNK_SIZE
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TransferDecision {
@@ -66,19 +80,43 @@ pub fn mime_for_name(name: &str) -> String {
     .to_string()
 }
 
-pub fn sha256_file(path: &Path) -> anyhow::Result<String> {
+pub fn sha256_file_with_progress<F>(
+    path: &Path,
+    mut on_progress: F,
+) -> anyhow::Result<Option<String>>
+where
+    F: FnMut(u64) -> TransferDecision,
+{
     use std::io::Read;
     let mut f = std::fs::File::open(path)?;
     let mut hasher = Sha256::new();
-    let mut buf = vec![0u8; 1024 * 1024];
+    let mut buf = vec![0u8; 4 * 1024 * 1024];
+    let mut hashed = 0u64;
+    let mut since_emit = 0u64;
     loop {
         let n = f.read(&mut buf)?;
         if n == 0 {
             break;
         }
         hasher.update(&buf[..n]);
+        hashed += n as u64;
+        since_emit += n as u64;
+        if since_emit >= 16 * 1024 * 1024 {
+            since_emit = 0;
+            if on_progress(hashed) != TransferDecision::Continue {
+                return Ok(None);
+            }
+        }
     }
-    Ok(hex::encode(hasher.finalize()))
+    if since_emit > 0 && on_progress(hashed) != TransferDecision::Continue {
+        return Ok(None);
+    }
+    Ok(Some(hex::encode(hasher.finalize())))
+}
+
+pub fn sha256_file(path: &Path) -> anyhow::Result<String> {
+    sha256_file_with_progress(path, |_| TransferDecision::Continue)?
+        .ok_or_else(|| anyhow::anyhow!("校验已取消"))
 }
 
 pub fn bitmap_len(total_chunks: u32) -> usize {
@@ -110,12 +148,14 @@ pub fn chunk_count(total_size: u64, chunk_size: u32) -> u32 {
 #[allow(clippy::too_many_arguments)]
 pub async fn upload_file(
     client: &mut HttpsClient,
+    tls_cfg: Arc<rustls::ClientConfig>,
     addr: &str,
     uploader_id: &str,
     path: &Path,
     header: &FileCryptoHeader,
     resume_upload_id: Option<String>,
     resume_bitmap: &[u8],
+    on_init: &(dyn Fn(&str) + Send + Sync),
     progress: &(dyn Fn(u64, &[u8]) -> TransferDecision + Send + Sync),
 ) -> anyhow::Result<UploadOutcome> {
     let total_size = std::fs::metadata(path)?.len();
@@ -154,7 +194,9 @@ pub async fn upload_file(
         .as_str()
         .ok_or_else(|| anyhow::anyhow!("missing upload_id"))?
         .to_string();
-    let remote_existing: Vec<u32> = init_resp["existing_chunks"]
+    on_init(&upload_id);
+
+    let remote_existing: std::collections::HashSet<u32> = init_resp["existing_chunks"]
         .as_array()
         .map(|a| a.iter().filter_map(|v| v.as_u64().map(|x| x as u32)).collect())
         .unwrap_or_default();
@@ -168,10 +210,19 @@ pub async fn upload_file(
         // lost an interrupted upload, and completing with holes then fails.
         if remote_existing.contains(&idx) {
             bit_set(&mut bitmap, idx);
-            transferred += len + 16;
+            transferred += len;
         }
     }
     let _ = resume_bitmap;
+    if transferred > 0 {
+        match progress(transferred.min(total_size), &bitmap) {
+            TransferDecision::Continue => {}
+            TransferDecision::Pause => {
+                return Ok(UploadOutcome::Paused { upload_id });
+            }
+            TransferDecision::Cancel => return Ok(UploadOutcome::Cancelled),
+        }
+    }
 
     let mut file = tokio::fs::File::open(path).await?;
     let mut plain = vec![0u8; header.chunk_size as usize];
@@ -188,23 +239,46 @@ pub async fn upload_file(
         let ct = header.encrypt_chunk(idx as u64, is_last, &plain[..len])?;
 
         let path_str = format!("/api/v1/blobs/{upload_id}/chunks/{idx}");
-        let (status, body) = client
-            .request(
-                hyper::Method::PUT,
-                &path_str,
-                addr,
-                &[("Content-Type", "application/octet-stream".to_string())],
-                ct.clone(),
-            )
-            .await?;
-        if !status.is_success() {
-            anyhow::bail!(
-                "chunk {idx} upload failed ({status}): {}",
-                String::from_utf8_lossy(&body)
-            );
+        let mut uploaded = false;
+        let mut last_err = String::new();
+        for attempt in 0..3 {
+            match client
+                .request(
+                    hyper::Method::PUT,
+                    &path_str,
+                    addr,
+                    &[("Content-Type", "application/octet-stream".to_string())],
+                    ct.clone(),
+                )
+                .await
+            {
+                Ok((status, _)) if status.is_success() => {
+                    uploaded = true;
+                    break;
+                }
+                Ok((status, body)) => {
+                    last_err = format!("chunk {idx} upload failed ({status}): {}", String::from_utf8_lossy(&body));
+                    if !status.is_server_error() {
+                        break;
+                    }
+                }
+                Err(e) => {
+                    last_err = format!("chunk {idx} upload failed: {e}");
+                }
+            }
+            if attempt < 2 {
+                tokio::time::sleep(Duration::from_millis(400 * (attempt as u64 + 1))).await;
+                if let Ok(new_client) = HttpsClient::connect(addr, tls_cfg.clone()).await {
+                    let old = std::mem::replace(client, new_client);
+                    old.close();
+                }
+            }
+        }
+        if !uploaded {
+            anyhow::bail!("{last_err}");
         }
         bit_set(&mut bitmap, idx);
-        transferred += ct.len() as u64;
+        transferred += len as u64;
 
         match progress(transferred.min(total_size), &bitmap) {
             TransferDecision::Continue => {}
@@ -216,21 +290,45 @@ pub async fn upload_file(
     }
 
     let complete_path = format!("/api/v1/blobs/{upload_id}/complete");
-    let (status, body) = client
-        .request(
-            hyper::Method::POST,
-            &complete_path,
-            addr,
-            &[],
-            Vec::new(),
-        )
-        .await?;
-    if !status.is_success() {
-        anyhow::bail!(
-            "blob complete failed ({status}): {}",
-            String::from_utf8_lossy(&body)
-        );
+    let mut complete_body = None;
+    let mut last_err = String::new();
+    for attempt in 0..2 {
+        match client
+            .request(
+                hyper::Method::POST,
+                &complete_path,
+                addr,
+                &[],
+                Vec::new(),
+            )
+            .await
+        {
+            Ok((status, body)) if status.is_success() => {
+                complete_body = Some(body);
+                break;
+            }
+            Ok((status, body)) => {
+                last_err = format!("blob complete failed ({status}): {}", String::from_utf8_lossy(&body));
+                if !status.is_server_error() {
+                    break;
+                }
+            }
+            Err(e) => {
+                last_err = format!("blob complete failed: {e}");
+            }
+        }
+        if attempt == 0 {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            if let Ok(new_client) = HttpsClient::connect(addr, tls_cfg.clone()).await {
+                let old = std::mem::replace(client, new_client);
+                old.close();
+            }
+        }
     }
+    let body = match complete_body {
+        Some(b) => b,
+        None => anyhow::bail!("{last_err}"),
+    };
     let complete: serde_json::Value = serde_json::from_slice(&body)?;
     let blob_id = complete["blob_id"]
         .as_str()
@@ -249,6 +347,7 @@ pub fn chunk_plain_len(total_size: u64, chunk_size: u32, idx: u32) -> u64 {
 #[allow(clippy::too_many_arguments)]
 pub async fn download_file(
     client: &mut HttpsClient,
+    tls_cfg: Arc<rustls::ClientConfig>,
     addr: &str,
     blob_id: &str,
     header: &FileCryptoHeader,
@@ -263,12 +362,18 @@ pub async fn download_file(
     let total = chunk_count(header.total_size, header.chunk_size);
     let mut bitmap = vec![0u8; bitmap_len(total)];
 
-    // Preserve already downloaded chunks across restarts.
+    // Only reuse resume_bitmap when the backing `.part` file still exists on disk
+    // with the expected pre-allocated length; otherwise restart cleanly.
+    let part_valid = std::fs::metadata(&part)
+        .map(|m| m.len() == header.total_size)
+        .unwrap_or(false);
     let mut transferred = 0u64;
-    for idx in 0..total {
-        if bit_get(resume_bitmap, idx) {
-            bit_set(&mut bitmap, idx);
-            transferred += chunk_plain_len(header.total_size, header.chunk_size, idx);
+    if part_valid {
+        for idx in 0..total {
+            if bit_get(resume_bitmap, idx) {
+                bit_set(&mut bitmap, idx);
+                transferred += chunk_plain_len(header.total_size, header.chunk_size, idx);
+            }
         }
     }
 
@@ -279,6 +384,19 @@ pub async fn download_file(
         .open(&part)
         .await?;
     out.set_len(header.total_size).await?;
+    if transferred > 0 {
+        match progress(transferred.min(header.total_size), &bitmap) {
+            TransferDecision::Continue => {}
+            TransferDecision::Pause => {
+                out.flush().await?;
+                return Ok(DownloadOutcome::Paused);
+            }
+            TransferDecision::Cancel => {
+                out.flush().await?;
+                return Ok(DownloadOutcome::Cancelled);
+            }
+        }
+    }
 
     for idx in 0..total {
         if bit_get(&bitmap, idx) {
@@ -289,18 +407,48 @@ pub async fn download_file(
         let ct_end = ct_start + plain_len + 16 - 1;
         let range = format!("bytes={ct_start}-{ct_end}");
         let path_str = format!("/api/v1/blobs/{blob_id}");
-        let (status, body) = client
-            .request(
-                hyper::Method::GET,
-                &path_str,
-                addr,
-                &[("Range", range)],
-                Vec::new(),
-            )
-            .await?;
-        if status != hyper::StatusCode::PARTIAL_CONTENT && !status.is_success() {
-            anyhow::bail!("chunk {idx} download failed with {status}");
+
+        let mut downloaded_body = None;
+        let mut last_err = String::new();
+        for attempt in 0..3 {
+            match client
+                .request(
+                    hyper::Method::GET,
+                    &path_str,
+                    addr,
+                    &[("Range", range.clone())],
+                    Vec::new(),
+                )
+                .await
+            {
+                Ok((status, body))
+                    if status == hyper::StatusCode::PARTIAL_CONTENT || status.is_success() =>
+                {
+                    downloaded_body = Some(body);
+                    break;
+                }
+                Ok((status, _)) => {
+                    last_err = format!("chunk {idx} download failed with {status}");
+                    if !status.is_server_error() {
+                        break;
+                    }
+                }
+                Err(e) => {
+                    last_err = format!("chunk {idx} download failed: {e}");
+                }
+            }
+            if attempt < 2 {
+                tokio::time::sleep(Duration::from_millis(400 * (attempt as u64 + 1))).await;
+                if let Ok(new_client) = HttpsClient::connect(addr, tls_cfg.clone()).await {
+                    let old = std::mem::replace(client, new_client);
+                    old.close();
+                }
+            }
         }
+        let body = match downloaded_body {
+            Some(b) => b,
+            None => anyhow::bail!("{last_err}"),
+        };
         if body.len() as u64 != plain_len + 16 {
             anyhow::bail!(
                 "chunk {idx} ciphertext length mismatch: got {}, expected {}",
@@ -338,6 +486,9 @@ pub async fn download_file(
     let actual = sha256_file(&part)?;
     if !header_sha_ok(&actual, dest) {
         // sha is verified by caller against descriptor; here only structural check
+    }
+    if dest.exists() {
+        let _ = std::fs::remove_file(dest);
     }
     std::fs::rename(&part, dest)?;
     debug!(path = %dest.display(), "blob downloaded and decrypted");

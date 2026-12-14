@@ -1,3 +1,0 @@
-[2m2026-12-10T14:40:15.056563Z[0m [32m INFO[0m [2mrelay_server[0m[2m:[0m mDNS service advertised: _lanwechat._tcp.local.
-[2m2026-12-10T14:40:15.057799Z[0m [32m INFO[0m [2mrelay_server[0m[2m:[0m wechat-server (TLS 1.3 Blind Relay) listening [3mbind[0m[2m=[0m0.0.0.0:8443 [3mfingerprint[0m[2m=[0m657b2ff295f4d753bff8b34845d8d9fc71c936b6a61c00a3f2445128cb573cfc
-[2m2026-12-10T14:45:14.339510Z[0m [32m INFO[0m [2mrelay_server::ws[0m[2m:[0m WS client authenticated [3muser_id[0m[2m=[0malice

@@ -84,13 +84,26 @@ $env:LANWECHAT_IPC_ENDPOINT = "\\.\pipe\lanwechat-core-bob"
 .\scripts\build-windows.ps1 -Configuration Release
 ```
 
-产物：
+产物已经拆成客户端和服务端两个独立目录、两个独立 zip：
 
-- `dist\LanWeChat\`：绿色目录，含 `wechat-ui.exe`、`wechat-core.exe`、`wechat-server.exe` 与 Qt 运行库；
-- `dist\LanWeChat-0.1.0-windows-x64.zip`；
-- 安装 Inno Setup 6 后自动生成 `dist\LanWeChat-Setup-0.1.0-x64.exe`。
+- `dist\LanWeChat-Client\`：`wechat-ui.exe`、`wechat-core.exe`、Qt 运行库和客户端文档；
+- `dist\LanWeChat-Server\`：`wechat-server.exe`、启动命令和 `server-data\`，不含 Qt；
+- `dist\LanWeChat-Client-0.1.0-windows-x64.zip`；
+- `dist\LanWeChat-Server-0.1.0-windows-x64.zip`（不包含 `server-data`）；
+- 安装 Inno Setup 6 后自动生成客户端安装包 `dist\LanWeChat-Client-Setup-0.1.0-x64.exe`。
 
-脚本自动定位 Qt（`-QtDir` 或 `QTDIR`，默认 `D:\Qt\6.8.3\msvc2022_64`），并执行 `windeployqt --release`。CI 配置见 `.github/workflows/build.yml`。
+服务端目录内置启动脚本：
+
+```text
+start-server.cmd              # 默认 8443、服务名 LAN-TEST、数据目录 server-data
+start-server-no-mdns.cmd      # 关闭 mDNS
+start-server-debug.cmd        # debug 日志
+start-server.ps1              # 可传 -Port / -Name / -DataDir / -NoMdns / -LogLevel
+```
+
+重新打包会保留 `dist\LanWeChat-Server\server-data`，但该目录不会进入 zip。迁移服务器时必须单独复制整个 `server-data`，否则会生成新证书并导致客户端连接失败。
+
+脚本自动定位 Qt（`-QtDir` 或 `QTDIR`，默认 `D:\Qt\6.8.3\msvc2022_64`），并只对客户端执行 `windeployqt`。CI 配置见 `.github/workflows/build.yml`。
 
 ### Linux x86_64 / ARM64
 

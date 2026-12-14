@@ -3,18 +3,31 @@
 #include "models.hpp"
 
 #include <QFrame>
+#include <QHash>
+#include <QImage>
 #include <QListView>
 #include <QTextEdit>
+#include <QVector>
 #include <QWidget>
 
+class QGridLayout;
+class QHBoxLayout;
 class QLabel;
-class QListWidget;
 class QPushButton;
+class QScrollArea;
+class QSplitter;
 class QStackedWidget;
 class QToolButton;
-class QVBoxLayout;
 
 namespace lanwechat::ui {
+
+struct StagedItem {
+    bool isImage = false;
+    QString path;
+    QImage image;
+    QString name;
+    qint64 size = 0;
+};
 
 class ChatTitleBar : public QWidget {
     Q_OBJECT
@@ -50,6 +63,22 @@ signals:
 
 protected:
     void paintEvent(QPaintEvent*) override;
+
+private:
+    void pickEmoji(const QString& emoji);
+    void rebuildRecent();
+    void applyTheme();
+
+    QScrollArea* scroll_ = nullptr;
+    QWidget* content_ = nullptr;
+    QGridLayout* recentGrid_ = nullptr;
+    QLabel* recentLabel_ = nullptr;
+    QLabel* allLabel_ = nullptr;
+    QWidget* bottomBar_ = nullptr;
+    QVector<QWidget*> sectionAnchors_;
+    QVector<QToolButton*> categoryTabs_;
+    QVector<QToolButton*> emojiButtons_;
+    static QStringList recentEmojis_;
 };
 
 class ChatInputEdit : public QTextEdit {
@@ -64,12 +93,14 @@ signals:
     void imagePasted(const QImage& image);
     void filesPasted(const QStringList& paths);
     void filesDropped(const QStringList& paths);
+    void imageDropped(const QImage& image);
     void typingChanged(bool typing);
 
 protected:
     void keyPressEvent(QKeyEvent* e) override;
     void insertFromMimeData(const QMimeData* source) override;
     void dragEnterEvent(QDragEnterEvent* e) override;
+    void dragMoveEvent(QDragMoveEvent* e) override;
     void dropEvent(QDropEvent* e) override;
     void resizeEvent(QResizeEvent* e) override;
 
@@ -92,24 +123,29 @@ public:
     void focusInput();
     void insertEmoji(const QString& emoji);
     void stageFiles(const QStringList& paths);
-    QStringList stagedFiles() const { return stagedFiles_; }
+    void stageImage(const QImage& image, const QString& label = QString());
+    QVector<StagedItem> stagedItems() const { return stagedItems_; }
+    void setStagedItems(const QVector<StagedItem>& items);
     void clearStagedFiles();
 
 signals:
     void sendText(const QString& text, const QString& replyUuid);
     void sendFiles(const QStringList& paths);
-    void filesDropped(const QStringList& paths);
     void sendImage(const QImage& image);
     void pickImageRequested();
+    void pickFilesRequested();
     void screenshotRequested();
     void historyRequested();
+    void stagedChanged();
 
 private:
     void submit();
     void updateHeight();
-    void updateStagedBar();
+    void updateSendButtonState();
+    void rebuildStagedTray();
     void positionEmojiPanel();
 
+    QFrame* composerBox_ = nullptr;
     QWidget* replyBanner_;
     QLabel* replyLabel_;
     QToolButton* replyClose_;
@@ -118,14 +154,15 @@ private:
     QToolButton* fileBtn_;
     QToolButton* shotBtn_;
     QToolButton* historyBtn_;
+    QLabel* stagedSummary_ = nullptr;
+    QToolButton* clearStagedBtn_ = nullptr;
+    QScrollArea* stagedScroll_ = nullptr;
+    QWidget* stagedContainer_ = nullptr;
+    QHBoxLayout* stagedLayout_ = nullptr;
     ChatInputEdit* edit_;
     QPushButton* sendBtn_;
-    QLabel* hint_;
     EmojiPanel* emojiPanel_;
-    QWidget* stagedBar_ = nullptr;
-    QLabel* stagedTitle_ = nullptr;
-    QListWidget* stagedList_ = nullptr;
-    QStringList stagedFiles_;
+    QVector<StagedItem> stagedItems_;
     QString replyUuid_;
     bool enabled_ = false;
 };
@@ -144,12 +181,17 @@ signals:
     void loadMoreRequested(const QString& convId, qint64 beforeTs);
     void messageAction(const lanwechat::ipc::Message& msg, MsgAction action);
     void contextMenuRequested(const QPoint& globalPos, const QModelIndex& index);
+    void filesDropped(const QStringList& paths);
+    void imageDropped(const QImage& image);
 
 protected:
     void resizeEvent(QResizeEvent* e) override;
     void contextMenuEvent(QContextMenuEvent* e) override;
     void wheelEvent(QWheelEvent* e) override;
     void mouseReleaseEvent(QMouseEvent* e) override;
+    void dragEnterEvent(QDragEnterEvent* e) override;
+    void dragMoveEvent(QDragMoveEvent* e) override;
+    void dropEvent(QDropEvent* e) override;
 
 private:
     MessageListModel* model_;
@@ -187,6 +229,8 @@ public:
     void setConnectionState(const QString& state);
     void setGroup(const bool group);
     void focusInput();
+    void stageFiles(const QStringList& paths);
+    void stageImage(const QImage& image, const QString& label = QString());
     QString convId() const { return convId_; }
     QString currentText() const;
     void restoreText(const QString& text);
@@ -194,12 +238,15 @@ public:
     qint64 firstLocalId() const;
     qint64 lastLocalId() const;
     QVector<ipc::Message> allMessages() const;
+    ChatTitleBar* titleBar() const { return title_; }
+    QWidget* emptyPage() const { return emptyPage_; }
 
 signals:
     void sendText(const QString& convId, const QString& text, const QString& replyUuid);
     void sendFiles(const QString& convId, const QStringList& paths);
     void sendImage(const QString& convId, const QImage& image);
     void pickImage(const QString& convId);
+    void pickFiles(const QString& convId);
     void loadMore(const QString& convId, qint64 beforeTs);
     void markRead(const QString& convId);
     void messageAction(const lanwechat::ipc::Message& msg, MsgAction action);
@@ -214,10 +261,12 @@ private:
     QWidget* chatPage_;
     QStackedWidget* stack_;
     ChatTitleBar* title_;
+    QSplitter* splitter_ = nullptr;
     MessageListView* list_;
     ChatInputPanel* input_;
     QString convId_;
     bool group_ = false;
+    QHash<QString, QVector<StagedItem>> stagedByConv_;
 };
 
 } // namespace lanwechat::ui

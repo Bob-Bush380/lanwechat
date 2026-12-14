@@ -208,6 +208,21 @@
 | 10k 消息压力 | 冷启动 0.76 s，工作集 123–128 MB，Responding=True |
 | 双/三实例 UI 验收 | 单聊、群聊、引用、撤回、离线、搜索、安全码、踢人已通过 |
 
+## 客户端/服务端分包（2026-12-13）
+
+状态：**已完成**
+
+- `scripts\build-windows.ps1` 改为同时产出两个独立绿色目录：
+  - `dist\LanWeChat-Client`：Qt UI、本机 core、`windeployqt` 运行库和客户端文档；
+  - `dist\LanWeChat-Server`：只含 `wechat-server.exe`、启动脚本和文档，不含 Qt。
+- 生成两个独立压缩包：
+  - `dist\LanWeChat-Client-<version>-windows-x64.zip`；
+  - `dist\LanWeChat-Server-<version>-windows-x64.zip`。
+- 服务端目录新增 `start-server.cmd`、`start-server.ps1`、`start-server-no-mdns.cmd`、`start-server-debug.cmd` 和 `SERVER-README.md`。
+- `server-data` 在重新打包时保留，但不进入服务端 zip；避免把证书和账号库随安装包分发。
+- 旧合并目录 `dist\LanWeChat` 和旧合并 zip 在打包时清理。
+- Inno Setup 改为只安装客户端，默认源目录 `dist\LanWeChat-Client`。
+
 ## 待办 / 风险
 
 1. 在真实 Linux 桌面（Ubuntu 22.04/24.04）完成双端截图、灯箱与附件人工验收；CI 目前只构建 `.deb`/AppDir。

@@ -7,6 +7,8 @@
 #include <QString>
 #include <QWidget>
 
+class QAction;
+class QMenu;
 class QPainter;
 
 namespace lanwechat::ui {
@@ -62,6 +64,8 @@ private:
 };
 
 QString appStyleSheet(const Theme& t);
+void preparePopupMenu(QMenu* menu);
+QAction* addDangerMenuAction(QMenu* menu, const QString& text);
 
 enum class Icon {
     Chat,
@@ -110,9 +114,13 @@ enum class Icon {
 
 QPixmap iconPixmap(Icon icon, const QColor& color, int size = 24, qreal dpr = 1.0);
 QIcon makeIcon(Icon icon, const QColor& color, int size = 24);
+QPixmap appLogoPixmap(int size, qreal dpr = 1.0);
+QIcon appLogoIcon();
 
 QPixmap renderAvatar(const QString& id, const QString& name, int size);
 QPixmap renderGroupAvatar(const QStringList& memberIds, int size);
+QPixmap renderFileBadge(const QString& fileName, int w, int h);
+bool isImageFilePath(const QString& path);
 QColor colorForId(const QString& id);
 QString initialsFor(const QString& name);
 

@@ -1,10 +1,13 @@
-#requires -Version 5.1
+﻿#requires -Version 5.1
 <#
 .SYNOPSIS
   Build and package LAN WECHAT for Windows x86_64.
 .DESCRIPTION
-  Produces dist\LanWeChat (green/portable layout) and, when Inno Setup is
-  installed, dist\LanWeChat-Setup-<version>-x64.exe.
+  Produces separate portable layouts:
+    dist\LanWeChat-Client   (Qt UI + local core + Qt runtime)
+    dist\LanWeChat-Server   (relay server + startup commands, no Qt)
+  and matching client/server zip archives. The server's server-data
+  directory is preserved across rebuilds and excluded from the zip.
 #>
 [CmdletBinding()]
 param(
@@ -34,8 +37,14 @@ function Find-Qt {
     throw "Qt 6 MSVC kit not found. Pass -QtDir or set QTDIR."
 }
 
+$Running = @(Get-Process -Name wechat-ui, wechat-core, wechat-server -ErrorAction SilentlyContinue)
+if ($Running.Count -gt 0) {
+    $names = ($Running | Select-Object -ExpandProperty ProcessName -Unique) -join ", "
+    throw "检测到正在运行的进程：$names。请先关闭客户端和服务端，再重新打包。"
+}
+
 if (-not $SkipRust) {
-    $cargoArgs = @("build", "-p", "core-daemon", "-p", "relay-server")
+    $cargoArgs = @("build", "--workspace")
     if ($Configuration -eq "Release") { $cargoArgs += "--release" }
     if ($Offline) { $cargoArgs += "--offline" }
     Write-Host "==> cargo $($cargoArgs -join ' ')" -ForegroundColor Cyan
@@ -67,39 +76,117 @@ if (-not (Test-Path $UiExe)) { $UiExe = Join-Path $BuildDir "wechat-ui.exe" }
 if (-not (Test-Path $UiExe)) { throw "Missing Qt client binary: $UiExe" }
 
 $DistRoot = Join-Path $Root "dist"
-$AppDir = Join-Path $DistRoot "LanWeChat"
-if (Test-Path $AppDir) { Remove-Item -LiteralPath $AppDir -Recurse -Force }
-New-Item -ItemType Directory -Force -Path $AppDir | Out-Null
+New-Item -ItemType Directory -Force -Path $DistRoot | Out-Null
 
-Copy-Item -LiteralPath $UiExe -Destination (Join-Path $AppDir "wechat-ui.exe")
-Copy-Item -LiteralPath $CoreExe -Destination (Join-Path $AppDir "wechat-core.exe")
-Copy-Item -LiteralPath $RelayExe -Destination (Join-Path $AppDir "wechat-server.exe")
-Copy-Item -LiteralPath (Join-Path $Root "deploy\icons\lanwechat.ico") -Destination $AppDir
+# Remove the old combined layout so only client/server packages remain.
+$LegacyDir = Join-Path $DistRoot "LanWeChat"
+if (Test-Path $LegacyDir) { Remove-Item -LiteralPath $LegacyDir -Recurse -Force }
+$LegacyZip = Join-Path $DistRoot "LanWeChat-$Version-windows-x64.zip"
+if (Test-Path $LegacyZip) { Remove-Item -LiteralPath $LegacyZip -Force }
+$LegacySetup = Join-Path $DistRoot "LanWeChat-Setup-$Version-x64.exe"
+if (Test-Path $LegacySetup) { Remove-Item -LiteralPath $LegacySetup -Force }
+
+$BuiltAt = (Get-Date).ToUniversalTime().ToString("o")
+
+# ---------------------------------------------------------------------------
+# Client package: UI + local core + Qt runtime
+# ---------------------------------------------------------------------------
+$ClientDir = Join-Path $DistRoot "LanWeChat-Client"
+if (Test-Path $ClientDir) { Remove-Item -LiteralPath $ClientDir -Recurse -Force }
+New-Item -ItemType Directory -Force -Path $ClientDir | Out-Null
+
+Copy-Item -LiteralPath $UiExe -Destination (Join-Path $ClientDir "wechat-ui.exe")
+Copy-Item -LiteralPath $CoreExe -Destination (Join-Path $ClientDir "wechat-core.exe")
+Copy-Item -LiteralPath (Join-Path $Root "deploy\icons\lanwechat.ico") -Destination $ClientDir
 foreach ($doc in @("README.md", "ARCHITECTURE.md", "PROGRESS.md", "OPTIMIZATION.md")) {
     $src = Join-Path $Root $doc
-    if (Test-Path $src) { Copy-Item -LiteralPath $src -Destination $AppDir }
+    if (Test-Path $src) { Copy-Item -LiteralPath $src -Destination $ClientDir }
 }
 
 $cfgFlag = if ($Configuration -eq "Release") { "--release" } else { "--debug" }
 $Windeploy = Join-Path $Qt "bin\windeployqt.exe"
-Write-Host "==> windeployqt ($cfgFlag)" -ForegroundColor Cyan
-& $Windeploy $cfgFlag --no-translations --compiler-runtime --dir $AppDir (Join-Path $AppDir "wechat-ui.exe")
+Write-Host "==> windeployqt client ($cfgFlag)" -ForegroundColor Cyan
+& $Windeploy $cfgFlag --no-translations --compiler-runtime --dir $ClientDir (Join-Path $ClientDir "wechat-ui.exe")
 if ($LASTEXITCODE -ne 0) { throw "windeployqt failed" }
 
-$Info = @{
+$ClientInfo = [ordered]@{
     product = "LAN WECHAT"
+    package = "client"
     version = $Version
     configuration = $Configuration
     arch = "x86_64-pc-windows-msvc"
     qt = (Split-Path $Qt -Leaf)
-    built_at = (Get-Date).ToUniversalTime().ToString("o")
-} | ConvertTo-Json
-Set-Content -LiteralPath (Join-Path $AppDir "build-info.json") -Value $Info -Encoding UTF8
+    built_at = $BuiltAt
+}
+$ClientInfo | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $ClientDir "build-info.json") -Encoding UTF8
 
-$Zip = Join-Path $DistRoot "LanWeChat-$Version-windows-x64.zip"
-if (Test-Path $Zip) { Remove-Item -LiteralPath $Zip -Force }
-Write-Host "==> zip $Zip" -ForegroundColor Cyan
-Compress-Archive -Path $AppDir -DestinationPath $Zip -CompressionLevel Optimal
+# ---------------------------------------------------------------------------
+# Server package: relay only, no Qt, with startup commands
+# ---------------------------------------------------------------------------
+$ServerDir = Join-Path $DistRoot "LanWeChat-Server"
+$ServerData = Join-Path $ServerDir "server-data"
+if (Test-Path $ServerDir) {
+    # Keep the live data directory; replace only program files and docs.
+    Get-ChildItem -LiteralPath $ServerDir -Force |
+        Where-Object { $_.Name -ne "server-data" } |
+        Remove-Item -Recurse -Force
+} else {
+    New-Item -ItemType Directory -Force -Path $ServerDir | Out-Null
+}
+if ((Test-Path $ServerData) -and -not (Test-Path -PathType Container $ServerData)) {
+    throw "server-data exists but is not a directory: $ServerData"
+}
+New-Item -ItemType Directory -Force -Path $ServerData | Out-Null
+
+Copy-Item -LiteralPath $RelayExe -Destination (Join-Path $ServerDir "wechat-server.exe")
+$ServerAssetDir = Join-Path $Root "deploy\server"
+foreach ($name in @(
+    "start-server.cmd",
+    "start-server.ps1",
+    "start-server-no-mdns.cmd",
+    "start-server-debug.cmd",
+    "SERVER-README.md"
+)) {
+    $src = Join-Path $ServerAssetDir $name
+    if (-not (Test-Path $src)) { throw "Missing server package asset: $src" }
+    Copy-Item -LiteralPath $src -Destination $ServerDir
+}
+foreach ($doc in @("README.md", "ARCHITECTURE.md")) {
+    $src = Join-Path $Root $doc
+    if (Test-Path $src) { Copy-Item -LiteralPath $src -Destination $ServerDir }
+}
+
+$ServerInfo = [ordered]@{
+    product = "LAN WECHAT"
+    package = "server"
+    version = $Version
+    configuration = $Configuration
+    arch = "x86_64-pc-windows-msvc"
+    default_data_dir = "server-data"
+    built_at = $BuiltAt
+}
+$ServerInfo | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $ServerDir "build-info.json") -Encoding UTF8
+
+# ---------------------------------------------------------------------------
+# Separate archives. server-data is deliberately excluded.
+# ---------------------------------------------------------------------------
+$ClientZip = Join-Path $DistRoot "LanWeChat-Client-$Version-windows-x64.zip"
+$ServerZip = Join-Path $DistRoot "LanWeChat-Server-$Version-windows-x64.zip"
+foreach ($zip in @($ClientZip, $ServerZip)) {
+    if (Test-Path $zip) { Remove-Item -LiteralPath $zip -Force }
+}
+
+Write-Host "==> zip client $ClientZip" -ForegroundColor Cyan
+Compress-Archive -Path $ClientDir -DestinationPath $ClientZip -CompressionLevel Optimal
+
+Write-Host "==> zip server $ServerZip" -ForegroundColor Cyan
+$ServerItems = @(
+    Get-ChildItem -LiteralPath $ServerDir -Force |
+        Where-Object { $_.Name -ne "server-data" } |
+        Select-Object -ExpandProperty FullName
+)
+if ($ServerItems.Count -eq 0) { throw "Server package is empty: $ServerDir" }
+Compress-Archive -Path $ServerItems -DestinationPath $ServerZip -CompressionLevel Optimal
 
 if (-not $SkipInstaller) {
     $IsccCandidates = @(
@@ -114,14 +201,17 @@ if (-not $SkipInstaller) {
     }
     if (-not $Iscc) { $cmd = Get-Command iscc.exe -ErrorAction SilentlyContinue; if ($cmd) { $Iscc = $cmd.Source } }
     if ($Iscc) {
-        Write-Host "==> Inno Setup: $Iscc" -ForegroundColor Cyan
-        & $Iscc "/DAppVersion=$Version" "/DSourceDir=$AppDir" (Join-Path $Root "deploy\inno\lanwechat.iss")
+        Write-Host "==> Inno Setup: client only ($Iscc)" -ForegroundColor Cyan
+        & $Iscc "/DAppVersion=$Version" "/DSourceDir=$ClientDir" (Join-Path $Root "deploy\inno\lanwechat.iss")
         if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed" }
     } else {
-        Write-Warning "Inno Setup 6 not found; skipped installer. Install from https://jrsoftware.org/isinfo.php or pass -SkipInstaller."
+        Write-Warning "Inno Setup 6 not found; skipped client installer. Install from https://jrsoftware.org/isinfo.php or pass -SkipInstaller."
     }
 }
 
 Write-Host ""
-Write-Host "Portable: $AppDir" -ForegroundColor Green
-Write-Host "Archive : $Zip" -ForegroundColor Green
+Write-Host "Client  : $ClientDir" -ForegroundColor Green
+Write-Host "Server  : $ServerDir" -ForegroundColor Green
+Write-Host "ClientZip: $ClientZip" -ForegroundColor Green
+Write-Host "ServerZip: $ServerZip" -ForegroundColor Green
+Write-Host "Server data (not zipped): $ServerData" -ForegroundColor Yellow

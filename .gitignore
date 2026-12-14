@@ -1,5 +1,6 @@
 /target
 /dist
 /build
-/build-debug
-/build-release
+/client-qt/build-debug
+/client-qt/build-release
+/tmp

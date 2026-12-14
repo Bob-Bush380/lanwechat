@@ -1,5 +1,12 @@
 #include "ui_common.hpp"
 
+#include <QDir>
+#include <QAction>
+#include <QFileInfo>
+#include <QMenu>
+#include <QPushButton>
+#include <QWidgetAction>
+#include <QPolygonF>
 #include <QFont>
 #include <QFontMetrics>
 #include <QLinearGradient>
@@ -9,31 +16,32 @@
 #include <QRegularExpression>
 #include <QStringList>
 #include <QtMath>
+#include <cmath>
 
 namespace lanwechat::ui {
 
 Theme Theme::light() {
     Theme t;
     t.name = QStringLiteral("light");
-    t.windowBg = QColor("#F2F2F7");
-    t.sidebarBg = QColor("#2C2C2E");
-    t.sidebarHover = QColor("#3A3A3C");
-    t.sidebarActive = QColor("#48484A");
-    t.panelBg = QColor("#FFFFFF");
-    t.chatBg = QColor("#F2F2F7");
-    t.inputBg = QColor("#FFFFFF");
-    t.searchBg = QColor("#E9E9ED");
-    t.hoverBg = QColor("#F2F2F7");
-    t.selectedBg = QColor("#E5E5EA");
-    t.text = QColor("#1D1D1F");
-    t.subText = QColor("#6E6E73");
-    t.muted = QColor("#6E6E73");
+    t.windowBg = QColor("#F5F5F5");
+    t.sidebarBg = QColor("#EDEDED");
+    t.sidebarHover = QColor("#E2E2E2");
+    t.sidebarActive = QColor("#E2E2E2");
+    t.panelBg = QColor("#F7F7F7");
+    t.chatBg = QColor("#F5F5F5");
+    t.inputBg = QColor("#F5F5F5");
+    t.searchBg = QColor("#EAEAEA");
+    t.hoverBg = QColor("#EFEFEF");
+    t.selectedBg = QColor("#E1E1E1");
+    t.text = QColor("#111111");
+    t.subText = QColor("#7F7F7F");
+    t.muted = QColor("#999999");
     t.accent = QColor("#07C160");
     t.accentHover = QColor("#06AD56");
-    t.accentSoft = QColor("#E3F7EC");
-    t.border = QColor("#D9D9DE");
-    t.divider = QColor("#E5E5EA");
-    t.danger = QColor("#D70015");
+    t.accentSoft = QColor("#E6F7EE");
+    t.border = QColor("#E5E5E5");
+    t.divider = QColor("#E7E7E7");
+    t.danger = QColor("#FA5151");
     t.badge = QColor("#FA5151");
     t.bubbleMine = QColor("#95EC69");
     t.bubbleOther = QColor("#FFFFFF");
@@ -47,31 +55,31 @@ Theme Theme::darkTheme() {
     Theme t;
     t.name = QStringLiteral("dark");
     t.dark = true;
-    t.windowBg = QColor("#000000");
-    t.sidebarBg = QColor("#1C1C1E");
-    t.sidebarHover = QColor("#2C2C2E");
-    t.sidebarActive = QColor("#3A3A3C");
-    t.panelBg = QColor("#1C1C1E");
-    t.chatBg = QColor("#000000");
-    t.inputBg = QColor("#1C1C1E");
-    t.searchBg = QColor("#2C2C2E");
-    t.hoverBg = QColor("#2C2C2E");
-    t.selectedBg = QColor("#3A3A3C");
-    t.text = QColor("#F5F5F7");
-    t.subText = QColor("#AEAEB2");
-    t.muted = QColor("#8E8E93");
-    t.accent = QColor("#30D158");
-    t.accentHover = QColor("#4ADE80");
-    t.accentSoft = QColor("#12351F");
-    t.border = QColor("#38383A");
-    t.divider = QColor("#2C2C2E");
-    t.danger = QColor("#FF6961");
-    t.badge = QColor("#FF453A");
-    t.bubbleMine = QColor("#30D158");
-    t.bubbleOther = QColor("#2C2C2E");
-    t.bubbleTextMine = QColor("#0B0B0B");
-    t.bubbleTextOther = QColor("#F5F5F7");
-    t.cardBg = QColor("#1C1C1E");
+    t.windowBg = QColor("#191919");
+    t.sidebarBg = QColor("#232323");
+    t.sidebarHover = QColor("#2F2F2F");
+    t.sidebarActive = QColor("#2F2F2F");
+    t.panelBg = QColor("#1E1E1E");
+    t.chatBg = QColor("#191919");
+    t.inputBg = QColor("#191919");
+    t.searchBg = QColor("#2A2A2A");
+    t.hoverBg = QColor("#272727");
+    t.selectedBg = QColor("#333333");
+    t.text = QColor("#E5E5E5");
+    t.subText = QColor("#9E9E9E");
+    t.muted = QColor("#7A7A7A");
+    t.accent = QColor("#07C160");
+    t.accentHover = QColor("#06AD56");
+    t.accentSoft = QColor("#143624");
+    t.border = QColor("#2C2C2C");
+    t.divider = QColor("#282828");
+    t.danger = QColor("#FA5151");
+    t.badge = QColor("#FA5151");
+    t.bubbleMine = QColor("#2B8D52");
+    t.bubbleOther = QColor("#2C2C2C");
+    t.bubbleTextMine = QColor("#FFFFFF");
+    t.bubbleTextOther = QColor("#E5E5E5");
+    t.cardBg = QColor("#252525");
     return t;
 }
 
@@ -91,74 +99,121 @@ void ThemeManager::setTheme(const QString& name) {
 
 void ThemeManager::toggle() { setTheme(theme_.dark ? QStringLiteral("light") : QStringLiteral("dark")); }
 
+static QString checkmarkPngPath() {
+    static QString cached;
+    if (!cached.isEmpty() && QFileInfo::exists(cached)) return cached;
+    const QString path = QDir::tempPath() + QStringLiteral("/lanwechat_check_v1.png");
+    QPixmap pm(32, 32);
+    pm.fill(Qt::transparent);
+    {
+        QPainter p(&pm);
+        p.setRenderHint(QPainter::Antialiasing, true);
+        QPen pen(Qt::white, 3.2, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
+        p.setPen(pen);
+        QPolygonF check;
+        check << QPointF(7.5, 16.5) << QPointF(13.5, 22.5) << QPointF(24.5, 10.0);
+        p.drawPolyline(check);
+    }
+    pm.save(path, "PNG");
+    cached = path;
+    cached.replace(QLatin1Char('\\'), QLatin1Char('/'));
+    return cached;
+}
+
 QString appStyleSheet(const Theme& t) {
+    const QString checkUrl = checkmarkPngPath();
     return QStringLiteral(R"(
-QWidget { color: %1; font-family: "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", sans-serif; font-size: 13px; }
-QWidget#Root { background: %2; border-radius: 14px; }
-QWidget#LoginCard { background: %7; border: 1px solid %5; border-radius: 16px; }
-QWidget#NavBar { background: %3; }
-QWidget#SessionPanel { background: %4; border: none; border-right: none; border-top-left-radius: 14px; border-bottom-left-radius: 14px; }
-QWidget#ChatPanel { background: %6; border-top-right-radius: 14px; border-bottom-right-radius: 14px; }
-QWidget#ChatTitleBar { background: %4; border: none; border-bottom: none; border-top-right-radius: 14px; }
-QWidget#InputPanel { background: %6; border: none; border-top: none; }
-QWidget#StagedBar { background: %10; border: 1px solid %5; border-radius: 10px; }
-QListWidget#StagedList { background: transparent; border: none; }
-QListWidget#StagedList::item { border: none; background: transparent; }
+QWidget { color: %1; font-family: "Microsoft YaHei UI", "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", "Segoe UI", sans-serif; font-size: 13px; }
+QWidget#Root { background: %2; border-radius: 10px; }
+QWidget#LoginCard { background: %7; border: 1px solid %5; border-radius: 14px; }
+QWidget#NavBar { background: %3; border-right: 1px solid %22; }
+QWidget#SessionPanel { background: %4; border: none; border-right: 1px solid %22; }
+QWidget#ChatPanel { background: %6; }
+QWidget#ChatTitleBar { background: %6; border: none; border-bottom: 1px solid %22; }
+QWidget#InputPanel { background: %6; border: none; }
+QFrame#ComposerBox { background: %7; border: 1px solid %5; border-radius: 8px; }
+QFrame#TransferBanner { background: %7; border-top: 1px solid %22; }
+QSplitter#ChatSplitter::handle { background: %6; border-top: 1px solid %22; }
+QSplitter#ChatSplitter::handle:hover { border-top: 1px solid %9; }
+QWidget#StagedTray { background: transparent; border: none; }
+QWidget#StagedFileCard { background: %7; border: 1px solid %5; border-radius: 6px; }
 QWidget#SearchHeader { background: %4; }
-QWidget#SettingsPage, QWidget#FilesPage, QWidget#ContactsPage { background: %6; }
-QWidget#SettingsCard, QWidget#FileCard, QWidget#ContactCard { background: %7; border: 1px solid %5; border-radius: 12px; }
-QWidget#ReplyBanner { background: %8; border-left: 3px solid %9; border-radius: 8px; }
-QWidget#Toast { background: rgba(0,0,0,0.82); border-radius: 10px; }
+QWidget#SettingsPage, QWidget#SettingsScrollContent, QWidget#FilesPage, QWidget#ContactsPage { background: %6; }
+QWidget#SettingsPage QScrollArea, QWidget#SettingsPage QScrollArea > QWidget { background: transparent; border: none; }
+QWidget#SettingsCard, QWidget#FileCard, QWidget#ContactCard { background: %7; border: 1px solid %5; border-radius: 10px; }
+QWidget#ReplyBanner { background: %10; border-left: 3px solid %9; border-radius: 6px; }
+QWidget#Toast { background: rgba(0,0,0,0.82); border-radius: 8px; }
 
 QLineEdit, QTextEdit, QPlainTextEdit { background: transparent; border: none; selection-background-color: %9; selection-color: white; placeholder-text-color: %21; }
-QLineEdit#SearchBox { background: %10; border-radius: 8px; padding: 7px 10px 7px 30px; color: %1; }
-QLineEdit#SearchBox:focus { background: %11; border: 1px solid %9; }
-QLineEdit#FormInput { background: %10; border: 1px solid %5; border-radius: 8px; padding: 9px 12px; }
+QLineEdit#SearchBox { background: %10; border: 1px solid transparent; border-radius: 6px; padding: 5px 10px 5px 28px; color: %1; font-size: 12px; }
+QLineEdit#SearchBox:focus { background: %7; border: 1px solid %9; }
+QLineEdit#FormInput { background: %10; border: 1px solid %5; border-radius: 6px; padding: 8px 12px; }
 QLineEdit#FormInput:focus { border: 1px solid %9; }
-QTextEdit#ChatInput { background: %10; border: 1px solid transparent; border-radius: 12px; padding: 9px 12px; color: %1; font-size: 14px; }
-QTextEdit#ChatInput:focus { background: %10; border: 1px solid transparent; }
+QTextEdit#ChatInput { background: transparent; border: none; padding: 2px 0px; color: %1; font-size: 14px; }
+QTextEdit#ChatInput:focus { background: transparent; border: none; }
 
-QPushButton#Primary { background: %9; color: white; border: none; border-radius: 8px; padding: 10px 22px; font-size: 14px; font-weight: 600; }
+QPushButton#Primary { background: %9; color: white; border: none; border-radius: 6px; padding: 8px 20px; font-size: 13px; font-weight: 600; }
 QPushButton#Primary:hover { background: %12; }
 QPushButton#Primary:disabled { background: %13; color: %14; }
-QPushButton#Primary:pressed { padding-top: 11px; padding-bottom: 9px; }
-QPushButton#Ghost { background: transparent; color: %1; border: 1px solid %5; border-radius: 8px; padding: 7px 14px; }
+QPushButton#Primary:pressed { padding-top: 9px; padding-bottom: 7px; }
+QPushButton#SendBtn { background: %10; color: %14; border: none; border-radius: 6px; font-size: 13px; font-weight: 500; }
+QPushButton#SendBtn[ready="true"] { background: %9; color: #FFFFFF; font-weight: 600; }
+QPushButton#SendBtn[ready="true"]:hover { background: %12; }
+QPushButton#SendBtn[ready="true"]:pressed { padding-top: 1px; }
+QPushButton#Ghost { background: transparent; color: %1; border: 1px solid %5; border-radius: 6px; padding: 6px 14px; }
 QPushButton#Ghost:hover { background: %11; }
-QPushButton#Danger { background: transparent; color: %15; border: 1px solid %15; border-radius: 8px; padding: 7px 14px; }
+QPushButton#FilterTab { background: transparent; color: %21; border: none; border-radius: 6px; padding: 5px 12px; font-size: 12px; font-weight: 500; }
+QPushButton#FilterTab:hover { background: %11; color: %1; }
+QPushButton#FilterTab:checked { background: %8; color: %9; font-weight: 600; }
+QPushButton#Danger { background: transparent; color: %15; border: 1px solid %15; border-radius: 6px; padding: 6px 14px; }
 QPushButton#Danger:hover { background: rgba(250,81,81,0.12); }
 QPushButton#Link { background: transparent; border: none; color: %16; padding: 2px 4px; }
 QPushButton#Link:hover { text-decoration: underline; }
+QFrame#ThemeTrack, QWidget#ThemeTrack { background: %10; border: 1px solid %5; border-radius: 8px; }
+QPushButton#ThemeSegBtn { background: transparent; color: %21; border: none; border-radius: 5px; padding: 5px 18px; font-size: 13px; font-weight: 500; }
+QPushButton#ThemeSegBtn:hover { color: %1; }
+QPushButton#ThemeSegBtn:checked { background: %7; color: %1; border: 1px solid %5; font-weight: 600; }
 
 QToolButton { background: transparent; border: none; border-radius: 6px; padding: 4px; }
 QToolButton:hover { background: %11; }
 QToolButton:pressed { background: %17; }
-QToolButton#NavButton { border-radius: 10px; padding: 8px; }
+QToolButton#NavButton { border-radius: 8px; padding: 6px; }
 QToolButton#NavButton:hover { background: %18; }
 QToolButton#NavButton:checked { background: %19; }
-QToolButton#TitleButton { border-radius: 8px; padding: 0px; }
+QToolButton#TitleButton { border-radius: 6px; padding: 0px; }
 QToolButton#TitleButton:hover { background: %11; }
+QToolButton#WinCtrlBtn { border-radius: 0px; padding: 0px; background: transparent; }
+QToolButton#WinCtrlBtn:hover { background: rgba(128,128,128,0.15); }
+QToolButton#WinCloseBtn { border-radius: 0px; padding: 0px; background: transparent; }
+QToolButton#WinCloseBtn:hover { background: #E81123; }
 QToolButton#CloseButton:hover { background: #E81123; }
+QToolButton#SessionPlus { background: %10; border: none; border-radius: 6px; padding: 0px; }
+QToolButton#SessionPlus:hover { background: %17; }
 
 QListView { background: transparent; border: none; outline: none; }
 QListView#SessionList::item { border: none; }
 QListView#MessageList { background: %6; }
-QScrollBar:vertical { background: transparent; width: 10px; margin: 2px 2px 2px 0; }
+QScrollBar:vertical { background: transparent; width: 8px; margin: 2px 2px 2px 0; }
 QScrollBar::handle:vertical { background: %20; min-height: 32px; border-radius: 4px; }
 QScrollBar::handle:vertical:hover { background: %14; }
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
 QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: none; }
-QScrollBar:horizontal { height: 10px; background: transparent; }
-QScrollBar::handle:horizontal { background: %20; border-radius: 4px; }
+QScrollBar:horizontal { height: 6px; background: transparent; }
+QScrollBar::handle:horizontal { background: %20; border-radius: 3px; }
 
-QMenu { background: %7; border: 1px solid %5; border-radius: 10px; padding: 6px; min-width: 120px; }
-QMenu::item { padding: 7px 18px; border-radius: 6px; }
-QMenu::item:selected { background: %11; }
-QMenu::separator { height: 1px; background: %5; margin: 4px 8px; }
+QMenu { background: %7; border: 1px solid %5; border-radius: 8px; padding: 6px; min-width: 164px; }
+QMenu::item { padding: 8px 18px; border-radius: 6px; color: %1; font-size: 13px; }
+QMenu::item:selected { background: %9; color: #FFFFFF; }
+QMenu::item:disabled { color: %14; background: transparent; }
+QMenu::separator { height: 1px; background: %5; margin: 5px 8px; }
+QMenu::indicator { width: 14px; height: 14px; margin-left: 8px; border: 1.5px solid %14; border-radius: 3px; background: transparent; }
+QMenu::indicator:checked { background: %9; border-color: %9; image: url("%23"); }
 
 QCheckBox { spacing: 8px; }
-QCheckBox::indicator { width: 16px; height: 16px; border: 1px solid %14; border-radius: 4px; background: transparent; }
-QCheckBox::indicator:checked { background: %9; border-color: %9; image: none; }
-QComboBox { background: %10; border: 1px solid %5; border-radius: 8px; padding: 7px 10px; }
+QCheckBox::indicator, QAbstractItemView::indicator { width: 16px; height: 16px; border: 1.5px solid %14; border-radius: 4px; background: transparent; }
+QCheckBox::indicator:hover, QAbstractItemView::indicator:hover { border-color: %9; }
+QCheckBox::indicator:checked, QAbstractItemView::indicator:checked { background: %9; border-color: %9; image: url("%23"); }
+QComboBox { background: %10; border: 1px solid %5; border-radius: 6px; padding: 6px 10px; }
 QComboBox::drop-down { border: none; width: 20px; }
 QComboBox QAbstractItemView { background: %7; border: 1px solid %5; selection-background-color: %11; }
 
@@ -166,7 +221,7 @@ QDialog { background: %4; }
 QToolTip { background: %7; color: %1; border: 1px solid %5; padding: 5px 8px; border-radius: 6px; }
 QProgressBar { background: %10; border: none; border-radius: 3px; height: 5px; text-align: center; }
 QProgressBar::chunk { background: %9; border-radius: 3px; }
-QLabel#PageTitle { font-size: 22px; font-weight: 600; }
+QLabel#PageTitle { font-size: 20px; font-weight: 500; }
 QLabel#SectionTitle { font-size: 15px; font-weight: 600; }
 QLabel#Hint { color: %21; font-size: 12px; }
 QLabel#Sub { color: %21; font-size: 12px; }
@@ -176,208 +231,280 @@ QLabel#Sub { color: %21; font-size: 12px; }
              t.accent.name(), t.searchBg.name(), t.hoverBg.name(), t.accentHover.name(),
              t.border.name(), t.muted.name(), t.danger.name(), t.accent.name(),
              t.selectedBg.name(), t.sidebarHover.name(), t.sidebarActive.name(), t.border.name(),
-             t.subText.name(), t.muted.name());
+             t.subText.name(), t.divider.name(), checkUrl);
+}
+
+void preparePopupMenu(QMenu* menu) {
+    if (!menu) return;
+    menu->setWindowFlags(menu->windowFlags() | Qt::FramelessWindowHint | Qt::NoDropShadowWindowHint);
+    menu->setAttribute(Qt::WA_TranslucentBackground, true);
+}
+
+QAction* addDangerMenuAction(QMenu* menu, const QString& text) {
+    if (!menu) return nullptr;
+    auto* wa = new QWidgetAction(menu);
+    auto* btn = new QPushButton(text, menu);
+    btn->setFlat(true);
+    btn->setCursor(Qt::PointingHandCursor);
+    const auto& t = ThemeManager::instance().theme();
+    btn->setStyleSheet(QStringLiteral(
+        "QPushButton { text-align: left; background: transparent; border: none; "
+        "border-radius: 6px; padding: 8px 18px; color: %1; font-size: 13px; font-weight: 400; }"
+        "QPushButton:hover { background: %1; color: #FFFFFF; }")
+                           .arg(t.danger.name()));
+    wa->setDefaultWidget(btn);
+    QObject::connect(btn, &QPushButton::clicked, menu, [wa, menu]() {
+        wa->trigger();
+        menu->close();
+    });
+    menu->addAction(wa);
+    return wa;
 }
 
 static void drawIconShape(QPainter& p, Icon icon, const QColor& c) {
-    QPen pen(c, 1.8, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
+    QPen pen(c, 1.55, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
     p.setPen(pen);
     p.setBrush(Qt::NoBrush);
     switch (icon) {
         case Icon::Chat: {
             QPainterPath path;
-            path.addRoundedRect(QRectF(3, 4, 18, 13), 4, 4);
+            path.moveTo(7.2, 4.2);
+            path.lineTo(16.8, 4.2);
+            path.quadTo(20.6, 4.2, 20.6, 8.0);
+            path.lineTo(20.6, 13.4);
+            path.quadTo(20.6, 17.2, 16.8, 17.2);
+            path.lineTo(11.4, 17.2);
+            path.lineTo(7.4, 20.3);
+            path.quadTo(6.6, 20.8, 6.7, 19.7);
+            path.lineTo(7.0, 17.2);
+            path.quadTo(3.4, 17.0, 3.4, 13.4);
+            path.lineTo(3.4, 8.0);
+            path.quadTo(3.4, 4.2, 7.2, 4.2);
+            path.closeSubpath();
             p.drawPath(path);
-            QPainterPath tail;
-            tail.moveTo(7.5, 17);
-            tail.lineTo(7.5, 21);
-            tail.lineTo(12.5, 17);
-            p.drawPath(tail);
             p.setBrush(c);
             p.setPen(Qt::NoPen);
-            for (int i = 0; i < 3; ++i) p.drawEllipse(QPointF(8.2 + i * 3.9, 10.5), 1.05, 1.05);
+            for (int i = 0; i < 3; ++i)
+                p.drawEllipse(QPointF(8.3 + i * 3.7, 10.7), 1.0, 1.0);
             break;
         }
         case Icon::Contacts: {
-            p.drawEllipse(QPointF(9.2, 8.6), 3.2, 3.2);
+            p.drawEllipse(QPointF(9.5, 8.0), 3.1, 3.1);
             QPainterPath body;
-            body.moveTo(3.2, 19.6);
-            body.cubicTo(3.2, 14.6, 15.2, 14.6, 15.2, 19.6);
+            body.moveTo(3.6, 19.5);
+            body.cubicTo(3.6, 14.8, 15.4, 14.8, 15.4, 19.5);
             p.drawPath(body);
-            p.drawArc(QRectF(14.2, 5.8, 5.6, 5.6), -70 * 16, 220 * 16);
+            p.drawEllipse(QPointF(16.4, 9.2), 2.3, 2.3);
             QPainterPath b2;
-            b2.moveTo(16.8, 14.4);
-            b2.cubicTo(20.4, 14.8, 21.4, 17.4, 21.4, 19.6);
+            b2.moveTo(15.2, 14.4);
+            b2.cubicTo(18.8, 14.4, 20.8, 16.5, 20.8, 19.5);
             p.drawPath(b2);
             break;
         }
         case Icon::Folder: {
             QPainterPath path;
-            path.moveTo(3, 7);
-            path.lineTo(9, 7);
-            path.lineTo(11, 9.2);
-            path.lineTo(21, 9.2);
-            path.lineTo(21, 19);
-            path.lineTo(3, 19);
+            path.moveTo(3.2, 6.8);
+            path.quadTo(3.2, 5.2, 4.8, 5.2);
+            path.lineTo(9.2, 5.2);
+            path.quadTo(10.1, 5.2, 10.7, 6.0);
+            path.lineTo(11.8, 7.5);
+            path.lineTo(19.2, 7.5);
+            path.quadTo(20.8, 7.5, 20.8, 9.1);
+            path.lineTo(20.8, 17.6);
+            path.quadTo(20.8, 19.2, 19.2, 19.2);
+            path.lineTo(4.8, 19.2);
+            path.quadTo(3.2, 19.2, 3.2, 17.6);
             path.closeSubpath();
             p.drawPath(path);
             break;
         }
         case Icon::Settings: {
-            p.drawEllipse(QPointF(12, 12), 3.1, 3.1);
-            for (int i = 0; i < 8; ++i) {
-                const double a = i * M_PI / 4.0;
-                p.drawLine(QPointF(12 + std::cos(a) * 5.6, 12 + std::sin(a) * 5.6),
-                           QPointF(12 + std::cos(a) * 8.4, 12 + std::sin(a) * 8.4));
+            p.drawEllipse(QPointF(12.0, 12.0), 2.9, 2.9);
+            QPainterPath gear;
+            const int teeth = 8;
+            const double rOut = 8.9;
+            const double rIn = 6.9;
+            const double step = (2.0 * M_PI) / teeth;
+            for (int i = 0; i < teeth; ++i) {
+                const double a0 = i * step - 0.19;
+                const double a1 = i * step + 0.19;
+                const double a2 = (i + 0.5) * step - 0.18;
+                const double a3 = (i + 0.5) * step + 0.18;
+                const QPointF p0(12 + std::cos(a0) * rOut, 12 + std::sin(a0) * rOut);
+                const QPointF p1(12 + std::cos(a1) * rOut, 12 + std::sin(a1) * rOut);
+                const QPointF p2(12 + std::cos(a2) * rIn, 12 + std::sin(a2) * rIn);
+                const QPointF p3(12 + std::cos(a3) * rIn, 12 + std::sin(a3) * rIn);
+                if (i == 0) gear.moveTo(p0);
+                else gear.lineTo(p0);
+                gear.lineTo(p1);
+                gear.lineTo(p2);
+                gear.lineTo(p3);
             }
+            gear.closeSubpath();
+            p.drawPath(gear);
             break;
         }
         case Icon::Search: {
-            p.drawEllipse(QPointF(10.6, 10.6), 6.1, 6.1);
-            p.drawLine(QPointF(15.2, 15.2), QPointF(20.6, 20.6));
+            p.drawEllipse(QPointF(10.6, 10.6), 5.9, 5.9);
+            p.drawLine(QPointF(15.0, 15.0), QPointF(19.8, 19.8));
             break;
         }
         case Icon::Plus:
-            p.drawLine(QPointF(12, 4.5), QPointF(12, 19.5));
-            p.drawLine(QPointF(4.5, 12), QPointF(19.5, 12));
+            p.drawLine(QPointF(12, 5.0), QPointF(12, 19.0));
+            p.drawLine(QPointF(5.0, 12), QPointF(19.0, 12));
             break;
         case Icon::Minus:
-            p.drawLine(QPointF(4.5, 12), QPointF(19.5, 12));
+            p.setPen(QPen(c, 1.35, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+            p.drawLine(QPointF(5.5, 12), QPointF(18.5, 12));
             break;
         case Icon::Close:
-            p.drawLine(QPointF(5.5, 5.5), QPointF(18.5, 18.5));
-            p.drawLine(QPointF(18.5, 5.5), QPointF(5.5, 18.5));
+            p.setPen(QPen(c, 1.35, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+            p.drawLine(QPointF(6.2, 6.2), QPointF(17.8, 17.8));
+            p.drawLine(QPointF(17.8, 6.2), QPointF(6.2, 17.8));
             break;
         case Icon::Maximize:
-            p.drawRect(QRectF(5.5, 5.5, 13, 13));
+            p.setPen(QPen(c, 1.35, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+            p.drawRoundedRect(QRectF(6.0, 6.0, 12.0, 12.0), 1.6, 1.6);
             break;
         case Icon::Restore:
-            p.drawRect(QRectF(5.5, 8.5, 10, 10));
-            p.drawLine(QPointF(8.5, 8.5), QPointF(8.5, 5.5));
-            p.drawLine(QPointF(8.5, 5.5), QPointF(18.5, 5.5));
-            p.drawLine(QPointF(18.5, 5.5), QPointF(18.5, 15.5));
-            p.drawLine(QPointF(15.5, 15.5), QPointF(18.5, 15.5));
+            p.setPen(QPen(c, 1.35, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+            p.drawRoundedRect(QRectF(5.6, 8.6, 9.6, 9.6), 1.4, 1.4);
+            p.drawLine(QPointF(8.6, 8.4), QPointF(8.6, 5.8));
+            p.drawLine(QPointF(8.6, 5.8), QPointF(18.2, 5.8));
+            p.drawLine(QPointF(18.2, 5.8), QPointF(18.2, 15.4));
+            p.drawLine(QPointF(15.4, 15.4), QPointF(18.2, 15.4));
             break;
         case Icon::Emoji: {
-            p.drawEllipse(QPointF(12, 12), 8.4, 8.4);
+            p.drawEllipse(QPointF(12, 12), 8.5, 8.5);
             p.setBrush(c);
             p.setPen(Qt::NoPen);
-            p.drawEllipse(QPointF(9.2, 9.8), 1.05, 1.05);
-            p.drawEllipse(QPointF(14.8, 9.8), 1.05, 1.05);
+            p.drawEllipse(QPointF(9.1, 9.8), 1.05, 1.05);
+            p.drawEllipse(QPointF(14.9, 9.8), 1.05, 1.05);
             p.setPen(pen);
             p.setBrush(Qt::NoBrush);
-            p.drawArc(QRectF(7.8, 9.8, 8.4, 7.2), 200 * 16, 140 * 16);
+            p.drawArc(QRectF(7.9, 9.9, 8.2, 7.0), 205 * 16, 130 * 16);
             break;
         }
         case Icon::Scissors: {
-            p.drawEllipse(QPointF(7, 18), 2.4, 2.4);
-            p.drawEllipse(QPointF(17, 18), 2.4, 2.4);
-            p.drawLine(QPointF(8.7, 15.9), QPointF(18.4, 4.6));
-            p.drawLine(QPointF(15.3, 15.9), QPointF(5.6, 4.6));
+            p.drawEllipse(QPointF(7.2, 17.6), 2.3, 2.3);
+            p.drawEllipse(QPointF(16.8, 17.6), 2.3, 2.3);
+            p.drawLine(QPointF(8.7, 15.6), QPointF(17.6, 4.8));
+            p.drawLine(QPointF(15.3, 15.6), QPointF(6.4, 4.8));
+            p.setBrush(c);
+            p.setPen(Qt::NoPen);
+            p.drawEllipse(QPointF(12.0, 11.6), 0.95, 0.95);
             break;
         }
         case Icon::FileSend: {
             QPainterPath path;
-            path.moveTo(5, 3.5);
-            path.lineTo(14, 3.5);
-            path.lineTo(19, 8.5);
-            path.lineTo(19, 20.5);
-            path.lineTo(5, 20.5);
+            path.moveTo(6.6, 3.6);
+            path.lineTo(14.0, 3.6);
+            path.lineTo(19.0, 8.6);
+            path.lineTo(19.0, 18.8);
+            path.quadTo(19.0, 20.4, 17.4, 20.4);
+            path.lineTo(6.6, 20.4);
+            path.quadTo(5.0, 20.4, 5.0, 18.8);
+            path.lineTo(5.0, 5.2);
+            path.quadTo(5.0, 3.6, 6.6, 3.6);
             path.closeSubpath();
             p.drawPath(path);
-            p.drawLine(QPointF(14, 3.5), QPointF(14, 8.5));
-            p.drawLine(QPointF(14, 8.5), QPointF(19, 8.5));
-            p.drawLine(QPointF(8, 14), QPointF(15, 14));
-            p.drawLine(QPointF(8, 17), QPointF(13, 17));
+            p.drawLine(QPointF(14.0, 3.6), QPointF(14.0, 8.6));
+            p.drawLine(QPointF(14.0, 8.6), QPointF(19.0, 8.6));
+            p.drawLine(QPointF(8.2, 13.8), QPointF(15.6, 13.8));
+            p.drawLine(QPointF(8.2, 16.9), QPointF(13.4, 16.9));
             break;
         }
         case Icon::More:
             p.setBrush(c);
             p.setPen(Qt::NoPen);
-            for (int i = 0; i < 3; ++i) p.drawEllipse(QPointF(6 + i * 6, 12), 1.6, 1.6);
+            for (int i = 0; i < 3; ++i) p.drawEllipse(QPointF(6.4 + i * 5.6, 12), 1.45, 1.45);
             break;
         case Icon::Back:
-            p.drawLine(QPointF(14.5, 5), QPointF(7.5, 12));
-            p.drawLine(QPointF(7.5, 12), QPointF(14.5, 19));
+            p.drawLine(QPointF(14.5, 5.2), QPointF(7.8, 12));
+            p.drawLine(QPointF(7.8, 12), QPointF(14.5, 18.8));
             break;
         case Icon::Send: {
             QPainterPath path;
-            path.moveTo(3.5, 12);
-            path.lineTo(20.5, 4);
-            path.lineTo(14.5, 20);
-            path.lineTo(11.2, 13.2);
+            path.moveTo(3.8, 11.6);
+            path.lineTo(20.2, 4.2);
+            path.lineTo(14.6, 19.8);
+            path.lineTo(11.3, 13.1);
             path.closeSubpath();
             p.drawPath(path);
-            p.drawLine(QPointF(11.2, 13.2), QPointF(20.5, 4));
+            p.drawLine(QPointF(11.3, 13.1), QPointF(20.2, 4.2));
             break;
         }
         case Icon::Image: {
-            p.drawRoundedRect(QRectF(3.5, 4.5, 17, 15), 2.5, 2.5);
+            p.drawRoundedRect(QRectF(3.6, 4.6, 16.8, 14.8), 2.8, 2.8);
             p.setBrush(c);
             p.setPen(Qt::NoPen);
-            p.drawEllipse(QPointF(8.4, 9.2), 1.5, 1.5);
+            p.drawEllipse(QPointF(8.6, 9.2), 1.35, 1.35);
             p.setPen(pen);
             p.setBrush(Qt::NoBrush);
             QPainterPath path;
-            path.moveTo(5, 18);
-            path.lineTo(10, 12.5);
-            path.lineTo(13.5, 16);
-            path.lineTo(16.5, 13);
-            path.lineTo(19.5, 17);
+            path.moveTo(5.2, 17.6);
+            path.lineTo(10.0, 12.6);
+            path.lineTo(13.4, 15.8);
+            path.lineTo(16.2, 13.0);
+            path.lineTo(18.9, 16.8);
             p.drawPath(path);
             break;
         }
         case Icon::File: {
             QPainterPath path;
-            path.moveTo(6, 3.5);
-            path.lineTo(14.5, 3.5);
-            path.lineTo(19, 8);
-            path.lineTo(19, 20.5);
-            path.lineTo(6, 20.5);
+            path.moveTo(7.0, 3.6);
+            path.lineTo(14.2, 3.6);
+            path.lineTo(18.8, 8.2);
+            path.lineTo(18.8, 18.8);
+            path.quadTo(18.8, 20.4, 17.2, 20.4);
+            path.lineTo(7.0, 20.4);
+            path.quadTo(5.4, 20.4, 5.4, 18.8);
+            path.lineTo(5.4, 5.2);
+            path.quadTo(5.4, 3.6, 7.0, 3.6);
             path.closeSubpath();
             p.drawPath(path);
-            p.drawLine(QPointF(14.5, 3.5), QPointF(14.5, 8));
-            p.drawLine(QPointF(14.5, 8), QPointF(19, 8));
+            p.drawLine(QPointF(14.2, 3.6), QPointF(14.2, 8.2));
+            p.drawLine(QPointF(14.2, 8.2), QPointF(18.8, 8.2));
             break;
         }
         case Icon::Download:
-            p.drawLine(QPointF(12, 4), QPointF(12, 15));
-            p.drawLine(QPointF(7.5, 10.8), QPointF(12, 15.3));
-            p.drawLine(QPointF(16.5, 10.8), QPointF(12, 15.3));
-            p.drawLine(QPointF(4.5, 19.5), QPointF(19.5, 19.5));
+            p.drawLine(QPointF(12, 4.2), QPointF(12, 15.0));
+            p.drawLine(QPointF(7.6, 10.8), QPointF(12, 15.2));
+            p.drawLine(QPointF(16.4, 10.8), QPointF(12, 15.2));
+            p.drawLine(QPointF(4.8, 19.4), QPointF(19.2, 19.4));
             break;
         case Icon::Pause:
             p.setBrush(c);
             p.setPen(Qt::NoPen);
-            p.drawRoundedRect(QRectF(7, 5, 3.2, 14), 1.2, 1.2);
-            p.drawRoundedRect(QRectF(13.8, 5, 3.2, 14), 1.2, 1.2);
+            p.drawRoundedRect(QRectF(7.2, 5.2, 3.1, 13.6), 1.3, 1.3);
+            p.drawRoundedRect(QRectF(13.7, 5.2, 3.1, 13.6), 1.3, 1.3);
             break;
         case Icon::Play: {
             QPainterPath path;
-            path.moveTo(7.5, 4.5);
-            path.lineTo(19, 12);
-            path.lineTo(7.5, 19.5);
+            path.moveTo(7.8, 4.8);
+            path.lineTo(18.8, 12.0);
+            path.lineTo(7.8, 19.2);
             path.closeSubpath();
             p.drawPath(path);
             break;
         }
         case Icon::Retry: {
-            p.drawArc(QRectF(4.5, 4.5, 15, 15), 40 * 16, 280 * 16);
+            p.drawArc(QRectF(4.6, 4.6, 14.8, 14.8), 40 * 16, 280 * 16);
             QPainterPath path;
-            path.moveTo(18.5, 4);
-            path.lineTo(19.5, 9.6);
-            path.lineTo(14, 9);
+            path.moveTo(18.4, 4.2);
+            path.lineTo(19.4, 9.6);
+            path.lineTo(14.0, 9.0);
             p.drawPath(path);
             break;
         }
         case Icon::Trash:
-            p.drawLine(QPointF(4, 6.5), QPointF(20, 6.5));
-            p.drawLine(QPointF(9, 6.5), QPointF(9, 4.2));
-            p.drawLine(QPointF(9, 4.2), QPointF(15, 4.2));
-            p.drawLine(QPointF(15, 4.2), QPointF(15, 6.5));
-            p.drawRoundedRect(QRectF(6, 6.5, 12, 14), 1.5, 1.5);
-            p.drawLine(QPointF(10, 10), QPointF(10, 17));
-            p.drawLine(QPointF(14, 10), QPointF(14, 17));
+            p.drawLine(QPointF(4.4, 6.6), QPointF(19.6, 6.6));
+            p.drawLine(QPointF(9.2, 6.6), QPointF(9.2, 4.4));
+            p.drawLine(QPointF(9.2, 4.4), QPointF(14.8, 4.4));
+            p.drawLine(QPointF(14.8, 4.4), QPointF(14.8, 6.6));
+            p.drawRoundedRect(QRectF(6.2, 6.6, 11.6, 13.6), 2.0, 2.0);
+            p.drawLine(QPointF(10.0, 10.2), QPointF(10.0, 16.8));
+            p.drawLine(QPointF(14.0, 10.2), QPointF(14.0, 16.8));
             break;
         case Icon::Reply: {
             QPainterPath path;
@@ -393,16 +520,16 @@ static void drawIconShape(QPainter& p, Icon icon, const QColor& c) {
         }
         case Icon::Pin: {
             QPainterPath path;
-            path.moveTo(9, 3.5);
-            path.lineTo(15, 3.5);
-            path.lineTo(14.2, 9);
-            path.lineTo(18, 13);
-            path.lineTo(13, 13);
-            path.lineTo(13, 20.5);
-            path.lineTo(11, 20.5);
-            path.lineTo(11, 13);
-            path.lineTo(6, 13);
-            path.lineTo(9.8, 9);
+            path.moveTo(9, 3.8);
+            path.lineTo(15, 3.8);
+            path.lineTo(14.2, 9.2);
+            path.lineTo(17.8, 13.0);
+            path.lineTo(13, 13.0);
+            path.lineTo(13, 20.2);
+            path.lineTo(11, 20.2);
+            path.lineTo(11, 13.0);
+            path.lineTo(6.2, 13.0);
+            path.lineTo(9.8, 9.2);
             path.closeSubpath();
             p.drawPath(path);
             break;
@@ -422,37 +549,37 @@ static void drawIconShape(QPainter& p, Icon icon, const QColor& c) {
             break;
         }
         case Icon::Check:
-            p.drawLine(QPointF(4.5, 12.5), QPointF(9.5, 17.5));
-            p.drawLine(QPointF(9.5, 17.5), QPointF(19.5, 6.5));
+            p.drawLine(QPointF(4.8, 12.4), QPointF(9.6, 17.2));
+            p.drawLine(QPointF(9.6, 17.2), QPointF(19.2, 6.8));
             break;
         case Icon::Shield: {
             QPainterPath path;
-            path.moveTo(12, 3);
-            path.cubicTo(15, 4.6, 18, 5.4, 20, 5.6);
-            path.lineTo(20, 11.5);
-            path.cubicTo(20, 16.4, 16.5, 19.8, 12, 21.5);
-            path.cubicTo(7.5, 19.8, 4, 16.4, 4, 11.5);
-            path.lineTo(4, 5.6);
-            path.cubicTo(6, 5.4, 9, 4.6, 12, 3);
+            path.moveTo(12, 3.2);
+            path.cubicTo(15, 4.8, 18, 5.5, 19.8, 5.8);
+            path.lineTo(19.8, 11.5);
+            path.cubicTo(19.8, 16.4, 16.5, 19.6, 12, 21.2);
+            path.cubicTo(7.5, 19.6, 4.2, 16.4, 4.2, 11.5);
+            path.lineTo(4.2, 5.8);
+            path.cubicTo(6, 5.5, 9, 4.8, 12, 3.2);
             path.closeSubpath();
             p.drawPath(path);
             break;
         }
         case Icon::Camera: {
-            p.drawRoundedRect(QRectF(3.5, 7, 17, 12.5), 2.2, 2.2);
-            p.drawEllipse(QPointF(12, 13.2), 3.6, 3.6);
-            p.drawLine(QPointF(8.5, 7), QPointF(9.8, 4.5));
-            p.drawLine(QPointF(9.8, 4.5), QPointF(14.2, 4.5));
-            p.drawLine(QPointF(14.2, 4.5), QPointF(15.5, 7));
+            p.drawRoundedRect(QRectF(3.6, 7, 16.8, 12.4), 2.5, 2.5);
+            p.drawEllipse(QPointF(12, 13.2), 3.4, 3.4);
+            p.drawLine(QPointF(8.6, 7), QPointF(9.8, 4.6));
+            p.drawLine(QPointF(9.8, 4.6), QPointF(14.2, 4.6));
+            p.drawLine(QPointF(14.2, 4.6), QPointF(15.4, 7));
             break;
         }
         case Icon::Video: {
-            p.drawRoundedRect(QRectF(3, 6, 12.5, 12), 2, 2);
+            p.drawRoundedRect(QRectF(3.2, 6.2, 12.4, 11.6), 2.4, 2.4);
             QPainterPath path;
-            path.moveTo(15.5, 10);
-            path.lineTo(21, 7);
-            path.lineTo(21, 17);
-            path.lineTo(15.5, 14);
+            path.moveTo(15.6, 10);
+            path.lineTo(20.8, 7.2);
+            path.lineTo(20.8, 16.8);
+            path.lineTo(15.6, 14);
             path.closeSubpath();
             p.drawPath(path);
             break;
@@ -478,7 +605,7 @@ static void drawIconShape(QPainter& p, Icon icon, const QColor& c) {
             p.drawArc(QRectF(7, 7, 10, 10), 45 * 16, 90 * 16);
             p.setBrush(c);
             p.setPen(Qt::NoPen);
-            p.drawEllipse(QPointF(12, 17), 1.4, 1.4);
+            p.drawEllipse(QPointF(12, 17), 1.35, 1.35);
             break;
         }
         case Icon::WifiOff: {
@@ -486,22 +613,22 @@ static void drawIconShape(QPainter& p, Icon icon, const QColor& c) {
             p.drawArc(QRectF(7, 7, 10, 10), 45 * 16, 90 * 16);
             p.setBrush(c);
             p.setPen(Qt::NoPen);
-            p.drawEllipse(QPointF(12, 17), 1.4, 1.4);
-            p.setPen(QPen(c, 1.8, Qt::SolidLine, Qt::RoundCap));
+            p.drawEllipse(QPointF(12, 17), 1.35, 1.35);
+            p.setPen(pen);
             p.drawLine(QPointF(4, 4), QPointF(20, 20));
             break;
         }
         case Icon::ArrowDown:
-            p.drawLine(QPointF(12, 4), QPointF(12, 19));
-            p.drawLine(QPointF(6, 13), QPointF(12, 19));
-            p.drawLine(QPointF(18, 13), QPointF(12, 19));
+            p.drawLine(QPointF(12, 4.4), QPointF(12, 18.6));
+            p.drawLine(QPointF(6.4, 13.2), QPointF(12, 18.8));
+            p.drawLine(QPointF(17.6, 13.2), QPointF(12, 18.8));
             break;
         case Icon::Edit:
-            p.drawLine(QPointF(4, 20), QPointF(5.2, 15.2));
-            p.drawLine(QPointF(5.2, 15.2), QPointF(16, 4.4));
-            p.drawLine(QPointF(16, 4.4), QPointF(19.6, 8));
-            p.drawLine(QPointF(19.6, 8), QPointF(8.8, 18.8));
-            p.drawLine(QPointF(8.8, 18.8), QPointF(4, 20));
+            p.drawLine(QPointF(4.4, 19.6), QPointF(5.6, 15.0));
+            p.drawLine(QPointF(5.6, 15.0), QPointF(16.0, 4.6));
+            p.drawLine(QPointF(16.0, 4.6), QPointF(19.4, 8.0));
+            p.drawLine(QPointF(19.4, 8.0), QPointF(9.0, 18.4));
+            p.drawLine(QPointF(9.0, 18.4), QPointF(4.4, 19.6));
             break;
         case Icon::Bell: {
             QPainterPath path;
@@ -548,19 +675,19 @@ static void drawIconShape(QPainter& p, Icon icon, const QColor& c) {
             p.drawEllipse(QPointF(12, 12), 8.4, 8.4);
             p.setBrush(c);
             p.setPen(Qt::NoPen);
-            p.drawEllipse(QPointF(12, 8), 1.1, 1.1);
+            p.drawEllipse(QPointF(12, 8), 1.05, 1.05);
             p.setPen(pen);
             p.drawLine(QPointF(12, 11), QPointF(12, 17));
             break;
         }
         case Icon::Copy:
-            p.drawRoundedRect(QRectF(8, 8, 11, 12), 2, 2);
-            p.drawLine(QPointF(8, 16), QPointF(5.5, 16));
-            p.drawLine(QPointF(5.5, 16), QPointF(5.5, 4.5));
-            p.drawLine(QPointF(5.5, 4.5), QPointF(15, 4.5));
-            p.drawLine(QPointF(15, 4.5), QPointF(15, 7));
+            p.drawRoundedRect(QRectF(8.2, 8.2, 10.6, 11.6), 2.0, 2.0);
+            p.drawLine(QPointF(8.2, 15.8), QPointF(5.5, 15.8));
+            p.drawLine(QPointF(5.5, 15.8), QPointF(5.5, 4.8));
+            p.drawLine(QPointF(5.5, 4.8), QPointF(15, 4.8));
+            p.drawLine(QPointF(15, 4.8), QPointF(15, 7.2));
             break;
-        case Icon::Eye:
+        case Icon::Eye: {
             QPainterPath path;
             path.moveTo(3, 12);
             path.cubicTo(6, 6.5, 18, 6.5, 21, 12);
@@ -568,11 +695,13 @@ static void drawIconShape(QPainter& p, Icon icon, const QColor& c) {
             p.drawPath(path);
             p.drawEllipse(QPointF(12, 12), 2.8, 2.8);
             break;
+        }
     }
 }
 
 QPixmap iconPixmap(Icon icon, const QColor& color, int size, qreal dpr) {
-    QPixmap pm(QSize(size, size) * dpr);
+    const int pw = qRound(size * dpr);
+    QPixmap pm(pw, pw);
     pm.setDevicePixelRatio(dpr);
     pm.fill(Qt::transparent);
     QPainter p(&pm);
@@ -583,7 +712,157 @@ QPixmap iconPixmap(Icon icon, const QColor& color, int size, qreal dpr) {
 }
 
 QIcon makeIcon(Icon icon, const QColor& color, int size) {
-    return QIcon(iconPixmap(icon, color, size));
+    QIcon out;
+    out.addPixmap(iconPixmap(icon, color, size, 1.0));
+    out.addPixmap(iconPixmap(icon, color, size, 1.5));
+    out.addPixmap(iconPixmap(icon, color, size, 2.0));
+    out.addPixmap(iconPixmap(icon, color, size, 3.0));
+    return out;
+}
+
+QPixmap appLogoPixmap(int size, qreal dpr) {
+    const int pw = qRound(size * dpr);
+    QPixmap pm(pw, pw);
+    pm.setDevicePixelRatio(dpr);
+    pm.fill(Qt::transparent);
+    QPainter p(&pm);
+    p.setRenderHint(QPainter::Antialiasing, true);
+    p.scale(size / 64.0, size / 64.0);
+
+    QLinearGradient bgGrad(4, 4, 60, 60);
+    bgGrad.setColorAt(0.0, QColor("#16DC72"));
+    bgGrad.setColorAt(0.55, QColor("#07C160"));
+    bgGrad.setColorAt(1.0, QColor("#059B4C"));
+    QPainterPath squircle;
+    squircle.addRoundedRect(QRectF(2, 2, 60, 60), 14.5, 14.5);
+    p.setPen(Qt::NoPen);
+    p.setBrush(bgGrad);
+    p.drawPath(squircle);
+
+    // Back-right mint bubble
+    QPainterPath b2;
+    b2.addEllipse(QPointF(40.5, 36.0), 12.8, 10.8);
+    QPainterPath t2;
+    t2.moveTo(45.5, 44.5);
+    t2.lineTo(50.5, 48.2);
+    t2.lineTo(41.2, 46.2);
+    t2.closeSubpath();
+    b2.addPath(t2);
+    p.setBrush(QColor(220, 250, 232, 245));
+    p.drawPath(b2);
+    p.setBrush(QColor("#07B65A"));
+    p.drawEllipse(QPointF(36.2, 35.0), 1.55, 1.55);
+    p.drawEllipse(QPointF(44.4, 35.0), 1.55, 1.55);
+
+    // Subtle soft shadow under front-left bubble
+    p.setBrush(QColor(0, 60, 25, 38));
+    p.drawEllipse(QPointF(25.0, 27.8), 15.8, 13.0);
+
+    // Front-left white bubble
+    QPainterPath b1;
+    b1.addEllipse(QPointF(25.0, 26.5), 15.6, 12.8);
+    QPainterPath t1;
+    t1.moveTo(17.5, 36.8);
+    t1.lineTo(12.2, 42.2);
+    t1.lineTo(23.2, 38.6);
+    t1.closeSubpath();
+    b1.addPath(t1);
+    p.setBrush(Qt::white);
+    p.drawPath(b1);
+    p.setBrush(QColor("#07B95C"));
+    p.drawEllipse(QPointF(19.6, 25.0), 1.85, 1.85);
+    p.drawEllipse(QPointF(30.0, 25.0), 1.85, 1.85);
+    return pm;
+}
+
+QIcon appLogoIcon() {
+    static QIcon cached;
+    if (cached.isNull()) {
+        for (int sz : {16, 24, 32, 48, 64, 128}) {
+            cached.addPixmap(appLogoPixmap(sz, 1.0));
+            cached.addPixmap(appLogoPixmap(sz, 2.0));
+        }
+    }
+    return cached;
+}
+
+bool isImageFilePath(const QString& path) {
+    const QString suffix = QFileInfo(path).suffix().toLower();
+    return QStringList{QStringLiteral("png"), QStringLiteral("jpg"), QStringLiteral("jpeg"),
+                       QStringLiteral("gif"), QStringLiteral("webp"), QStringLiteral("bmp")}
+        .contains(suffix);
+}
+
+QPixmap renderFileBadge(const QString& fileName, int w, int h) {
+    const qreal dpr = 2.0;
+    QPixmap pm(qRound(w * dpr), qRound(h * dpr));
+    pm.setDevicePixelRatio(dpr);
+    pm.fill(Qt::transparent);
+    QPainter p(&pm);
+    p.setRenderHint(QPainter::Antialiasing, true);
+
+    const QString ext = QFileInfo(fileName).suffix().toUpper();
+    QColor fill("#64748B");
+    if (ext == QStringLiteral("PDF")) {
+        fill = QColor("#E5484D");
+    } else if (ext == QStringLiteral("DOC") || ext == QStringLiteral("DOCX") ||
+               ext == QStringLiteral("RTF")) {
+        fill = QColor("#3B82F6");
+    } else if (ext == QStringLiteral("XLS") || ext == QStringLiteral("XLSX") ||
+               ext == QStringLiteral("CSV")) {
+        fill = QColor("#10B981");
+    } else if (ext == QStringLiteral("PPT") || ext == QStringLiteral("PPTX")) {
+        fill = QColor("#F97316");
+    } else if (ext == QStringLiteral("ZIP") || ext == QStringLiteral("RAR") ||
+               ext == QStringLiteral("7Z") || ext == QStringLiteral("TAR") ||
+               ext == QStringLiteral("GZ")) {
+        fill = QColor("#D97706");
+    } else if (ext == QStringLiteral("MP4") || ext == QStringLiteral("MOV") ||
+               ext == QStringLiteral("MKV") || ext == QStringLiteral("AVI")) {
+        fill = QColor("#8B5CF6");
+    } else if (ext == QStringLiteral("MP3") || ext == QStringLiteral("WAV") ||
+               ext == QStringLiteral("FLAC")) {
+        fill = QColor("#EC4899");
+    } else if (ext == QStringLiteral("EXE") || ext == QStringLiteral("MSI")) {
+        fill = QColor("#5B6B82");
+    }
+
+    const qreal fold = qMin(w, h) * 0.28;
+    QPainterPath doc;
+    doc.moveTo(4, 1);
+    doc.lineTo(w - fold - 1, 1);
+    doc.lineTo(w - 1, fold + 1);
+    doc.lineTo(w - 1, h - 4);
+    doc.quadTo(w - 1, h - 1, w - 4, h - 1);
+    doc.lineTo(4, h - 1);
+    doc.quadTo(1, h - 1, 1, h - 4);
+    doc.lineTo(1, 4);
+    doc.quadTo(1, 1, 4, 1);
+    doc.closeSubpath();
+
+    QLinearGradient fg(0, 1, 0, h - 1);
+    fg.setColorAt(0.0, fill.lighter(110));
+    fg.setColorAt(1.0, fill.darker(108));
+    p.setPen(Qt::NoPen);
+    p.setBrush(fg);
+    p.drawPath(doc);
+
+    QPainterPath corner;
+    corner.moveTo(w - fold - 1, 1);
+    corner.lineTo(w - fold - 1, fold + 1);
+    corner.lineTo(w - 1, fold + 1);
+    corner.closeSubpath();
+    p.setBrush(QColor(255, 255, 255, 85));
+    p.drawPath(corner);
+
+    const QString label = ext.isEmpty() ? QStringLiteral("FILE") : ext.left(4);
+    QFont f = p.font();
+    f.setPixelSize(label.size() >= 4 ? qMax(8, w / 4) : qMax(9, w / 3 - 2));
+    f.setWeight(QFont::Bold);
+    p.setFont(f);
+    p.setPen(Qt::white);
+    p.drawText(QRectF(2, h * 0.42, w - 4, h * 0.50), Qt::AlignCenter, label);
+    return pm;
 }
 
 QColor colorForId(const QString& id) {
@@ -614,7 +893,7 @@ static void paintAvatarPixmap(QPainter& p, const QRectF& r, const QString& id,
     g.setColorAt(0, base.lighter(118));
     g.setColorAt(1, base.darker(112));
     QPainterPath path;
-    path.addRoundedRect(r, r.width() * 0.18, r.width() * 0.18);
+    path.addRoundedRect(r, r.width() * 0.15, r.width() * 0.15);
     p.fillPath(path, g);
     p.setPen(QColor(255, 255, 255, 235));
     p.setBrush(Qt::NoBrush);
@@ -640,7 +919,7 @@ QPixmap renderGroupAvatar(const QStringList& memberIds, int size) {
     QPainter p(&pm);
     p.setRenderHint(QPainter::Antialiasing, true);
     QPainterPath bg;
-    bg.addRoundedRect(QRectF(0, 0, size, size), size * 0.18, size * 0.18);
+    bg.addRoundedRect(QRectF(0, 0, size, size), size * 0.15, size * 0.15);
     p.fillPath(bg, QColor(0, 0, 0, 26));
     QStringList ids = memberIds;
     if (ids.isEmpty()) ids << QStringLiteral("group");
@@ -648,7 +927,7 @@ QPixmap renderGroupAvatar(const QStringList& memberIds, int size) {
     if (n == 1) {
         p.save();
         QPainterPath clip;
-        clip.addRoundedRect(QRectF(0, 0, size, size), size * 0.18, size * 0.18);
+        clip.addRoundedRect(QRectF(0, 0, size, size), size * 0.15, size * 0.15);
         p.setClipPath(clip);
         p.drawPixmap(0, 0, renderAvatar(ids[0], ids[0], size));
         p.restore();
@@ -656,8 +935,6 @@ QPixmap renderGroupAvatar(const QStringList& memberIds, int size) {
     }
     p.setClipPath(bg);
     const qreal gap = size * 0.035;
-    // Each member tile is filled "cover"-style: scale proportionally and crop
-    // the centre. Never squash a square avatar into a portrait/landscape slot.
     auto drawCover = [&](const QRectF& dst, const QString& id) {
         const int edge = qMax(1, qCeil(qMax(dst.width(), dst.height())));
         const QPixmap src = renderAvatar(id, id, edge);
@@ -727,7 +1004,7 @@ void AvatarWidget::paintEvent(QPaintEvent*) {
     p.setRenderHint(QPainter::Antialiasing, true);
     if (!image_.isNull()) {
         QPainterPath path;
-        path.addRoundedRect(rect(), size_ * 0.18, size_ * 0.18);
+        path.addRoundedRect(rect(), size_ * 0.15, size_ * 0.15);
         p.setClipPath(path);
         p.drawPixmap(rect(), image_.scaled(size_, size_, Qt::KeepAspectRatioByExpanding,
                                           Qt::SmoothTransformation));
@@ -779,18 +1056,18 @@ QSize ElidedLabel::sizeHint() const {
 }
 
 UnreadBadge::UnreadBadge(QWidget* parent) : QWidget(parent) {
-    setFixedHeight(18);
+    setFixedHeight(17);
     hide();
 }
 
 void UnreadBadge::setCount(int count) {
     count_ = count;
     setVisible(count_ > 0);
-    setFixedWidth(count_ > 99 ? 26 : (count_ > 9 ? 22 : 18));
+    setFixedWidth(count_ > 99 ? 26 : (count_ > 9 ? 21 : 17));
     update();
 }
 
-QSize UnreadBadge::sizeHint() const { return QSize(count_ > 9 ? 22 : 18, 18); }
+QSize UnreadBadge::sizeHint() const { return QSize(count_ > 9 ? 21 : 17, 17); }
 
 void UnreadBadge::paintEvent(QPaintEvent*) {
     QPainter p(this);

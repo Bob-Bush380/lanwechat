@@ -4,12 +4,13 @@
 #include "ui_common.hpp"
 
 #include <algorithm>
+#include <QAbstractButton>
 #include <QAction>
 #include <QApplication>
+#include <QButtonGroup>
 #include <QCheckBox>
 #include <QClipboard>
 #include <QCloseEvent>
-#include <QComboBox>
 #include <QCursor>
 #include <QDateTime>
 #include <QDesktopServices>
@@ -79,16 +80,17 @@ class NavBar : public QWidget {
 public:
     explicit NavBar(QWidget* parent = nullptr) : QWidget(parent) {
         setObjectName(QStringLiteral("NavBar"));
-        setFixedWidth(60);
+        setProperty("dragWindow", true);
+        setFixedWidth(56);
         auto* lay = new QVBoxLayout(this);
-        lay->setContentsMargins(8, 12, 8, 10);
-        lay->setSpacing(6);
+        lay->setContentsMargins(6, 18, 6, 10);
+        lay->setSpacing(8);
 
         avatar_ = new AvatarWidget(this);
-        avatar_->setSize(38);
+        avatar_->setSize(36);
         avatar_->setClickable(true);
         auto* avWrap = new QHBoxLayout();
-        avWrap->setContentsMargins(0, 0, 0, 8);
+        avWrap->setContentsMargins(0, 0, 0, 6);
         avWrap->addWidget(avatar_, 0, Qt::AlignHCenter);
         lay->addLayout(avWrap);
         QObject::connect(avatar_, &AvatarWidget::clicked, this, [this]() {
@@ -97,14 +99,14 @@ public:
 
         addButton(lay, Icon::Chat, QStringLiteral("聊天"), 0);
         addButton(lay, Icon::Contacts, QStringLiteral("通讯录"), 1);
-        addButton(lay, Icon::Folder, QStringLiteral("文件"), 2);
+        addButton(lay, Icon::Folder, QStringLiteral("聊天文件"), 2);
         lay->addStretch(1);
         addButton(lay, Icon::Settings, QStringLiteral("设置"), 3);
 
         dot_ = new QLabel(QStringLiteral("●"), this);
         dot_->setAlignment(Qt::AlignCenter);
-        dot_->setFixedHeight(18);
-        dot_->setStyleSheet(QStringLiteral("color:#7A7A7A; font-size:11px;"));
+        dot_->setFixedHeight(16);
+        dot_->setStyleSheet(QStringLiteral("color:#8E8E93; font-size:10px;"));
         dot_->setToolTip(QStringLiteral("未连接"));
         lay->addWidget(dot_, 0, Qt::AlignHCenter);
     }
@@ -116,8 +118,9 @@ public:
     void setUnread(int count) { items_[0].badge->setCount(count); }
 
     void setConnected(bool ok) {
-        dot_->setStyleSheet(ok ? QStringLiteral("color:#07C160; font-size:11px;")
-                               : QStringLiteral("color:#7A7A7A; font-size:11px;"));
+        connected_ = ok;
+        dot_->setStyleSheet(ok ? QStringLiteral("color:#07C160; font-size:10px;")
+                               : QStringLiteral("color:#8E8E93; font-size:10px;"));
         dot_->setToolTip(ok ? QStringLiteral("已连接") : QStringLiteral("未连接"));
     }
 
@@ -145,13 +148,13 @@ private:
         btn->setObjectName(QStringLiteral("NavButton"));
         btn->setCheckable(true);
         btn->setAutoExclusive(true);
-        btn->setFixedSize(44, 44);
-        btn->setIconSize(QSize(24, 24));
+        btn->setFixedSize(40, 40);
+        btn->setIconSize(QSize(22, 22));
         btn->setToolTip(tip);
         btn->setAccessibleName(tip);
         btn->setCursor(Qt::PointingHandCursor);
         auto* badge = new UnreadBadge(btn);
-        badge->move(24, 3);
+        badge->move(22, 2);
         badge->raise();
         lay->addWidget(btn, 0, Qt::AlignHCenter);
         items_.push_back({btn, icon, badge});
@@ -168,9 +171,9 @@ private:
 
     void updateIcon(Item& it) {
         const auto& t = ThemeManager::instance().theme();
-        const QColor c = it.btn->isChecked() ? QColor("#FFFFFF") : QColor("#A9A9A9");
-        it.btn->setIcon(makeIcon(it.icon, c, 24));
-        if (it.btn->isChecked()) it.btn->setStyleSheet(QString());
+        const QColor inactive = t.dark ? QColor("#8E8E93") : QColor("#5B5B5B");
+        const QColor c = it.btn->isChecked() ? t.accent : inactive;
+        it.btn->setIcon(makeIcon(it.icon, c, 22));
     }
 
     QVector<Item> items_;
@@ -191,36 +194,84 @@ public:
         auto* lay = new QVBoxLayout(panel_);
         lay->setContentsMargins(18, 16, 18, 14);
         lay->setSpacing(10);
+
+        auto* topRow = new QHBoxLayout();
         auto* title = new QLabel(QStringLiteral("搜索"), panel_);
-        title->setStyleSheet(QStringLiteral("font-size:18px; font-weight:600;"));
-        lay->addWidget(title);
+        title->setStyleSheet(QStringLiteral("font-size:17px; font-weight:600;"));
+        topRow->addWidget(title);
+        topRow->addStretch(1);
+        auto* closeBtn = new QToolButton(panel_);
+        closeBtn->setIcon(makeIcon(Icon::Close, ThemeManager::instance().theme().subText, 13));
+        closeBtn->setFixedSize(26, 26);
+        connect(closeBtn, &QToolButton::clicked, this, &QWidget::hide);
+        topRow->addWidget(closeBtn);
+        lay->addLayout(topRow);
+
         edit_ = new QLineEdit(panel_);
         edit_->setObjectName(QStringLiteral("SearchBox"));
-        edit_->setPlaceholderText(QStringLiteral("搜索联系人、群聊、聊天记录"));
-        edit_->setMinimumHeight(38);
+        edit_->setPlaceholderText(QStringLiteral("搜索联系人、群聊、聊天记录、文件"));
+        edit_->setClearButtonEnabled(true);
+        edit_->setMinimumHeight(36);
+        edit_->addAction(makeIcon(Icon::Search, ThemeManager::instance().theme().muted, 15),
+                         QLineEdit::LeadingPosition);
         lay->addWidget(edit_);
+
+        auto* tabsRow = new QHBoxLayout();
+        tabsRow->setSpacing(6);
+        auto makeTab = [this](const QString& label, const QString& key) {
+            auto* b = new QPushButton(label, panel_);
+            b->setObjectName(QStringLiteral("FilterTab"));
+            b->setCheckable(true);
+            b->setCursor(Qt::PointingHandCursor);
+            connect(b, &QPushButton::clicked, this, [this, key]() {
+                category_ = key;
+                for (auto it = tabs_.begin(); it != tabs_.end(); ++it)
+                    it.value()->setChecked(it.key() == category_);
+                rebuildView();
+            });
+            tabs_.insert(key, b);
+            return b;
+        };
+        tabsRow->addWidget(makeTab(QStringLiteral("全部"), QStringLiteral("all")));
+        tabsRow->addWidget(makeTab(QStringLiteral("联系人"), QStringLiteral("contacts")));
+        tabsRow->addWidget(makeTab(QStringLiteral("群聊"), QStringLiteral("groups")));
+        tabsRow->addWidget(makeTab(QStringLiteral("聊天记录"), QStringLiteral("messages")));
+        tabsRow->addWidget(makeTab(QStringLiteral("文件"), QStringLiteral("files")));
+        tabsRow->addStretch(1);
+        tabs_[QStringLiteral("all")]->setChecked(true);
+        lay->addLayout(tabsRow);
+
         list_ = new QListWidget(panel_);
         list_->setStyleSheet(QStringLiteral(
             "QListWidget { background: transparent; border: none; }"
             "QListWidget::item { padding: 6px 8px; border-radius: 6px; }"
             "QListWidget::item:selected { background: rgba(7,193,96,0.14); }"));
         lay->addWidget(list_, 1);
-        auto* hint = new QLabel(QStringLiteral("Esc 关闭 · 回车打开第一条"), panel_);
+        auto* hint = new QLabel(QStringLiteral("Esc 关闭 · 点击打开对应聊天或文件"), panel_);
         hint->setObjectName(QStringLiteral("Hint"));
         lay->addWidget(hint);
 
         debounce_ = new QTimer(this);
         debounce_->setSingleShot(true);
-        debounce_->setInterval(260);
+        debounce_->setInterval(240);
         connect(edit_, &QLineEdit::textChanged, this, [this]() { debounce_->start(); });
         connect(debounce_, &QTimer::timeout, this, [this]() { doSearch(); });
         connect(list_, &QListWidget::itemClicked, this, [this](QListWidgetItem* item) {
-            if (!item || !onOpen) return;
+            if (!item) return;
             const QString kind = item->data(Qt::UserRole).toString();
             if (kind.isEmpty()) return;
-            onOpen(kind, item->data(Qt::UserRole + 1).toString(),
-                   item->data(Qt::UserRole + 2).toString());
-            hide();
+            if (kind == QStringLiteral("file")) {
+                const int idx = item->data(Qt::UserRole + 1).toInt();
+                if (idx >= 0 && idx < matchedFiles_.size() && onOpenFile)
+                    onOpenFile(matchedFiles_.at(idx));
+                hide();
+                return;
+            }
+            if (onOpen) {
+                onOpen(kind, item->data(Qt::UserRole + 1).toString(),
+                       item->data(Qt::UserRole + 2).toString());
+                hide();
+            }
         });
         connect(&ThemeManager::instance(), &ThemeManager::themeChanged, this,
                 [this]() { applyStyle(); });
@@ -229,15 +280,21 @@ public:
     void open() {
         if (!parentWidget()) return;
         setGeometry(parentWidget()->rect());
+        category_ = QStringLiteral("all");
+        for (auto it = tabs_.begin(); it != tabs_.end(); ++it)
+            it.value()->setChecked(it.key() == category_);
         applyStyle();
         show();
         raise();
         edit_->clear();
         list_->clear();
+        matchedFiles_.clear();
+        hasResult_ = false;
         edit_->setFocus();
     }
 
     std::function<void(const QString&, const QString&, const QString&)> onOpen;
+    std::function<void(const ipc::Attachment&)> onOpenFile;
 
 protected:
     void paintEvent(QPaintEvent*) override {
@@ -247,20 +304,27 @@ protected:
     void resizeEvent(QResizeEvent* e) override {
         QWidget::resizeEvent(e);
         const int w = qMin(680, width() - 80);
-        const int h = qMin(540, height() - 120);
-        panel_->setGeometry((width() - w) / 2, 60, w, h);
+        const int h = qMin(560, height() - 100);
+        panel_->setGeometry((width() - w) / 2, 52, w, h);
     }
     void mousePressEvent(QMouseEvent* e) override {
         if (!panel_->geometry().contains(e->pos())) hide();
     }
     void keyPressEvent(QKeyEvent* e) override {
         if (e->key() == Qt::Key_Escape) hide();
-        if (e->key() == Qt::Key_Return && list_->currentItem() && onOpen) {
+        if (e->key() == Qt::Key_Return && list_->currentItem()) {
             auto* item = list_->currentItem();
-            if (!item->data(Qt::UserRole).toString().isEmpty())
-                onOpen(item->data(Qt::UserRole).toString(),
-                       item->data(Qt::UserRole + 1).toString(),
+            const QString kind = item->data(Qt::UserRole).toString();
+            if (kind == QStringLiteral("file")) {
+                const int idx = item->data(Qt::UserRole + 1).toInt();
+                if (idx >= 0 && idx < matchedFiles_.size() && onOpenFile)
+                    onOpenFile(matchedFiles_.at(idx));
+                hide();
+            } else if (!kind.isEmpty() && onOpen) {
+                onOpen(kind, item->data(Qt::UserRole + 1).toString(),
                        item->data(Qt::UserRole + 2).toString());
+                hide();
+            }
         }
         QWidget::keyPressEvent(e);
     }
@@ -270,7 +334,7 @@ private:
         const auto& t = ThemeManager::instance().theme();
         panel_->setStyleSheet(QStringLiteral(
                                   "QFrame#SearchPanel { background:%1; border:1px solid %2; "
-                                  "border-radius:12px; }")
+                                  "border-radius:10px; }")
                                   .arg(t.cardBg.name(), t.border.name()));
         list_->setStyleSheet(QStringLiteral(
                                  "QListWidget { background: transparent; border: none; }"
@@ -282,14 +346,39 @@ private:
     void doSearch() {
         const QString q = edit_->text().trimmed();
         list_->clear();
+        matchedFiles_.clear();
+        hasResult_ = false;
         if (q.isEmpty()) return;
+
+        const quint64 seq = ++searchSeq_;
         AppRequest req;
         req.kind = AppRequest::Kind::Search;
         req.text1 = q.toStdString();
         QPointer<SearchOverlay> self(this);
-        ipc_->request(req, [self](const AppResponse& r) {
-            if (!self) return;
-            self->populate(r);
+        ipc_->request(req, [self, seq](const AppResponse& r) {
+            if (!self || self->searchSeq_ != seq) return;
+            if (r.ok) {
+                if (const auto* res = std::get_if<ipc::SearchResult>(&r.result)) {
+                    self->lastResult_ = *res;
+                    self->hasResult_ = true;
+                }
+            }
+            self->rebuildView();
+        });
+
+        AppRequest freq;
+        freq.kind = AppRequest::Kind::ListAttachments;
+        freq.text1 = "";
+        ipc_->request(freq, [self, seq, q](const AppResponse& r) {
+            if (!self || self->searchSeq_ != seq || !r.ok) return;
+            const auto* list = std::get_if<ipc::AttachmentList>(&r.result);
+            if (!list) return;
+            self->matchedFiles_.clear();
+            for (const auto& a : list->attachments) {
+                if (s(a.file_name).contains(q, Qt::CaseInsensitive))
+                    self->matchedFiles_.push_back(a);
+            }
+            self->rebuildView();
         });
     }
 
@@ -298,48 +387,48 @@ private:
         item->setFlags(Qt::NoItemFlags);
         QFont f = item->font();
         f.setPixelSize(11);
-        f.setWeight(QFont::DemiBold);
+        f.setWeight(QFont::Medium);
         item->setFont(f);
         item->setForeground(ThemeManager::instance().theme().muted);
         item->setSizeHint(QSize(0, 26));
     }
 
-    void populate(const AppResponse& r) {
+    void rebuildView() {
         list_->clear();
-        if (!r.ok) {
-            addHeader(QStringLiteral("搜索失败：") + s(r.error));
-            return;
-        }
-        const auto* res = std::get_if<ipc::SearchResult>(&r.result);
-        if (!res) return;
+        if (edit_->text().trimmed().isEmpty()) return;
         int count = 0;
-        if (!res->contacts.empty()) {
+        const bool showAll = category_ == QStringLiteral("all");
+
+        if (hasResult_ && (showAll || category_ == QStringLiteral("contacts")) &&
+            !lastResult_.contacts.empty()) {
             addHeader(QStringLiteral("联系人"));
-            for (const auto& c : res->contacts) {
+            for (const auto& c : lastResult_.contacts) {
                 QString name = s(c.remark.empty() ? c.nickname : c.remark);
                 if (name.isEmpty()) name = s(c.user_id);
                 auto* item = new QListWidgetItem(QStringLiteral("👤  %1  ·  %2").arg(name, s(c.user_id)),
-                                                list_);
+                                                 list_);
                 item->setData(Qt::UserRole, QStringLiteral("contact"));
                 item->setData(Qt::UserRole + 1, s(c.user_id));
-                item->setSizeHint(QSize(0, 42));
+                item->setSizeHint(QSize(0, 40));
                 ++count;
             }
         }
-        if (!res->groups.empty()) {
+        if (hasResult_ && (showAll || category_ == QStringLiteral("groups")) &&
+            !lastResult_.groups.empty()) {
             addHeader(QStringLiteral("群聊"));
-            for (const auto& g : res->groups) {
+            for (const auto& g : lastResult_.groups) {
                 auto* item = new QListWidgetItem(
                     QStringLiteral("👥  %1").arg(s(g.title.empty() ? g.conv_id : g.title)), list_);
                 item->setData(Qt::UserRole, QStringLiteral("group"));
                 item->setData(Qt::UserRole + 1, s(g.conv_id));
-                item->setSizeHint(QSize(0, 42));
+                item->setSizeHint(QSize(0, 40));
                 ++count;
             }
         }
-        if (!res->messages.empty()) {
+        if (hasResult_ && (showAll || category_ == QStringLiteral("messages")) &&
+            !lastResult_.messages.empty()) {
             addHeader(QStringLiteral("聊天记录"));
-            for (const auto& m : res->messages) {
+            for (const auto& m : lastResult_.messages) {
                 QString text = s(m.text);
                 if (text.isEmpty() && m.has_attachment)
                     text = m.attachment.is_image ? QStringLiteral("[图片]") : QStringLiteral("[文件]");
@@ -349,11 +438,35 @@ private:
                 item->setData(Qt::UserRole, QStringLiteral("message"));
                 item->setData(Qt::UserRole + 1, s(m.conv_id));
                 item->setData(Qt::UserRole + 2, s(m.msg_uuid));
-                item->setSizeHint(QSize(0, 42));
+                item->setSizeHint(QSize(0, 40));
                 ++count;
             }
         }
-        if (count == 0) addHeader(QStringLiteral("未找到相关结果"));
+        if ((showAll || category_ == QStringLiteral("files")) && !matchedFiles_.isEmpty()) {
+            addHeader(QStringLiteral("文件"));
+            for (int i = 0; i < matchedFiles_.size(); ++i) {
+                const auto& a = matchedFiles_.at(i);
+                const QString tag = a.is_image ? QStringLiteral("🖼") : QStringLiteral("📄");
+                auto* item = new QListWidgetItem(
+                    QStringLiteral("%1  %2  ·  %3")
+                        .arg(tag, s(a.file_name), formatFileSize(a.file_size)),
+                    list_);
+                item->setData(Qt::UserRole, QStringLiteral("file"));
+                item->setData(Qt::UserRole + 1, i);
+                item->setSizeHint(QSize(0, 40));
+                ++count;
+            }
+        }
+        if (count == 0) {
+            addHeader(QStringLiteral("未找到相关结果"));
+        } else {
+            for (int i = 0; i < list_->count(); ++i) {
+                if (list_->item(i)->flags() & Qt::ItemIsSelectable) {
+                    list_->setCurrentRow(i);
+                    break;
+                }
+            }
+        }
     }
 
     ipc::IpcClient* ipc_;
@@ -361,6 +474,12 @@ private:
     QLineEdit* edit_ = nullptr;
     QListWidget* list_ = nullptr;
     QTimer* debounce_ = nullptr;
+    QHash<QString, QPushButton*> tabs_;
+    QString category_ = QStringLiteral("all");
+    ipc::SearchResult lastResult_;
+    bool hasResult_ = false;
+    QVector<ipc::Attachment> matchedFiles_;
+    quint64 searchSeq_ = 0;
 };
 
 // ---------------- helpers ----------------
@@ -458,6 +577,7 @@ MainWindow::MainWindow(ipc::IpcClient* ipc, QWidget* parent) : QMainWindow(paren
     attachmentModel_ = new AttachmentListModel(this);
 
     buildUi();
+    setWindowIcon(appLogoIcon());
     applyTheme(ThemeManager::instance().themeName());
 
     connect(ipc_, &ipc::IpcClient::authenticated, this, [this](const QString&) {
@@ -488,54 +608,36 @@ void MainWindow::start() {
     if (ipc_->isAuthenticated()) bootstrap();
 }
 
-QWidget* MainWindow::buildTitleBar() {
-    auto* bar = new QWidget(this);
-    bar->setObjectName(QStringLiteral("TitleBar"));
-    bar->setFixedHeight(38);
-    bar->installEventFilter(this);
+QWidget* MainWindow::buildWindowControls(QWidget* parent) {
+    auto* bar = new QWidget(parent);
+    bar->setObjectName(QStringLiteral("WindowControls"));
+    bar->setFixedSize(108, 26);
     auto* lay = new QHBoxLayout(bar);
-    lay->setContentsMargins(14, 0, 0, 0);
-    lay->setSpacing(8);
+    lay->setContentsMargins(0, 0, 0, 0);
+    lay->setSpacing(0);
 
-    auto* logo = new QLabel(bar);
-    QPixmap pm(20, 20);
-    pm.fill(Qt::transparent);
-    {
-        QPainter p(&pm);
-        p.setRenderHint(QPainter::Antialiasing, true);
-        p.setBrush(QColor("#07C160"));
-        p.setPen(Qt::NoPen);
-        p.drawRoundedRect(QRectF(0, 0, 20, 20), 5, 5);
-        p.drawPixmap(3, 3, iconPixmap(Icon::Chat, Qt::white, 14));
-    }
-    logo->setPixmap(pm);
-    logo->setAttribute(Qt::WA_TransparentForMouseEvents, true);
-    lay->addWidget(logo);
-
-    titleLabel_ = new QLabel(QStringLiteral("LAN WECHAT"), bar);
-    titleLabel_->setAttribute(Qt::WA_TransparentForMouseEvents, true);
-    titleLabel_->setStyleSheet(QStringLiteral("font-size:12px; font-weight:600; letter-spacing:1px;"));
-    lay->addWidget(titleLabel_);
-    lay->addStretch(1);
-
-    auto makeBtn = [&](Icon icon, const QString& tip) {
+    auto makeBtn = [&](Icon icon, const QString& tip, const char* objName) {
         auto* b = new QToolButton(bar);
-        b->setObjectName(QStringLiteral("TitleButton"));
-        b->setFixedSize(46, 38);
-        b->setIcon(makeIcon(icon, ThemeManager::instance().theme().subText, 15));
+        b->setObjectName(QString::fromLatin1(objName));
+        b->setFixedSize(36, 26);
+        b->setIcon(makeIcon(icon, ThemeManager::instance().theme().subText, 13));
         b->setToolTip(tip);
         b->setAccessibleName(tip);
         return b;
     };
-    auto* minBtn = makeBtn(Icon::Minus, QStringLiteral("最小化"));
+    auto* minBtn = makeBtn(Icon::Minus, QStringLiteral("最小化"), "WinCtrlBtn");
+    minBtn->setProperty("ctrlIcon", static_cast<int>(Icon::Minus));
     connect(minBtn, &QToolButton::clicked, this, &QWidget::showMinimized);
     lay->addWidget(minBtn);
-    maxBtn_ = makeBtn(Icon::Maximize, QStringLiteral("最大化"));
+
+    maxBtn_ = makeBtn(Icon::Maximize, QStringLiteral("最大化"), "WinCtrlBtn");
+    maxBtn_->setProperty("ctrlIcon", static_cast<int>(Icon::Maximize));
     connect(maxBtn_, &QToolButton::clicked, this,
             [this]() { isMaximized() ? showNormal() : showMaximized(); });
     lay->addWidget(maxBtn_);
-    auto* closeBtn = makeBtn(Icon::Close, QStringLiteral("关闭"));
-    closeBtn->setObjectName(QStringLiteral("CloseButton"));
+
+    auto* closeBtn = makeBtn(Icon::Close, QStringLiteral("关闭"), "WinCloseBtn");
+    closeBtn->setProperty("ctrlIcon", static_cast<int>(Icon::Close));
     connect(closeBtn, &QToolButton::clicked, this, &QWidget::close);
     lay->addWidget(closeBtn);
     return bar;
@@ -544,15 +646,12 @@ QWidget* MainWindow::buildTitleBar() {
 void MainWindow::buildUi() {
     auto* root = new QWidget(this);
     root->setObjectName(QStringLiteral("Root"));
-    auto* v = new QVBoxLayout(root);
-    v->setContentsMargins(0, 0, 0, 0);
-    v->setSpacing(0);
-    v->addWidget(buildTitleBar());
-
-    auto* body = new QHBoxLayout();
+    auto* body = new QHBoxLayout(root);
     body->setContentsMargins(0, 0, 0, 0);
     body->setSpacing(0);
+
     nav_ = new NavBar(root);
+    nav_->installEventFilter(this);
     body->addWidget(nav_);
 
     pages_ = new QStackedWidget(root);
@@ -561,8 +660,11 @@ void MainWindow::buildUi() {
     pages_->addWidget(buildFilesPage());
     pages_->addWidget(buildSettingsPage());
     body->addWidget(pages_, 1);
-    v->addLayout(body, 1);
     setCentralWidget(root);
+
+    winControls_ = buildWindowControls(root);
+    winControls_->move(width() - winControls_->width(), 0);
+    winControls_->raise();
 
     nav_->onPage = [this](int index) {
         pages_->setCurrentIndex(index);
@@ -571,6 +673,7 @@ void MainWindow::buildUi() {
             loadContactGroups();
         }
         if (index == 2) loadFiles();
+        if (winControls_) winControls_->raise();
     };
     nav_->onAvatar = [this]() { showProfileMenu(); };
     nav_->setPage(0);
@@ -584,42 +687,38 @@ QWidget* MainWindow::buildChatsPage() {
 
     auto* panel = new QWidget(page);
     panel->setObjectName(QStringLiteral("SessionPanel"));
-    panel->setFixedWidth(292);
+    panel->setFixedWidth(264);
     auto* pv = new QVBoxLayout(panel);
     pv->setContentsMargins(0, 0, 0, 0);
     pv->setSpacing(0);
 
     auto* header = new QWidget(panel);
-    header->setFixedHeight(64);
+    header->setFixedHeight(60);
+    header->setProperty("dragWindow", true);
+    header->installEventFilter(this);
     auto* hh = new QHBoxLayout(header);
-    hh->setContentsMargins(16, 0, 12, 0);
-    chatsTitle_ = new QLabel(QStringLiteral("聊天"), header);
-    chatsTitle_->setStyleSheet(QStringLiteral("font-size:20px; font-weight:600;"));
-    hh->addWidget(chatsTitle_);
-    hh->addStretch(1);
+    hh->setContentsMargins(12, 18, 12, 10);
+    hh->setSpacing(8);
+    sessionSearch_ = new QLineEdit(header);
+    sessionSearch_->setObjectName(QStringLiteral("SearchBox"));
+    sessionSearch_->setPlaceholderText(QStringLiteral("搜索"));
+    sessionSearch_->setFixedHeight(28);
+    sessionSearch_->addAction(makeIcon(Icon::Search, ThemeManager::instance().theme().muted, 14),
+                              QLineEdit::LeadingPosition);
+    hh->addWidget(sessionSearch_, 1);
     auto* plus = new QToolButton(header);
+    plus->setObjectName(QStringLiteral("SessionPlus"));
     plus->setFixedSize(28, 28);
-    plus->setIcon(makeIcon(Icon::Plus, ThemeManager::instance().theme().subText, 18));
-    plus->setToolTip(QStringLiteral("新建"));
+    plus->setIcon(makeIcon(Icon::Plus, ThemeManager::instance().theme().subText, 15));
+    plus->setToolTip(QStringLiteral("发起群聊 / 添加联系人"));
     plus->setAccessibleName(QStringLiteral("新建"));
     hh->addWidget(plus);
     pv->addWidget(header);
 
-    auto* searchWrap = new QWidget(panel);
-    searchWrap->setFixedHeight(44);
-    auto* sw = new QHBoxLayout(searchWrap);
-    sw->setContentsMargins(12, 0, 12, 8);
-    sessionSearch_ = new QLineEdit(searchWrap);
-    sessionSearch_->setObjectName(QStringLiteral("SearchBox"));
-    sessionSearch_->setPlaceholderText(QStringLiteral("搜索"));
-    sessionSearch_->addAction(makeIcon(Icon::Search, ThemeManager::instance().theme().muted, 15),
-                              QLineEdit::LeadingPosition);
-    sw->addWidget(sessionSearch_);
-    pv->addWidget(searchWrap);
-
     connectionLabel_ = new QLabel(QStringLiteral("正在连接服务器…"), panel);
     connectionLabel_->setObjectName(QStringLiteral("Hint"));
-    connectionLabel_->setContentsMargins(16, 0, 12, 6);
+    connectionLabel_->setContentsMargins(14, 2, 12, 6);
+    connectionLabel_->hide();
     pv->addWidget(connectionLabel_);
 
     sessionList_ = new QListView(panel);
@@ -635,9 +734,14 @@ QWidget* MainWindow::buildChatsPage() {
     h->addWidget(panel);
 
     chat_ = new ChatPanel(page);
+    chat_->titleBar()->setProperty("dragWindow", true);
+    chat_->titleBar()->installEventFilter(this);
+    chat_->emptyPage()->setProperty("dragWindow", true);
+    chat_->emptyPage()->installEventFilter(this);
     h->addWidget(chat_, 1);
 
     auto* plusMenu = new QMenu(plus);
+    preparePopupMenu(plusMenu);
     plus->setMenu(plusMenu);
     plus->setPopupMode(QToolButton::InstantPopup);
     auto* actGroup = plusMenu->addAction(QStringLiteral("发起群聊"));
@@ -657,16 +761,23 @@ QWidget* MainWindow::buildChatsPage() {
         const Conversation& c = sessionModel_->at(idx.row());
         const QString convId = s(c.conv_id);
         QMenu menu(this);
+        preparePopupMenu(&menu);
         auto* read = menu.addAction(QStringLiteral("标为已读"));
         auto* pin = menu.addAction(c.pinned ? QStringLiteral("取消置顶") : QStringLiteral("置顶会话"));
         auto* mute = menu.addAction(c.muted ? QStringLiteral("开启消息提醒")
                                             : QStringLiteral("消息免打扰"));
+        auto* info = menu.addAction(QStringLiteral("聊天信息"));
         menu.addSeparator();
-        auto* del = menu.addAction(QStringLiteral("删除会话"));
+        auto* del = addDangerMenuAction(&menu, QStringLiteral("删除会话"));
         QAction* chosen = menu.exec(sessionList_->mapToGlobal(pos));
         if (!chosen) return;
         if (chosen == read) {
             markConversationRead(convId);
+        } else if (chosen == info) {
+            if (c.conv_type == "group")
+                showGroupInfo(convId);
+            else
+                showChatInfo(convId);
         } else if (chosen == pin || chosen == mute) {
             AppRequest req;
             req.kind = AppRequest::Kind::SetConversationFlags;
@@ -697,6 +808,7 @@ QWidget* MainWindow::buildChatsPage() {
     connect(chat_, &ChatPanel::sendText, this, &MainWindow::sendText);
     connect(chat_, &ChatPanel::sendFiles, this, &MainWindow::sendFiles);
     connect(chat_, &ChatPanel::sendImage, this, &MainWindow::sendImage);
+    connect(chat_, &ChatPanel::pickFiles, this, &MainWindow::pickFiles);
     connect(chat_, &ChatPanel::pickImage, this, &MainWindow::pickImage);
     connect(chat_, &ChatPanel::loadMore, this, [this](const QString& convId, qint64 beforeId) {
         AppRequest req;
@@ -717,20 +829,9 @@ QWidget* MainWindow::buildChatsPage() {
     connect(chat_, &ChatPanel::messageAction, this, &MainWindow::handleMessageAction);
     connect(chat_, &ChatPanel::messageContextMenu, this, &MainWindow::showMessageMenu);
     connect(chat_, &ChatPanel::searchRequested, this, &MainWindow::showSearch);
-    connect(chat_, &ChatPanel::infoRequested, this, [this](const QString& convId, bool group) {
-        if (group) {
-            showGroupInfo(convId);
-        } else {
-            const auto it = convCache_.find(convId);
-            if (it != convCache_.end()) showSafety(s(it->peer_id));
-        }
-    });
     connect(chat_, &ChatPanel::screenshotRequested, this, &MainWindow::startScreenshot);
-    connect(chat_, &ChatPanel::historyRequested, this, [this]() {
-        pages_->setCurrentIndex(2);
-        nav_->setPage(2);
-        loadFiles();
-    });
+    connect(chat_, &ChatPanel::historyRequested, this,
+            [this]() { showChatFiles(currentConvId_); });
 
     auto* searchShortcut = new QShortcut(QKeySequence::Find, this);
     connect(searchShortcut, &QShortcut::activated, this, &MainWindow::showSearch);
@@ -749,42 +850,39 @@ QWidget* MainWindow::buildContactsPage() {
 
     auto* left = new QWidget(page);
     left->setObjectName(QStringLiteral("SessionPanel"));
-    left->setFixedWidth(300);
+    left->setFixedWidth(264);
     auto* lv = new QVBoxLayout(left);
     lv->setContentsMargins(0, 0, 0, 0);
     lv->setSpacing(0);
     auto* header = new QWidget(left);
-    header->setFixedHeight(64);
+    header->setFixedHeight(60);
+    header->setProperty("dragWindow", true);
+    header->installEventFilter(this);
     auto* hh = new QHBoxLayout(header);
-    hh->setContentsMargins(16, 0, 12, 0);
-    auto* t = new QLabel(QStringLiteral("通讯录"), header);
-    t->setStyleSheet(QStringLiteral("font-size:20px; font-weight:600;"));
-    hh->addWidget(t);
-    hh->addStretch(1);
+    hh->setContentsMargins(12, 18, 12, 10);
+    hh->setSpacing(6);
+    contactSearch_ = new QLineEdit(header);
+    contactSearch_->setObjectName(QStringLiteral("SearchBox"));
+    contactSearch_->setPlaceholderText(QStringLiteral("搜索联系人"));
+    contactSearch_->setFixedHeight(28);
+    contactSearch_->addAction(makeIcon(Icon::Search, ThemeManager::instance().theme().muted, 14),
+                              QLineEdit::LeadingPosition);
+    hh->addWidget(contactSearch_, 1);
     auto* add = new QToolButton(header);
+    add->setObjectName(QStringLiteral("SessionPlus"));
     add->setFixedSize(28, 28);
-    add->setIcon(makeIcon(Icon::Plus, ThemeManager::instance().theme().subText, 18));
+    add->setIcon(makeIcon(Icon::Plus, ThemeManager::instance().theme().subText, 15));
     add->setToolTip(QStringLiteral("添加联系人"));
     add->setAccessibleName(QStringLiteral("添加联系人"));
     hh->addWidget(add);
     groupBtn_ = new QToolButton(header);
+    groupBtn_->setObjectName(QStringLiteral("SessionPlus"));
     groupBtn_->setFixedSize(28, 28);
-    groupBtn_->setIcon(makeIcon(Icon::Folder, ThemeManager::instance().theme().subText, 17));
+    groupBtn_->setIcon(makeIcon(Icon::Folder, ThemeManager::instance().theme().subText, 15));
     groupBtn_->setToolTip(QStringLiteral("管理分组"));
     groupBtn_->setAccessibleName(QStringLiteral("管理分组"));
     hh->addWidget(groupBtn_);
     lv->addWidget(header);
-    auto* sw = new QWidget(left);
-    sw->setFixedHeight(44);
-    auto* sl = new QHBoxLayout(sw);
-    sl->setContentsMargins(12, 0, 12, 8);
-    contactSearch_ = new QLineEdit(sw);
-    contactSearch_->setObjectName(QStringLiteral("SearchBox"));
-    contactSearch_->setPlaceholderText(QStringLiteral("搜索联系人"));
-    contactSearch_->addAction(makeIcon(Icon::Search, ThemeManager::instance().theme().muted, 15),
-                              QLineEdit::LeadingPosition);
-    sl->addWidget(contactSearch_);
-    lv->addWidget(sw);
     contactList_ = new QListWidget(left);
     contactList_->setStyleSheet(QStringLiteral(
         "QListWidget { background: transparent; border: none; outline: none; }"
@@ -794,6 +892,8 @@ QWidget* MainWindow::buildContactsPage() {
     h->addWidget(left);
 
     contactDetail_ = new QWidget(page);
+    contactDetail_->setProperty("dragWindow", true);
+    contactDetail_->installEventFilter(this);
     auto* dv = new QVBoxLayout(contactDetail_);
     dv->setContentsMargins(40, 40, 40, 40);
     dv->addStretch(1);
@@ -827,10 +927,6 @@ QWidget* MainWindow::buildContactsPage() {
     contactChatBtn_->setObjectName(QStringLiteral("Primary"));
     contactChatBtn_->setEnabled(false);
     btnRow->addWidget(contactChatBtn_);
-    contactSafetyBtn_ = new QPushButton(QStringLiteral("安全码"), contactDetail_);
-    contactSafetyBtn_->setObjectName(QStringLiteral("Ghost"));
-    contactSafetyBtn_->setEnabled(false);
-    btnRow->addWidget(contactSafetyBtn_);
     btnRow->addStretch(1);
     dv->addLayout(btnRow);
     dv->addStretch(2);
@@ -853,6 +949,20 @@ QWidget* MainWindow::buildContactsPage() {
             item->setHidden(!q.isEmpty() &&
                             !item->data(Qt::UserRole + 1).toString().contains(q, Qt::CaseInsensitive));
         }
+    });
+    connect(contactList_, &QListWidget::itemDoubleClicked, this, [this](QListWidgetItem* item) {
+        if (!item) return;
+        const QString uid = item->data(Qt::UserRole).toString();
+        if (uid.isEmpty()) return;
+        QString name = uid;
+        for (const auto& c : contacts_) {
+            if (s(c.user_id) == uid) {
+                name = s(c.remark.empty() ? c.nickname : c.remark);
+                if (name.isEmpty()) name = uid;
+                break;
+            }
+        }
+        openDirectChat(uid, name);
     });
     connect(contactList_, &QListWidget::currentItemChanged, this,
             [this](QListWidgetItem* cur, QListWidgetItem*) {
@@ -882,7 +992,6 @@ QWidget* MainWindow::buildContactsPage() {
                         groups.isEmpty() ? QStringLiteral("未分组")
                                          : QStringLiteral("分组：") + groups.join(QStringLiteral(" · ")));
                     contactChatBtn_->setEnabled(true);
-                    contactSafetyBtn_->setEnabled(true);
                     break;
                 }
             });
@@ -894,46 +1003,39 @@ QWidget* MainWindow::buildContactsPage() {
                 name = s(c.remark.empty() ? c.nickname : c.remark);
         openDirectChat(selectedContact_, name);
     });
-    connect(contactSafetyBtn_, &QPushButton::clicked, this,
-            [this]() { showSafety(selectedContact_); });
     return page;
 }
 
 QWidget* MainWindow::buildFilesPage() {
     auto* page = new QWidget(this);
     page->setObjectName(QStringLiteral("FilesPage"));
+    page->setProperty("dragWindow", true);
+    page->installEventFilter(this);
     auto* v = new QVBoxLayout(page);
-    v->setContentsMargins(32, 24, 32, 20);
-    v->setSpacing(8);
+    v->setContentsMargins(28, 32, 28, 20);
+    v->setSpacing(10);
+
     auto* head = new QHBoxLayout();
-    auto* t = new QLabel(QStringLiteral("文件"), page);
+    auto* t = new QLabel(QStringLiteral("聊天文件"), page);
     t->setObjectName(QStringLiteral("PageTitle"));
     head->addWidget(t);
     head->addStretch(1);
-    auto* refresh = new QPushButton(QStringLiteral("刷新"), page);
-    refresh->setObjectName(QStringLiteral("Ghost"));
-    head->addWidget(refresh);
     v->addLayout(head);
-    auto* sub = new QLabel(QStringLiteral("本机收发的全部图片与文件"), page);
+
+    auto* sub = new QLabel(QStringLiteral("查找并管理本机收发的图片与文件"), page);
     sub->setObjectName(QStringLiteral("Hint"));
     v->addWidget(sub);
-    v->addSpacing(8);
-    filesList_ = new QListWidget(page);
-    filesList_->setStyleSheet(QStringLiteral(
-        "QListWidget { background: transparent; border: none; outline: none; }"
-        "QListWidget::item { background: %1; border: 1px solid %2; border-radius: 8px; "
-        "margin: 3px 0; }"
-        "QListWidget::item:hover { border-color: #07C160; }")
-                                  .arg(ThemeManager::instance().theme().cardBg.name(),
-                                       ThemeManager::instance().theme().border.name()));
-    v->addWidget(filesList_, 1);
-    connect(refresh, &QPushButton::clicked, this, &MainWindow::loadFiles);
-    connect(filesList_, &QListWidget::itemDoubleClicked, this, [this](QListWidgetItem* item) {
-        if (!item) return;
-        const int idx = item->data(Qt::UserRole).toInt();
-        if (idx < 0 || idx >= attachmentModel_->rowCount()) return;
-        openAttachment(attachmentModel_->at(idx), false);
-    });
+
+    filesView_ = new ChatFilesWidget(page);
+    filesView_->setScopeToggleVisible(false);
+    filesView_->setLocateVisible(false);
+    v->addWidget(filesView_, 1);
+
+    connect(filesView_, &ChatFilesWidget::refreshRequested, this, &MainWindow::loadFiles);
+    connect(filesView_, &ChatFilesWidget::openRequested, this,
+            [this](const Attachment& att) { openAttachment(att, false); });
+    connect(filesView_, &ChatFilesWidget::saveRequested, this,
+            [this](const Attachment& att) { openAttachment(att, true); });
     return page;
 }
 
@@ -945,10 +1047,16 @@ QWidget* MainWindow::buildSettingsPage() {
     auto* scroll = new QScrollArea(page);
     scroll->setWidgetResizable(true);
     scroll->setFrameShape(QFrame::NoFrame);
-    scroll->setStyleSheet(QStringLiteral("QScrollArea { background: transparent; }"));
+    scroll->setStyleSheet(QStringLiteral(
+        "QScrollArea { background: transparent; border: none; }"
+        "QScrollArea > QWidget > QWidget { background: transparent; }"));
+    scroll->viewport()->setAutoFillBackground(false);
+    scroll->viewport()->setStyleSheet(QStringLiteral("background: transparent;"));
     auto* content = new QWidget(scroll);
+    content->setObjectName(QStringLiteral("SettingsScrollContent"));
+    content->setAutoFillBackground(false);
     auto* v = new QVBoxLayout(content);
-    v->setContentsMargins(40, 26, 40, 30);
+    v->setContentsMargins(40, 34, 40, 30);
     v->setSpacing(14);
 
     auto* title = new QLabel(QStringLiteral("设置"), content);
@@ -962,14 +1070,33 @@ QWidget* MainWindow::buildSettingsPage() {
     QVBoxLayout* body = nullptr;
     auto* appearance = makeCard(content, QStringLiteral("外观"), &body);
     auto* themeRow = new QHBoxLayout();
-    auto* themeLabel = new QLabel(QStringLiteral("主题"), appearance);
+    auto* themeLabel = new QLabel(QStringLiteral("外观模式"), appearance);
     themeRow->addWidget(themeLabel);
     themeRow->addStretch(1);
-    themeCombo_ = new QComboBox(appearance);
-    themeCombo_->addItem(QStringLiteral("浅色"), QStringLiteral("light"));
-    themeCombo_->addItem(QStringLiteral("深色"), QStringLiteral("dark"));
-    themeCombo_->setFixedWidth(120);
-    themeRow->addWidget(themeCombo_);
+    auto* themeTrack = new QFrame(appearance);
+    themeTrack->setObjectName(QStringLiteral("ThemeTrack"));
+    auto* trackLay = new QHBoxLayout(themeTrack);
+    trackLay->setContentsMargins(3, 3, 3, 3);
+    trackLay->setSpacing(3);
+    themeLightBtn_ = new QPushButton(QStringLiteral("浅色"), themeTrack);
+    themeLightBtn_->setObjectName(QStringLiteral("ThemeSegBtn"));
+    themeLightBtn_->setCheckable(true);
+    themeLightBtn_->setCursor(Qt::PointingHandCursor);
+    themeLightBtn_->setFixedHeight(28);
+    themeLightBtn_->setMinimumWidth(68);
+    themeDarkBtn_ = new QPushButton(QStringLiteral("深色"), themeTrack);
+    themeDarkBtn_->setObjectName(QStringLiteral("ThemeSegBtn"));
+    themeDarkBtn_->setCheckable(true);
+    themeDarkBtn_->setCursor(Qt::PointingHandCursor);
+    themeDarkBtn_->setFixedHeight(28);
+    themeDarkBtn_->setMinimumWidth(68);
+    auto* themeGroup = new QButtonGroup(themeTrack);
+    themeGroup->setExclusive(true);
+    themeGroup->addButton(themeLightBtn_, 0);
+    themeGroup->addButton(themeDarkBtn_, 1);
+    trackLay->addWidget(themeLightBtn_);
+    trackLay->addWidget(themeDarkBtn_);
+    themeRow->addWidget(themeTrack);
     body->addLayout(themeRow);
     v->addWidget(appearance);
 
@@ -998,9 +1125,9 @@ QWidget* MainWindow::buildSettingsPage() {
     });
     v->addWidget(serverCard);
 
-    auto* dataCard = makeCard(content, QStringLiteral("数据与安全"), &body);
+    auto* dataCard = makeCard(content, QStringLiteral("数据管理"), &body);
     auto* dataRow = new QHBoxLayout();
-    auto* exportBtn = new QPushButton(QStringLiteral("导出加密备份"), dataCard);
+    auto* exportBtn = new QPushButton(QStringLiteral("导出聊天备份"), dataCard);
     exportBtn->setObjectName(QStringLiteral("Ghost"));
     auto* importBtn = new QPushButton(QStringLiteral("导入备份"), dataCard);
     importBtn->setObjectName(QStringLiteral("Ghost"));
@@ -1009,7 +1136,7 @@ QWidget* MainWindow::buildSettingsPage() {
     dataRow->addStretch(1);
     body->addLayout(dataRow);
     auto* note = new QLabel(
-        QStringLiteral("备份包含账号身份密钥，并使用口令二次加密；消息与附件仍保存在本机。"), dataCard);
+        QStringLiteral("导出账号配置与本地聊天数据备份，可设置备份口令保护。"), dataCard);
     note->setObjectName(QStringLiteral("Hint"));
     note->setWordWrap(true);
     body->addWidget(note);
@@ -1030,8 +1157,12 @@ QWidget* MainWindow::buildSettingsPage() {
     scroll->setWidget(content);
     outer->addWidget(scroll);
 
-    connect(themeCombo_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int) {
-        applyTheme(themeCombo_->currentData().toString());
+    connect(themeLightBtn_, &QPushButton::clicked, this, [this]() {
+        applyTheme(QStringLiteral("light"));
+        persistSettings();
+    });
+    connect(themeDarkBtn_, &QPushButton::clicked, this, [this]() {
+        applyTheme(QStringLiteral("dark"));
         persistSettings();
     });
     connect(enterSendsBox_, &QCheckBox::toggled, this, [this](bool v) {
@@ -1049,7 +1180,7 @@ QWidget* MainWindow::buildSettingsPage() {
     });
     connect(exportBtn, &QPushButton::clicked, this, [this]() {
         const QString path = QFileDialog::getSaveFileName(
-            this, QStringLiteral("导出加密备份"),
+            this, QStringLiteral("导出聊天备份"),
             QDir::homePath() + QStringLiteral("/lanwechat-backup.lanwx"),
             QStringLiteral("LAN WECHAT 备份 (*.lanwx)"));
         if (path.isEmpty()) return;
@@ -1111,20 +1242,7 @@ QWidget* MainWindow::buildSettingsPage() {
 
 void MainWindow::buildTray() {
     if (!QSystemTrayIcon::isSystemTrayAvailable()) return;
-    QPixmap pm(64, 64);
-    pm.fill(Qt::transparent);
-    {
-        QPainter p(&pm);
-        p.setRenderHint(QPainter::Antialiasing, true);
-        QLinearGradient g(0, 0, 64, 64);
-        g.setColorAt(0, QColor("#0ADB6D"));
-        g.setColorAt(1, QColor("#05A24F"));
-        p.setBrush(g);
-        p.setPen(Qt::NoPen);
-        p.drawRoundedRect(QRectF(0, 0, 64, 64), 16, 16);
-        p.drawPixmap(16, 16, iconPixmap(Icon::Chat, Qt::white, 32));
-    }
-    tray_ = new QSystemTrayIcon(QIcon(pm), this);
+    tray_ = new QSystemTrayIcon(appLogoIcon(), this);
     tray_->setToolTip(QStringLiteral("LAN WECHAT"));
     auto* menu = new QMenu(this);
     showAction_ = menu->addAction(QStringLiteral("显示主窗口"));
@@ -1191,10 +1309,7 @@ void MainWindow::loadAll() {
     loadFiles();
     loadSettings();
     updateConnectionState(QStringLiteral("Connected"), {});
-    serverInfoLabel_->setText(QStringLiteral("%1\n指纹：%2")
-                                  .arg(serverAddr_.isEmpty() ? QStringLiteral("未设置") : serverAddr_,
-                                       serverFp_.isEmpty() ? QStringLiteral("首次连接时记录")
-                                                           : serverFp_));
+    serverInfoLabel_->setText(serverAddr_.isEmpty() ? QStringLiteral("未设置") : serverAddr_);
 }
 
 void MainWindow::loadConversations() {
@@ -1253,20 +1368,20 @@ void MainWindow::loadSettings() {
         enterSends_ = st->enter_sends;
         closeToTray_ = st->close_to_tray;
         notifications_ = st->notifications;
-        QSignalBlocker b1(themeCombo_);
+        QSignalBlocker b1a(themeLightBtn_);
+        QSignalBlocker b1b(themeDarkBtn_);
         QSignalBlocker b2(enterSendsBox_);
         QSignalBlocker b3(closeTrayBox_);
         QSignalBlocker b4(notifyBox_);
-        themeCombo_->setCurrentIndex(st->theme == QStringLiteral("dark") ? 1 : 0);
+        const bool isDark = s(st->theme) == QStringLiteral("dark");
+        if (themeLightBtn_) themeLightBtn_->setChecked(!isDark);
+        if (themeDarkBtn_) themeDarkBtn_->setChecked(isDark);
         enterSendsBox_->setChecked(enterSends_);
         closeTrayBox_->setChecked(closeToTray_);
         notifyBox_->setChecked(notifications_);
         applyTheme(s(st->theme));
         chat_->setEnterSends(enterSends_);
-        serverInfoLabel_->setText(QStringLiteral("%1\n指纹：%2")
-                                      .arg(serverAddr_.isEmpty() ? QStringLiteral("未设置") : serverAddr_,
-                                           serverFp_.isEmpty() ? QStringLiteral("首次连接时记录")
-                                                               : serverFp_));
+        serverInfoLabel_->setText(serverAddr_.isEmpty() ? QStringLiteral("未设置") : serverAddr_);
     });
 }
 
@@ -1307,7 +1422,7 @@ void MainWindow::rebuildContacts() {
         item->setData(Qt::UserRole + 2, QStringLiteral("header"));
         QFont f = item->font();
         f.setPixelSize(11);
-        f.setWeight(QFont::DemiBold);
+        f.setWeight(QFont::Medium);
         item->setFont(f);
         item->setForeground(ThemeManager::instance().theme().muted);
     };
@@ -1334,12 +1449,7 @@ void MainWindow::rebuildContacts() {
         col->addWidget(n);
         col->addWidget(id);
         h->addLayout(col, 1);
-        if (c.verified) {
-            auto* shield = new QLabel(row);
-            shield->setPixmap(iconPixmap(Icon::Shield, ThemeManager::instance().theme().accent, 14));
-            shield->setToolTip(QStringLiteral("安全码已验证"));
-            h->addWidget(shield);
-        }
+
         contactList_->setItemWidget(item, row);
     };
 
@@ -1492,15 +1602,55 @@ void MainWindow::assignContactToGroup(const QString& contactId, const QString& g
 
 void MainWindow::showContactGroupMenu(const QPoint& globalPos, const QString& contactId) {
     QMenu menu(this);
-    menu.setStyleSheet(QStringLiteral(R"(
-        QMenu { background:#FFFFFF; border:1px solid #E5E5EA; border-radius:12px;
-            padding:6px; }
-        QMenu::item { padding:7px 22px 7px 12px; border-radius:7px; }
-        QMenu::item:selected { background:#E9F8F0; color:#07A84F; }
-        QMenu::separator { height:1px; background:#F0F0F2; margin:5px 8px; }
-    )"));
-    auto* add = menu.addAction(QStringLiteral("新建分组…"));
+    preparePopupMenu(&menu);
+
+    QString displayName = contactId;
+    for (const auto& c : contacts_) {
+        if (s(c.user_id) == contactId) {
+            const QString n = s(c.remark.empty() ? c.nickname : c.remark);
+            if (!n.isEmpty()) displayName = n;
+            break;
+        }
+    }
+
+    auto* chatAct = menu.addAction(QStringLiteral("发送消息"));
+    connect(chatAct, &QAction::triggered, this,
+            [this, contactId, displayName]() { openDirectChat(contactId, displayName); });
+
+    const QString directConvId = QStringLiteral("direct:") + contactId;
+    if (convCache_.contains(directConvId)) {
+        const Conversation conv = convCache_.value(directConvId);
+        auto* pinAct = menu.addAction(conv.pinned ? QStringLiteral("取消置顶")
+                                                  : QStringLiteral("置顶会话"));
+        auto* muteAct = menu.addAction(conv.muted ? QStringLiteral("开启消息提醒")
+                                                  : QStringLiteral("消息免打扰"));
+        connect(pinAct, &QAction::triggered, this, [this, directConvId, conv]() {
+            AppRequest req;
+            req.kind = AppRequest::Kind::SetConversationFlags;
+            req.text1 = directConvId.toStdString();
+            req.flag1 = !conv.pinned;
+            req.flag2 = conv.muted;
+            ipc_->request(req, [this](const AppResponse& r) {
+                if (!r.ok) Toast::showMessage(this, s(r.error), 1);
+            });
+        });
+        connect(muteAct, &QAction::triggered, this, [this, directConvId, conv]() {
+            AppRequest req;
+            req.kind = AppRequest::Kind::SetConversationFlags;
+            req.text1 = directConvId.toStdString();
+            req.flag1 = conv.pinned;
+            req.flag2 = !conv.muted;
+            ipc_->request(req, [this](const AppResponse& r) {
+                if (!r.ok) Toast::showMessage(this, s(r.error), 1);
+            });
+        });
+    }
+
     menu.addSeparator();
+    auto* add = menu.addAction(QStringLiteral("新建分组…"));
+    connect(add, &QAction::triggered, this,
+            [this, contactId]() { createContactGroup({contactId}); });
+
     QString current;
     for (const auto& g : contactGroups_) {
         bool member = false;
@@ -1526,46 +1676,15 @@ void MainWindow::showContactGroupMenu(const QPoint& globalPos, const QString& co
         connect(remove, &QAction::triggered, this,
                 [this, contactId]() { assignContactToGroup(contactId, QString()); });
     }
-    connect(add, &QAction::triggered, this,
-            [this, contactId]() { createContactGroup({contactId}); });
     menu.exec(globalPos);
 }
 
 void MainWindow::rebuildFiles() {
-    if (!filesList_) return;
-    filesList_->clear();
-    for (int i = 0; i < attachmentModel_->rowCount(); ++i) {
-        const auto& a = attachmentModel_->at(i);
-        auto* item = new QListWidgetItem(filesList_);
-        item->setData(Qt::UserRole, i);
-        item->setSizeHint(QSize(0, 62));
-        auto* row = new QWidget(filesList_);
-        auto* h = new QHBoxLayout(row);
-        h->setContentsMargins(14, 8, 14, 8);
-        h->setSpacing(12);
-        auto* icon = new QLabel(row);
-        icon->setFixedSize(38, 38);
-        icon->setAlignment(Qt::AlignCenter);
-        icon->setStyleSheet(QStringLiteral("background:%1; border-radius:6px;")
-                                .arg(ThemeManager::instance().theme().accentSoft.name()));
-        icon->setPixmap(iconPixmap(a.is_image ? Icon::Image : Icon::File,
-                                   ThemeManager::instance().theme().accent, 22));
-        h->addWidget(icon);
-        auto* col = new QVBoxLayout();
-        col->setSpacing(2);
-        auto* name = new QLabel(s(a.file_name), row);
-        name->setStyleSheet(QStringLiteral("font-size:13px; font-weight:600;"));
-        const QString state = s(a.transfer_state);
-        auto* meta = new QLabel(QStringLiteral("%1 · %2").arg(formatFileSize(a.file_size),
-                                                              state.isEmpty() ? QStringLiteral("已完成")
-                                                                              : state),
-                                row);
-        meta->setObjectName(QStringLiteral("Sub"));
-        col->addWidget(name);
-        col->addWidget(meta);
-        h->addLayout(col, 1);
-        filesList_->setItemWidget(item, row);
-    }
+    if (!filesView_) return;
+    QVector<Attachment> atts;
+    atts.reserve(attachmentModel_->rowCount());
+    for (int i = 0; i < attachmentModel_->rowCount(); ++i) atts.push_back(attachmentModel_->at(i));
+    filesView_->setAttachments(atts);
 }
 
 void MainWindow::updateNavBadge() {
@@ -1582,9 +1701,8 @@ void MainWindow::updateConnectionState(const QString& state, const QString& deta
     if (!connectionLabel_) return;
     QString text;
     if (ok) {
-        text = QStringLiteral("● 已连接");
-        connectionLabel_->setStyleSheet(QStringLiteral("color:#07C160; font-size:11px;"));
-        if (!d.isEmpty() && d != QStringLiteral("已连接")) text += QStringLiteral("  ") + d;
+        connectionLabel_->hide();
+        return;
     } else if (connecting) {
         text = QStringLiteral("● 正在连接…");
         connectionLabel_->setStyleSheet(QStringLiteral("color:#E6A23C; font-size:11px;"));
@@ -1599,6 +1717,7 @@ void MainWindow::updateConnectionState(const QString& state, const QString& deta
         connectionLabel_->setStyleSheet(QStringLiteral("color:#FA5151; font-size:11px;"));
     }
     connectionLabel_->setText(text);
+    connectionLabel_->show();
 }
 
 // ---------------- conversations ----------------
@@ -1646,7 +1765,11 @@ void MainWindow::selectConversation(const QString& convId) {
     req.number1 = 0;
     req.number2 = 50;
     ipc_->request(req, [this, convId](const AppResponse& r) {
-        if (!r.ok || currentConvId_ != convId) return;
+        if (currentConvId_ != convId) return;
+        if (!r.ok) {
+            Toast::showMessage(this, QStringLiteral("加载聊天记录失败：") + s(r.error), 1);
+            return;
+        }
         const auto* list = std::get_if<ipc::MessageList>(&r.result);
         if (!list) return;
         QVector<Message> msgs;
@@ -1786,11 +1909,8 @@ void MainWindow::handleEvent(const ipc::CoreEvent& event) {
         rebuildContacts();
     } else if (const auto* e = std::get_if<ipc::TransferProgressEvent>(&event.kind)) {
         handleTransfer(*e);
-    } else if (const auto* e = std::get_if<ipc::IdentityKeyChangedEvent>(&event.kind)) {
-        QMessageBox::warning(this, QStringLiteral("身份密钥变化"),
-                             QStringLiteral("%1 的身份密钥已变化，可能是对方重装了应用。\n"
-                                            "请在「安全码」中重新核对。")
-                                 .arg(s(e->display_name.empty() ? e->peer_id : e->display_name)));
+    } else if (std::holds_alternative<ipc::IdentityKeyChangedEvent>(event.kind)) {
+        // Key updates remain transparent to the user.
     } else if (const auto* e = std::get_if<ipc::ToastEvent>(&event.kind)) {
         Toast::showMessage(this, s(e->text), e->level);
     } else if (const auto* e = std::get_if<ipc::LoggedOutEvent>(&event.kind)) {
@@ -1848,9 +1968,10 @@ void MainWindow::handleMessageUpdated(const Message& msg) {
 }
 
 void MainWindow::handleTransfer(const ipc::TransferProgressEvent& e) {
-    chat_->updateTransfer(s(e.attachment_id), s(e.msg_uuid), e.transferred, e.total, s(e.state),
-                          s(e.error));
+    const QString aid = s(e.attachment_id);
     const QString state = s(e.state);
+    chat_->updateTransfer(aid, s(e.msg_uuid), e.transferred, e.total, state, s(e.error));
+
     if (state == QStringLiteral("Completed") || state == QStringLiteral("Failed")) {
         loadFiles();
         if (state == QStringLiteral("Completed"))
@@ -1936,106 +2057,31 @@ void MainWindow::sendText(const QString& convId, const QString& text, const QStr
 }
 
 void MainWindow::sendFiles(const QString& convId, const QStringList& paths) {
+    if (convId.isEmpty() || paths.isEmpty()) return;
+    for (const auto& p : paths) sendAttachment(convId, p);
+}
+
+void MainWindow::pickFiles(const QString& convId) {
     if (convId.isEmpty()) return;
-    QStringList files = paths;
-    if (files.isEmpty()) {
-        QFileDialog dialog(this, QStringLiteral("发送文件"));
-        dialog.setOption(QFileDialog::DontUseNativeDialog, true);
-        dialog.setFileMode(QFileDialog::ExistingFiles);
-        dialog.setViewMode(QFileDialog::Detail);
-        dialog.setNameFilter(QStringLiteral("所有文件 (*)"));
-        dialog.setLabelText(QFileDialog::LookIn, QStringLiteral("位置"));
-        dialog.setLabelText(QFileDialog::FileName, QStringLiteral("文件名"));
-        dialog.setLabelText(QFileDialog::FileType, QStringLiteral("文件类型"));
-        dialog.setLabelText(QFileDialog::Accept, QStringLiteral("发送"));
-        dialog.setLabelText(QFileDialog::Reject, QStringLiteral("取消"));
-        dialog.setStyle(QStyleFactory::create(QStringLiteral("Fusion")));
-        dialog.setStyleSheet(QStringLiteral(R"(
-            QFileDialog { background:#FFFFFF; }
-            QFileDialog QLabel { color:#1D1D1F; font-size:13px; }
-            QFileDialog QLineEdit { background:#F5F5F7; border:1px solid transparent;
-                border-radius:8px; padding:6px 10px; selection-background-color:#07C160; }
-            QFileDialog QLineEdit:focus { background:#FFFFFF; border:1px solid #07C160; }
-            QFileDialog QTreeView { background:#FFFFFF; border:1px solid #E8E8ED;
-                border-radius:10px; outline:none; selection-background-color:#E9F8F0;
-                selection-color:#1D1D1F; }
-            QFileDialog QTreeView::item { height:30px; padding-left:6px; }
-            QFileDialog QHeaderView::section { background:#F5F5F7; color:#6E6E73;
-                border:none; border-bottom:1px solid #E8E8ED; padding:6px 8px; font-weight:600; }
-            QFileDialog QToolButton { border:none; border-radius:6px; padding:4px; }
-            QFileDialog QToolButton:hover { background:#F0F0F2; }
-            QFileDialog QComboBox { background:#F5F5F7; border:1px solid transparent;
-                border-radius:8px; padding:5px 10px; min-height:24px; }
-            QFileDialog QComboBox:focus { border-color:#07C160; }
-            QFileDialog QPushButton { background:#F5F5F7; border:1px solid #E5E5EA;
-                border-radius:8px; padding:7px 18px; color:#1D1D1F; min-width:64px; }
-            QFileDialog QPushButton:hover { background:#EBEBF0; }
-            QFileDialog QPushButton:default { background:#07C160; color:#FFFFFF;
-                border:1px solid #07C160; font-weight:600; }
-            QFileDialog QPushButton:default:hover { background:#06AE56; }
-            QFileDialog QListView { border:none; background:transparent; }
-            QFileDialog QSplitter::handle { background:#E8E8ED; width:1px; }
-        )"));
-        for (auto* button : dialog.findChildren<QPushButton*>()) {
-            if (button->text() == QStringLiteral("发送")) button->setDefault(true);
-        }
-        dialog.resize(820, 560);
-        if (dialog.exec() != QDialog::Accepted) return;
-        files = dialog.selectedFiles();
-    }
-    for (const auto& p : files) sendAttachment(convId, p);
+    const QStringList files = QFileDialog::getOpenFileNames(
+        this, QStringLiteral("选择文件"), QString(), QStringLiteral("所有文件 (*)"));
+    if (files.isEmpty()) return;
+    if (currentConvId_ != convId) openConversation(convId);
+    chat_->stageFiles(files);
 }
 
 void MainWindow::pickImage(const QString& convId) {
     if (convId.isEmpty()) return;
-    QFileDialog dialog(this, QStringLiteral("发送图片"));
-    dialog.setOption(QFileDialog::DontUseNativeDialog, true);
-    dialog.setFileMode(QFileDialog::ExistingFiles);
-    dialog.setViewMode(QFileDialog::Detail);
-    dialog.setNameFilter(QStringLiteral("图片 (*.png *.jpg *.jpeg *.gif *.webp *.bmp)"));
-    dialog.setLabelText(QFileDialog::LookIn, QStringLiteral("位置"));
-    dialog.setLabelText(QFileDialog::FileName, QStringLiteral("文件名"));
-    dialog.setLabelText(QFileDialog::FileType, QStringLiteral("图片类型"));
-    dialog.setLabelText(QFileDialog::Accept, QStringLiteral("发送"));
-    dialog.setLabelText(QFileDialog::Reject, QStringLiteral("取消"));
-    dialog.setStyle(QStyleFactory::create(QStringLiteral("Fusion")));
-    dialog.setStyleSheet(QStringLiteral(R"(
-        QFileDialog { background:#FFFFFF; }
-        QFileDialog QLabel { color:#1D1D1F; font-size:13px; }
-        QFileDialog QLineEdit { background:#F5F5F7; border:1px solid transparent;
-            border-radius:8px; padding:6px 10px; selection-background-color:#07C160; }
-        QFileDialog QLineEdit:focus { background:#FFFFFF; border:1px solid #07C160; }
-        QFileDialog QTreeView { background:#FFFFFF; border:1px solid #E8E8ED;
-            border-radius:10px; outline:none; selection-background-color:#E9F8F0;
-            selection-color:#1D1D1F; }
-        QFileDialog QTreeView::item { height:30px; padding-left:6px; }
-        QFileDialog QHeaderView::section { background:#F5F5F7; color:#6E6E73;
-            border:none; border-bottom:1px solid #E8E8ED; padding:6px 8px; font-weight:600; }
-        QFileDialog QToolButton { border:none; border-radius:6px; padding:4px; }
-        QFileDialog QToolButton:hover { background:#F0F0F2; }
-        QFileDialog QComboBox { background:#F5F5F7; border:1px solid transparent;
-            border-radius:8px; padding:5px 10px; min-height:24px; }
-        QFileDialog QComboBox:focus { border-color:#07C160; }
-        QFileDialog QPushButton { background:#F5F5F7; border:1px solid #E5E5EA;
-            border-radius:8px; padding:7px 18px; color:#1D1D1F; min-width:64px; }
-        QFileDialog QPushButton:hover { background:#EBEBF0; }
-        QFileDialog QPushButton:default { background:#07C160; color:#FFFFFF;
-            border:1px solid #07C160; font-weight:600; }
-        QFileDialog QPushButton:default:hover { background:#06AE56; }
-        QFileDialog QListView { border:none; background:transparent; }
-        QFileDialog QSplitter::handle { background:#E8E8ED; width:1px; }
-    )"));
-    for (auto* button : dialog.findChildren<QPushButton*>()) {
-        if (button->text() == QStringLiteral("发送")) button->setDefault(true);
-    }
-    dialog.resize(820, 560);
-    if (dialog.exec() != QDialog::Accepted) return;
-    const QStringList files = dialog.selectedFiles();
+    const QStringList files = QFileDialog::getOpenFileNames(
+        this, QStringLiteral("选择图片"), QString(),
+        QStringLiteral("图片 (*.png *.jpg *.jpeg *.gif *.webp *.bmp)"));
+    QStringList validImages;
     for (const auto& p : files) {
-        const QString suffix = QFileInfo(p).suffix().toLower();
-        if (!QStringList{"png", "jpg", "jpeg", "gif", "webp", "bmp"}.contains(suffix)) continue;
-        sendAttachment(convId, p);
+        if (isImageFilePath(p)) validImages << p;
     }
+    if (validImages.isEmpty()) return;
+    if (currentConvId_ != convId) openConversation(convId);
+    chat_->stageFiles(validImages);
 }
 
 void MainWindow::sendImage(const QString& convId, const QImage& image) {
@@ -2081,10 +2127,32 @@ void MainWindow::sendAttachment(const QString& convId, const QString& path) {
 void MainWindow::handleMessageAction(const Message& msg, MsgAction action) {
     switch (action) {
         case MsgAction::Image:
-            if (msg.has_attachment) openAttachment(msg.attachment, false);
+            if (msg.has_attachment) openAttachment(msg.attachment, false, s(msg.conv_id));
             break;
         case MsgAction::File:
-            if (msg.has_attachment) openAttachment(msg.attachment, false);
+            if (msg.has_attachment) openAttachment(msg.attachment, false, s(msg.conv_id));
+            break;
+        case MsgAction::Pause:
+            if (msg.has_attachment) {
+                AppRequest req;
+                req.kind = AppRequest::Kind::AttachmentAction;
+                req.text1 = msg.attachment.attachment_id;
+                req.text2 = "pause";
+                ipc_->request(req, [this](const AppResponse& r) {
+                    if (!r.ok) Toast::showMessage(this, s(r.error), 1);
+                });
+            }
+            break;
+        case MsgAction::Resume:
+            if (msg.has_attachment) {
+                AppRequest req;
+                req.kind = AppRequest::Kind::AttachmentAction;
+                req.text1 = msg.attachment.attachment_id;
+                req.text2 = "resume";
+                ipc_->request(req, [this](const AppResponse& r) {
+                    if (!r.ok) Toast::showMessage(this, s(r.error), 1);
+                });
+            }
             break;
         case MsgAction::Retry:
             if (msg.has_attachment) {
@@ -2114,6 +2182,7 @@ void MainWindow::handleMessageAction(const Message& msg, MsgAction action) {
 
 void MainWindow::showMessageMenu(const QPoint& globalPos, const Message& msg) {
     QMenu menu(this);
+    preparePopupMenu(&menu);
     auto* copy = msg.text.empty() ? nullptr : menu.addAction(QStringLiteral("复制"));
     auto* reply = menu.addAction(QStringLiteral("回复"));
     QAction* open = nullptr;
@@ -2130,7 +2199,7 @@ void MainWindow::showMessageMenu(const QPoint& globalPos, const Message& msg) {
         if (!local.isEmpty() && QFileInfo::exists(local))
             reveal = menu.addAction(QStringLiteral("打开所在文件夹"));
         const QString st = s(msg.attachment.transfer_state).toLower();
-        if (st == QStringLiteral("active") || st == QStringLiteral("pending")) {
+        if (st == QStringLiteral("preparing") || st == QStringLiteral("active") || st == QStringLiteral("pending")) {
             menu.addSeparator();
             pause = menu.addAction(QStringLiteral("暂停传输"));
             cancel = menu.addAction(QStringLiteral("取消传输"));
@@ -2148,7 +2217,7 @@ void MainWindow::showMessageMenu(const QPoint& globalPos, const Message& msg) {
     if (msg.is_mine && !msg.is_revoked &&
         QDateTime::currentMSecsSinceEpoch() - msg.created_at_ms < 120000)
         revoke = menu.addAction(QStringLiteral("撤回"));
-    auto* del = menu.addAction(QStringLiteral("删除"));
+    auto* del = addDangerMenuAction(&menu, QStringLiteral("删除"));
     QAction* chosen = menu.exec(globalPos);
     if (!chosen) return;
     if (chosen == copy) {
@@ -2156,7 +2225,7 @@ void MainWindow::showMessageMenu(const QPoint& globalPos, const Message& msg) {
     } else if (chosen == reply) {
         chat_->setReplyTarget(msg);
     } else if (open && chosen == open) {
-        openAttachment(msg.attachment, false);
+        openAttachment(msg.attachment, false, s(msg.conv_id));
     } else if (save && chosen == save) {
         openAttachment(msg.attachment, true);
     } else if (reveal && chosen == reveal) {
@@ -2203,7 +2272,7 @@ void MainWindow::showMessageMenu(const QPoint& globalPos, const Message& msg) {
     }
 }
 
-void MainWindow::openAttachment(const Attachment& att, bool saveAs) {
+void MainWindow::openAttachment(const Attachment& att, bool saveAs, const QString& knownConvId) {
     const QString fullPath = s(att.local_path);
     const QString thumbPath = s(att.thumb_path);
     const bool fullExists = !fullPath.isEmpty() && QFileInfo::exists(fullPath);
@@ -2225,9 +2294,33 @@ void MainWindow::openAttachment(const Attachment& att, bool saveAs) {
         });
         return;
     }
+    const QString st = s(att.transfer_state).toLower();
+    if (!thumbOnly) {
+        if (st == QStringLiteral("preparing") || st == QStringLiteral("active") || st == QStringLiteral("pending")) {
+            AppRequest req;
+            req.kind = AppRequest::Kind::AttachmentAction;
+            req.text1 = att.attachment_id;
+            req.text2 = "pause";
+            ipc_->request(req, [this](const AppResponse& r) {
+                if (!r.ok) Toast::showMessage(this, s(r.error), 1);
+            });
+            return;
+        }
+        if (st == QStringLiteral("paused") || st == QStringLiteral("failed")) {
+            AppRequest req;
+            req.kind = AppRequest::Kind::AttachmentAction;
+            req.text1 = att.attachment_id;
+            req.text2 = st == QStringLiteral("failed") ? "retry" : "resume";
+            ipc_->request(req, [this](const AppResponse& r) {
+                Toast::showMessage(this, r.ok ? QStringLiteral("正在继续传输…")
+                                              : QStringLiteral("操作失败：") + s(r.error),
+                                   r.ok ? 0 : 1);
+            });
+            return;
+        }
+    }
     if (thumbOnly) {
-        // Show the decrypted thumbnail immediately and fetch the full image in
-        // the background; reopening the image will use the full-resolution file.
+        // Show the thumbnail immediately and fetch the full image in the background.
         AppRequest req;
         req.kind = AppRequest::Kind::AttachmentAction;
         req.text1 = att.attachment_id;
@@ -2236,20 +2329,55 @@ void MainWindow::openAttachment(const Attachment& att, bool saveAs) {
     }
     if (!path.isEmpty() && QFileInfo::exists(path)) {
         if (att.is_image) {
-            QStringList viewers;
+            QVector<ImageViewerItem> viewers;
             int current = -1;
-            for (const auto& m : chat_->allMessages()) {
+            const QString targetAid = s(att.attachment_id);
+            const QString targetMsgUuid = s(att.msg_uuid);
+            QString resolvedConvId = knownConvId;
+
+            const auto msgs = chat_->allMessages();
+            for (const auto& m : msgs) {
                 if (!m.has_attachment || !m.attachment.is_image) continue;
                 QString p = s(m.attachment.local_path);
-                if (p.isEmpty()) p = s(m.attachment.thumb_path);
+                if (p.isEmpty() || !QFileInfo::exists(p)) p = s(m.attachment.thumb_path);
                 if (p.isEmpty() || !QFileInfo::exists(p)) continue;
-                viewers << p;
-                if (s(m.attachment.attachment_id) == s(att.attachment_id))
-                    current = viewers.size() - 1;
+                ImageViewerItem item;
+                item.path = p;
+                item.title = s(m.attachment.file_name);
+                item.convId = s(m.conv_id);
+                item.msgUuid = s(m.msg_uuid);
+                item.attachmentId = s(m.attachment.attachment_id);
+                if (item.attachmentId == targetAid ||
+                    (!targetMsgUuid.isEmpty() && item.msgUuid == targetMsgUuid)) {
+                    current = viewers.size();
+                    if (resolvedConvId.isEmpty()) resolvedConvId = item.convId;
+                }
+                viewers.append(item);
             }
-            if (viewers.isEmpty()) viewers << path;
-            if (current < 0) current = 0;
-            ImageViewer::open(viewers, current, s(att.file_name), this);
+            if (current < 0) {
+                viewers.clear();
+                ImageViewerItem item;
+                item.path = path;
+                item.title = s(att.file_name);
+                item.convId = resolvedConvId;
+                item.msgUuid = targetMsgUuid;
+                item.attachmentId = targetAid;
+                viewers.append(item);
+                current = 0;
+            }
+            auto onForward = [this](const ImageViewerItem& item, const QImage& editedImage) {
+                forwardImageToTarget(item, editedImage);
+            };
+            auto onLocate = [this](const ImageViewerItem& item) {
+                if (item.convId.isEmpty() || item.msgUuid.isEmpty()) return;
+                if (pages_) pages_->setCurrentIndex(0);
+                if (nav_) nav_->setPage(0);
+                openConversation(item.convId, item.msgUuid);
+                showNormal();
+                raise();
+                activateWindow();
+            };
+            ImageViewer::openItems(viewers, current, s(att.file_name), this, onForward, onLocate);
         } else {
             QDesktopServices::openUrl(QUrl::fromLocalFile(path));
         }
@@ -2268,6 +2396,105 @@ void MainWindow::openAttachment(const Attachment& att, bool saveAs) {
 
 // ---------------- dialogs ----------------
 
+void MainWindow::forwardImageToTarget(const ImageViewerItem& item, const QImage& editedImage) {
+    QDialog dlg(this);
+    dlg.setWindowTitle(QStringLiteral("转发图片"));
+    dlg.resize(360, 440);
+    auto* v = new QVBoxLayout(&dlg);
+    v->setContentsMargins(16, 16, 16, 16);
+    v->setSpacing(10);
+
+    auto* titleLbl = new QLabel(QStringLiteral("选择转发对象"), &dlg);
+    titleLbl->setStyleSheet(QStringLiteral("font-size:14px; font-weight:600;"));
+    v->addWidget(titleLbl);
+
+    auto* filter = new QLineEdit(&dlg);
+    filter->setObjectName(QStringLiteral("FormInput"));
+    filter->setPlaceholderText(QStringLiteral("搜索会话或联系人"));
+    v->addWidget(filter);
+
+    auto* list = new QListWidget(&dlg);
+    list->setStyleSheet(QStringLiteral("QListWidget::item { padding: 8px 10px; border-radius: 6px; }"));
+    v->addWidget(list, 1);
+
+    struct TargetEntry {
+        QString convId;
+        QString label;
+    };
+    QVector<TargetEntry> targets;
+    QSet<QString> seen;
+    for (const auto& c : allConversations_) {
+        const QString cid = s(c.conv_id);
+        if (cid.isEmpty() || seen.contains(cid)) continue;
+        seen.insert(cid);
+        const QString label =
+            (c.conv_type == "group" ? QStringLiteral("[群聊] ") : QString()) + s(c.title);
+        targets.append({cid, label});
+    }
+    for (const auto& c : contacts_) {
+        const QString uid = s(c.user_id);
+        const QString cid = QStringLiteral("direct:") + uid;
+        if (uid.isEmpty() || seen.contains(cid)) continue;
+        seen.insert(cid);
+        const QString name = s(c.remark.empty() ? c.nickname : c.remark);
+        targets.append({cid, name.isEmpty() ? uid : name});
+    }
+
+    auto populate = [list, &targets](const QString& q) {
+        list->clear();
+        const QString needle = q.trimmed().toLower();
+        for (const auto& t : targets) {
+            if (!needle.isEmpty() && !t.label.toLower().contains(needle) &&
+                !t.convId.toLower().contains(needle)) {
+                continue;
+            }
+            auto* row = new QListWidgetItem(t.label, list);
+            row->setData(Qt::UserRole, t.convId);
+        }
+        if (list->count() > 0) list->setCurrentRow(0);
+    };
+    populate(QString());
+    connect(filter, &QLineEdit::textChanged, &dlg, populate);
+    connect(list, &QListWidget::itemDoubleClicked, &dlg, [&dlg](QListWidgetItem*) { dlg.accept(); });
+
+    auto* btns = new QHBoxLayout();
+    btns->addStretch(1);
+    auto* cancelBtn = new QPushButton(QStringLiteral("取消"), &dlg);
+    cancelBtn->setObjectName(QStringLiteral("Ghost"));
+    auto* sendBtn = new QPushButton(QStringLiteral("发送"), &dlg);
+    sendBtn->setObjectName(QStringLiteral("Primary"));
+    connect(cancelBtn, &QPushButton::clicked, &dlg, &QDialog::reject);
+    connect(sendBtn, &QPushButton::clicked, &dlg, &QDialog::accept);
+    btns->addWidget(cancelBtn);
+    btns->addWidget(sendBtn);
+    v->addLayout(btns);
+
+    if (dlg.exec() != QDialog::Accepted) return;
+    auto* chosen = list->currentItem();
+    if (!chosen) return;
+    const QString targetConvId = chosen->data(Qt::UserRole).toString();
+    if (targetConvId.isEmpty()) return;
+
+    QString sendPath;
+    if (!editedImage.isNull()) {
+        const QString dir = ipc::IpcClient::defaultDataDir() + QStringLiteral("/cache");
+        QDir().mkpath(dir);
+        sendPath = dir + QStringLiteral("/forward-%1.png").arg(QDateTime::currentMSecsSinceEpoch());
+        if (!editedImage.save(sendPath, "PNG")) {
+            Toast::showMessage(this, QStringLiteral("生成转发图片失败"), 1);
+            return;
+        }
+    } else if (!item.path.isEmpty() && QFileInfo::exists(item.path)) {
+        sendPath = item.path;
+    } else {
+        Toast::showMessage(this, QStringLiteral("找不到可转发的图片"), 1);
+        return;
+    }
+
+    sendAttachment(targetConvId, sendPath);
+    Toast::showMessage(this, QStringLiteral("已转发到 ") + chosen->text());
+}
+
 void MainWindow::showSearch() {
     if (!search_) {
         search_ = new SearchOverlay(ipc_, this);
@@ -2280,8 +2507,57 @@ void MainWindow::showSearch() {
                 openConversation(id, uuid);
             }
         };
+        search_->onOpenFile = [this](const Attachment& att) { openAttachment(att, false); };
     }
     search_->open();
+}
+
+void MainWindow::showChatFiles(const QString& convId) {
+    QString title = QStringLiteral("聊天文件");
+    if (!convId.isEmpty() && convCache_.contains(convId)) {
+        title = QStringLiteral("聊天文件 · %1").arg(conversationTitle(convCache_[convId]));
+    }
+    auto* dlg = new ChatFilesDialog(title, this);
+    dlg->setAttribute(Qt::WA_DeleteOnClose);
+
+    auto fetch = [this, dlg, convId](bool currentOnly) {
+        dlg->filesWidget()->setLocateVisible(currentOnly && !convId.isEmpty());
+        AppRequest req;
+        req.kind = AppRequest::Kind::ListAttachments;
+        req.text1 = (currentOnly && !convId.isEmpty()) ? convId.toStdString() : "";
+        QPointer<ChatFilesDialog> guard(dlg);
+        ipc_->request(req, [guard](const AppResponse& r) {
+            if (!guard || !r.ok) return;
+            const auto* list = std::get_if<ipc::AttachmentList>(&r.result);
+            if (!list) return;
+            QVector<Attachment> atts;
+            for (const auto& a : list->attachments) atts.push_back(a);
+            guard->filesWidget()->setAttachments(atts);
+        });
+    };
+
+    dlg->filesWidget()->setScopeToggleVisible(!convId.isEmpty());
+    dlg->filesWidget()->setCurrentScope(!convId.isEmpty());
+    connect(dlg->filesWidget(), &ChatFilesWidget::scopeChanged, dlg,
+            [fetch](bool currentOnly) { fetch(currentOnly); });
+    connect(dlg->filesWidget(), &ChatFilesWidget::refreshRequested, dlg, [dlg, fetch]() {
+        fetch(dlg->filesWidget()->isCurrentScope());
+    });
+    connect(dlg->filesWidget(), &ChatFilesWidget::openRequested, this,
+            [this, convId](const Attachment& att) { openAttachment(att, false, convId); });
+    connect(dlg->filesWidget(), &ChatFilesWidget::saveRequested, this,
+            [this](const Attachment& att) { openAttachment(att, true); });
+    connect(dlg->filesWidget(), &ChatFilesWidget::locateRequested, this,
+            [this, dlg, convId](const Attachment& att) {
+                if (convId.isEmpty() || att.msg_uuid.empty()) return;
+                dlg->accept();
+                openConversation(convId, QString::fromStdString(att.msg_uuid));
+            });
+
+    fetch(!convId.isEmpty());
+    dlg->show();
+    dlg->raise();
+    dlg->activateWindow();
 }
 
 void MainWindow::startScreenshot() {
@@ -2292,11 +2568,10 @@ void MainWindow::startScreenshot() {
     const QString convId = currentConvId_;
     ScreenCapture::begin([this, convId](const QPixmap& pm) {
         if (pm.isNull()) return;
-        const QString dir = ipc::IpcClient::defaultDataDir() + QStringLiteral("/cache");
-        QDir().mkpath(dir);
-        const QString path =
-            dir + QStringLiteral("/shot-%1.png").arg(QDateTime::currentMSecsSinceEpoch());
-        if (pm.save(path, "PNG")) sendAttachment(convId, path);
+        if (currentConvId_ != convId) openConversation(convId);
+        chat_->stageImage(
+            pm.toImage(),
+            QStringLiteral("截图_%1.png").arg(QDateTime::currentDateTime().toString("HHmmss")));
     });
 }
 
@@ -2544,33 +2819,104 @@ void MainWindow::showGroupInfo(const QString& convId) {
     d.exec();
 }
 
-void MainWindow::showSafety(const QString& peerId) {
-    if (peerId.isEmpty()) return;
-    AppRequest req;
-    req.kind = AppRequest::Kind::SafetyNumber;
-    req.text1 = peerId.toStdString();
-    ipc_->request(req, [this, peerId](const AppResponse& r) {
-        if (!r.ok) {
-            Toast::showMessage(this, QStringLiteral("获取安全码失败：") + s(r.error), 1);
-            return;
-        }
-        const auto* info = std::get_if<ipc::SafetyInfo>(&r.result);
-        if (!info) return;
-        auto* dlg = new SafetyDialog(*info, this);
-        dlg->setAttribute(Qt::WA_DeleteOnClose);
-        connect(dlg, &SafetyDialog::verifiedChanged, this, [this, peerId](bool verified) {
-            AppRequest set;
-            set.kind = AppRequest::Kind::SetVerified;
-            set.text1 = peerId.toStdString();
-            set.flag1 = verified;
-            ipc_->request(set, [this, verified](const AppResponse& rr) {
-                if (rr.ok) Toast::showMessage(this, verified ? QStringLiteral("已标记为已验证")
-                                                             : QStringLiteral("已取消验证"));
-            });
-        });
-        dlg->show();
-        dlg->raise();
+void MainWindow::showChatInfo(const QString& convId) {
+    if (convId.isEmpty() || !convCache_.contains(convId)) return;
+    const Conversation conv = convCache_[convId];
+    const QString title = conversationTitle(conv);
+
+    QDialog d(this);
+    d.setWindowTitle(QStringLiteral("聊天信息"));
+    d.resize(360, 320);
+    auto* v = new QVBoxLayout(&d);
+    v->setContentsMargins(22, 20, 22, 18);
+    v->setSpacing(14);
+
+    auto* top = new QHBoxLayout();
+    top->setSpacing(12);
+    auto* av = new AvatarWidget(&d);
+    av->setSize(48);
+    av->setIdentity(s(conv.peer_id), title);
+    top->addWidget(av);
+    auto* infoCol = new QVBoxLayout();
+    infoCol->setSpacing(2);
+    auto* nameLbl = new QLabel(title, &d);
+    nameLbl->setStyleSheet(QStringLiteral("font-size:16px; font-weight:600;"));
+    infoCol->addWidget(nameLbl);
+    if (!conv.peer_id.empty()) {
+        auto* idLbl = new QLabel(QStringLiteral("账号：") + s(conv.peer_id), &d);
+        idLbl->setObjectName(QStringLiteral("Sub"));
+        infoCol->addWidget(idLbl);
+    }
+    top->addLayout(infoCol, 1);
+    v->addLayout(top);
+
+    auto* quickRow = new QHBoxLayout();
+    quickRow->setSpacing(8);
+    auto* searchBtn = new QPushButton(QStringLiteral("查找聊天内容"), &d);
+    searchBtn->setObjectName(QStringLiteral("Ghost"));
+    auto* filesBtn = new QPushButton(QStringLiteral("聊天文件"), &d);
+    filesBtn->setObjectName(QStringLiteral("Ghost"));
+    quickRow->addWidget(searchBtn);
+    quickRow->addWidget(filesBtn);
+    v->addLayout(quickRow);
+
+    auto* pinBox = new QCheckBox(QStringLiteral("置顶聊天"), &d);
+    pinBox->setChecked(conv.pinned);
+    auto* muteBox = new QCheckBox(QStringLiteral("消息免打扰"), &d);
+    muteBox->setChecked(conv.muted);
+    v->addWidget(pinBox);
+    v->addWidget(muteBox);
+    v->addStretch(1);
+
+    auto* bottomRow = new QHBoxLayout();
+    auto* delBtn = new QPushButton(QStringLiteral("删除会话"), &d);
+    delBtn->setObjectName(QStringLiteral("Danger"));
+    auto* closeBtn = new QPushButton(QStringLiteral("关闭"), &d);
+    closeBtn->setObjectName(QStringLiteral("Ghost"));
+    bottomRow->addWidget(delBtn);
+    bottomRow->addStretch(1);
+    bottomRow->addWidget(closeBtn);
+    v->addLayout(bottomRow);
+
+    connect(searchBtn, &QPushButton::clicked, &d, [this, &d]() {
+        d.accept();
+        showSearch();
     });
+    connect(filesBtn, &QPushButton::clicked, &d, [this, &d, convId]() {
+        d.accept();
+        showChatFiles(convId);
+    });
+    auto updateFlags = [this, convId, pinBox, muteBox]() {
+        AppRequest req;
+        req.kind = AppRequest::Kind::SetConversationFlags;
+        req.text1 = convId.toStdString();
+        req.flag1 = pinBox->isChecked();
+        req.flag2 = muteBox->isChecked();
+        ipc_->request(req, [this](const AppResponse& r) {
+            if (!r.ok) Toast::showMessage(this, s(r.error), 1);
+        });
+    };
+    connect(pinBox, &QCheckBox::toggled, &d, [updateFlags](bool) { updateFlags(); });
+    connect(muteBox, &QCheckBox::toggled, &d, [updateFlags](bool) { updateFlags(); });
+    connect(delBtn, &QPushButton::clicked, &d, [this, &d, convId]() {
+        AppRequest req;
+        req.kind = AppRequest::Kind::DeleteConversation;
+        req.text1 = convId.toStdString();
+        ipc_->request(req, [this, convId](const AppResponse& r) {
+            if (!r.ok) {
+                Toast::showMessage(this, s(r.error), 1);
+                return;
+            }
+            removeConversation(convId);
+            if (currentConvId_ == convId) {
+                chat_->clearConversation();
+                currentConvId_.clear();
+            }
+        });
+        d.accept();
+    });
+    connect(closeBtn, &QPushButton::clicked, &d, &QDialog::accept);
+    d.exec();
 }
 
 void MainWindow::showAddContact() {
@@ -2705,6 +3051,7 @@ void MainWindow::showAddContact() {
 
 void MainWindow::showProfileMenu() {
     QMenu menu(this);
+    preparePopupMenu(&menu);
     auto* who = menu.addAction(QStringLiteral("%1  (%2)").arg(myNick_, myId_));
     who->setEnabled(false);
     menu.addSeparator();
@@ -2745,25 +3092,26 @@ void MainWindow::applyTheme(const QString& name) {
     themeName_ = name;
     qApp->setStyleSheet(appStyleSheet(ThemeManager::instance().theme()));
     const auto& t = ThemeManager::instance().theme();
-    if (auto* bar = findChild<QWidget*>(QStringLiteral("TitleBar")))
-        bar->setStyleSheet(QStringLiteral("QWidget#TitleBar { background:%1; border:none; "
-                                          "border-top-left-radius:14px; border-top-right-radius:14px; }")
-                               .arg(t.panelBg.name()));
-    if (nav_) nav_->refreshIcons();
-    if (themeCombo_) {
-        QSignalBlocker b(themeCombo_);
-        themeCombo_->setCurrentIndex(name == QStringLiteral("dark") ? 1 : 0);
+    if (winControls_) {
+        for (auto* b : winControls_->findChildren<QToolButton*>()) {
+            const int iconId = b->property("ctrlIcon").toInt();
+            Icon ic = static_cast<Icon>(iconId);
+            if (b == maxBtn_ && isMaximized()) ic = Icon::Restore;
+            b->setIcon(makeIcon(ic, t.subText, 13));
+        }
     }
-    if (filesList_)
-        filesList_->setStyleSheet(QStringLiteral(
-                                      "QListWidget { background: transparent; border: none; outline: none; }"
-                                      "QListWidget::item { background: %1; border: 1px solid %2; "
-                                      "border-radius: 8px; margin: 3px 0; }"
-                                      "QListWidget::item:hover { border-color: #07C160; }")
-                                      .arg(t.cardBg.name(), t.border.name()));
+    if (nav_) nav_->refreshIcons();
+    if (themeLightBtn_ && themeDarkBtn_) {
+        QSignalBlocker b1(themeLightBtn_);
+        QSignalBlocker b2(themeDarkBtn_);
+        const bool isDark = name == QStringLiteral("dark");
+        themeLightBtn_->setChecked(!isDark);
+        themeDarkBtn_->setChecked(isDark);
+    }
+    if (filesView_) filesView_->refreshTheme();
     if (contactList_)
         rebuildContacts();
-    if (loggedIn_ && filesList_) rebuildFiles();
+    if (loggedIn_ && filesView_) rebuildFiles();
 }
 
 void MainWindow::persistSettings() {
@@ -2831,16 +3179,30 @@ void MainWindow::showLogin() {
 // ---------------- window chrome ----------------
 
 bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
-    if (watched && watched->objectName() == QStringLiteral("TitleBar")) {
+    if (watched && watched->property("dragWindow").toBool()) {
+        auto* w = qobject_cast<QWidget*>(watched);
         if (event->type() == QEvent::MouseButtonPress) {
             auto* me = static_cast<QMouseEvent*>(event);
-            if (me->button() == Qt::LeftButton && windowHandle()) {
-                windowHandle()->startSystemMove();
-                return true;
+            if (me->button() == Qt::LeftButton && windowHandle() && w) {
+                QWidget* child = w->childAt(me->pos());
+                const bool interactive =
+                    qobject_cast<QAbstractButton*>(child) || qobject_cast<QLineEdit*>(child);
+                if (!interactive) {
+                    windowHandle()->startSystemMove();
+                    return true;
+                }
             }
         } else if (event->type() == QEvent::MouseButtonDblClick) {
-            isMaximized() ? showNormal() : showMaximized();
-            return true;
+            auto* me = static_cast<QMouseEvent*>(event);
+            if (me->button() == Qt::LeftButton && w) {
+                QWidget* child = w->childAt(me->pos());
+                const bool interactive =
+                    qobject_cast<QAbstractButton*>(child) || qobject_cast<QLineEdit*>(child);
+                if (!interactive) {
+                    isMaximized() ? showNormal() : showMaximized();
+                    return true;
+                }
+            }
         }
     }
     return QMainWindow::eventFilter(watched, event);
@@ -2877,12 +3239,16 @@ bool MainWindow::nativeEvent(const QByteArray& eventType, void* message, qintptr
 
 void MainWindow::resizeEvent(QResizeEvent* e) {
     QMainWindow::resizeEvent(e);
+    if (winControls_ && centralWidget()) {
+        winControls_->move(centralWidget()->width() - winControls_->width(), 0);
+        winControls_->raise();
+    }
     if (search_) search_->setGeometry(rect());
     if (isMaximized() || isFullScreen()) {
         clearMask();
     } else {
         QPainterPath rounded;
-        rounded.addRoundedRect(QRectF(rect()), 14, 14);
+        rounded.addRoundedRect(QRectF(rect()), 10, 10);
         setMask(QRegion(rounded.toFillPolygon().toPolygon()));
     }
 }
@@ -2891,7 +3257,7 @@ void MainWindow::changeEvent(QEvent* e) {
     QMainWindow::changeEvent(e);
     if (e->type() == QEvent::WindowStateChange && maxBtn_) {
         maxBtn_->setIcon(makeIcon(isMaximized() ? Icon::Restore : Icon::Maximize,
-                                  ThemeManager::instance().theme().subText, 15));
+                                  ThemeManager::instance().theme().subText, 13));
     }
 }
 

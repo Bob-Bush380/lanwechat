@@ -3,8 +3,9 @@ use std::time::{Duration, Instant};
 
 use prost::Message as ProstMessage;
 use shared_proto::ipc;
+use bytes::{Buf, BytesMut};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, mpsc};
 use tracing::{debug, info, warn};
 
 use crate::app_core::AppCore;
@@ -190,8 +191,80 @@ where
     let started = Instant::now();
     let mut heartbeat = tokio::time::interval(Duration::from_secs(5));
     heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut read_buf = BytesMut::with_capacity(64 * 1024);
+    let (resp_tx, mut resp_rx) = mpsc::unbounded_channel::<ipc::IpcPacket>();
 
     loop {
+        while read_buf.len() >= 4 {
+            let len = u32::from_be_bytes([read_buf[0], read_buf[1], read_buf[2], read_buf[3]]) as usize;
+            if len == 0 || len > MAX_FRAME {
+                anyhow::bail!("invalid IPC frame length {len}");
+            }
+            if read_buf.len() < 4 + len {
+                break;
+            }
+            read_buf.advance(4);
+            let body = read_buf.split_to(len);
+            let packet = match ipc::IpcPacket::decode(&body[..]) {
+                Ok(p) => p,
+                Err(_) => {
+                    let _ = resp_tx.send(ipc::IpcPacket {
+                        request_id: 0,
+                        payload: Some(ipc::ipc_packet::Payload::Error(ipc::ErrorResponse {
+                            code: 400,
+                            message: "malformed protobuf frame".into(),
+                        })),
+                    });
+                    continue;
+                }
+            };
+            let request_id = packet.request_id;
+            match packet.payload {
+                Some(ipc::ipc_packet::Payload::AppRequest(req)) => {
+                    let core_c = core.clone();
+                    let tx_c = resp_tx.clone();
+                    tokio::spawn(async move {
+                        let resp = handle_app_request(&core_c, req).await;
+                        let _ = tx_c.send(ipc::IpcPacket {
+                            request_id,
+                            payload: Some(ipc::ipc_packet::Payload::AppResponse(resp)),
+                        });
+                    });
+                }
+                Some(ipc::ipc_packet::Payload::Ping(p)) => {
+                    let _ = resp_tx.send(ipc::IpcPacket {
+                        request_id,
+                        payload: Some(ipc::ipc_packet::Payload::Pong(ipc::PongResponse {
+                            client_timestamp_ms: p.client_timestamp_ms,
+                            core_timestamp_ms: now_ms(),
+                            echo_payload: p.echo_payload,
+                        })),
+                    });
+                }
+                Some(ipc::ipc_packet::Payload::Shutdown(_)) => {
+                    let _ = resp_tx.send(ipc::IpcPacket {
+                        request_id,
+                        payload: Some(ipc::ipc_packet::Payload::ShutdownResp(
+                            ipc::ShutdownResponse { ok: true },
+                        )),
+                    });
+                    let core_c = core.clone();
+                    tokio::spawn(async move {
+                        core_c.logout().await;
+                    });
+                }
+                None | Some(_) => {
+                    let _ = resp_tx.send(ipc::IpcPacket {
+                        request_id,
+                        payload: Some(ipc::ipc_packet::Payload::Error(ipc::ErrorResponse {
+                            code: 400,
+                            message: "unexpected IPC payload".into(),
+                        })),
+                    });
+                }
+            }
+        }
+
         tokio::select! {
             _ = heartbeat.tick() => {
                 let pkt = ipc::IpcPacket {
@@ -203,6 +276,11 @@ where
                         })),
                     })),
                 };
+                if stream.write_all(&frame(&pkt)).await.is_err() {
+                    break;
+                }
+            }
+            Some(pkt) = resp_rx.recv() => {
                 if stream.write_all(&frame(&pkt)).await.is_err() {
                     break;
                 }
@@ -224,86 +302,17 @@ where
                     Err(broadcast::error::RecvError::Closed) => break,
                 }
             }
-            read = read_frame(stream) => {
-                let Some(body) = read? else { break };
-                let packet = match ipc::IpcPacket::decode(body.as_slice()) {
-                    Ok(p) => p,
-                    Err(_) => {
-                        let resp = ipc::IpcPacket {
-                            request_id: 0,
-                            payload: Some(ipc::ipc_packet::Payload::Error(ipc::ErrorResponse {
-                                code: 400,
-                                message: "malformed protobuf frame".into(),
-                            })),
-                        };
-                        let _ = stream.write_all(&frame(&resp)).await;
-                        continue;
-                    }
-                };
-                let request_id = packet.request_id;
-                match packet.payload {
-                    Some(ipc::ipc_packet::Payload::AppRequest(req)) => {
-                        let resp = handle_app_request(&core, req).await;
-                        let pkt = ipc::IpcPacket {
-                            request_id,
-                            payload: Some(ipc::ipc_packet::Payload::AppResponse(resp)),
-                        };
-                        if stream.write_all(&frame(&pkt)).await.is_err() {
-                            break;
-                        }
-                    }
-                    Some(ipc::ipc_packet::Payload::Ping(p)) => {
-                        let pkt = ipc::IpcPacket {
-                            request_id,
-                            payload: Some(ipc::ipc_packet::Payload::Pong(ipc::PongResponse {
-                                client_timestamp_ms: p.client_timestamp_ms,
-                                core_timestamp_ms: now_ms(),
-                                echo_payload: p.echo_payload,
-                            })),
-                        };
-                        let _ = stream.write_all(&frame(&pkt)).await;
-                    }
-                    Some(ipc::ipc_packet::Payload::Shutdown(_)) => {
-                        let pkt = ipc::IpcPacket {
-                            request_id,
-                            payload: Some(ipc::ipc_packet::Payload::ShutdownResp(
-                                ipc::ShutdownResponse { ok: true },
-                            )),
-                        };
-                        let _ = stream.write_all(&frame(&pkt)).await;
-                        core.logout().await;
-                    }
-                    None | Some(_) => {
-                        let pkt = ipc::IpcPacket {
-                            request_id,
-                            payload: Some(ipc::ipc_packet::Payload::Error(ipc::ErrorResponse {
-                                code: 400,
-                                message: "unexpected IPC payload".into(),
-                            })),
-                        };
-                        let _ = stream.write_all(&frame(&pkt)).await;
-                    }
+            read_res = stream.read_buf(&mut read_buf) => {
+                match read_res {
+                    Ok(0) => break,
+                    Ok(_) => {}
+                    Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => break,
+                    Err(e) => return Err(e.into()),
                 }
             }
         }
     }
     Ok(())
-}
-
-async fn read_frame<S: AsyncReadExt + Unpin>(stream: &mut S) -> anyhow::Result<Option<Vec<u8>>> {
-    let mut len_buf = [0u8; 4];
-    match stream.read_exact(&mut len_buf).await {
-        Ok(_) => {}
-        Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => return Ok(None),
-        Err(e) => return Err(e.into()),
-    }
-    let len = u32::from_be_bytes(len_buf) as usize;
-    if len == 0 || len > MAX_FRAME {
-        anyhow::bail!("invalid IPC frame length {len}");
-    }
-    let mut body = vec![0u8; len];
-    stream.read_exact(&mut body).await?;
-    Ok(Some(body))
 }
 
 async fn handle_app_request(core: &Arc<AppCore>, req: ipc::AppRequest) -> ipc::AppResponse {

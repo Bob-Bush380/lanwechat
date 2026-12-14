@@ -57,7 +57,20 @@ IpcClient::IpcClient(QObject* parent) : QObject(parent) {
     connect(socket_, &QLocalSocket::errorOccurred, this, &IpcClient::onSocketError);
     connect(socket_, &QLocalSocket::disconnected, this, [this]() {
         authenticated_ = false;
+        const auto pendingCopy = pending_;
+        pending_.clear();
+        for (auto it = pendingCopy.constBegin(); it != pendingCopy.constEnd(); ++it) {
+            if (it.value()) {
+                AppResponse fail;
+                fail.ok = false;
+                fail.error = "与核心服务连接已断开";
+                it.value()(fail);
+            }
+        }
         emit disconnected();
+        if (!shuttingDown_ && !endpoint_.isEmpty()) {
+            QTimer::singleShot(300, this, [this]() { tryConnectNext(); });
+        }
     });
 }
 
@@ -290,6 +303,20 @@ void IpcClient::handleDecodedPacket(const IpcPacket& pkt) {
 }
 
 void IpcClient::request(const AppRequest& req, ResponseCallback cb) {
+    if (socket_->state() != QLocalSocket::ConnectedState) {
+        if (!shuttingDown_ && socket_->state() == QLocalSocket::UnconnectedState && !endpoint_.isEmpty()) {
+            tryConnectNext();
+        }
+        if (cb) {
+            QTimer::singleShot(0, this, [cb = std::move(cb)]() {
+                AppResponse fail;
+                fail.ok = false;
+                fail.error = "与核心服务连接尚未就绪，请稍后重试";
+                cb(fail);
+            });
+        }
+        return;
+    }
     const quint64 id = nextReqId_++;
     if (cb) pending_.insert(id, std::move(cb));
     IpcPacket pkt;

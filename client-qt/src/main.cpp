@@ -27,29 +27,16 @@ public:
         v->setSpacing(6);
 
         auto* logo = new QLabel(this);
-        QPixmap pm(56, 56);
-        pm.fill(Qt::transparent);
-        {
-            QPainter p(&pm);
-            p.setRenderHint(QPainter::Antialiasing, true);
-            QLinearGradient g(0, 0, 56, 56);
-            g.setColorAt(0, QColor("#0ADB6D"));
-            g.setColorAt(1, QColor("#05A24F"));
-            p.setBrush(g);
-            p.setPen(Qt::NoPen);
-            p.drawRoundedRect(QRectF(0, 0, 56, 56), 14, 14);
-            p.drawPixmap(14, 14, ui::iconPixmap(ui::Icon::Chat, Qt::white, 28));
-        }
-        logo->setPixmap(pm);
+        logo->setPixmap(ui::appLogoPixmap(56, 2.0));
         v->addWidget(logo);
         auto* title = new QLabel(QStringLiteral("LAN WECHAT"), this);
         title->setStyleSheet(
             QStringLiteral("font-size:22px; font-weight:600; letter-spacing:2px; color:#1A1A1A;"));
         v->addWidget(title);
-        auto* sub = new QLabel(QStringLiteral("局域网 · 端到端加密"), this);
+        auto* sub = new QLabel(QStringLiteral("局域网即时通讯"), this);
         sub->setStyleSheet(QStringLiteral("font-size:12px; color:#7A7A7A;"));
         v->addWidget(sub);
-        status_ = new QLabel(QStringLiteral("正在启动加密核心…"), this);
+        status_ = new QLabel(QStringLiteral("正在启动服务…"), this);
         status_->setStyleSheet(QStringLiteral("font-size:12px; color:#07A854;"));
         v->addSpacing(10);
         v->addWidget(status_);
@@ -84,7 +71,7 @@ protected:
 private:
     QLabel* status_ = nullptr;
     QTimer* dots_ = nullptr;
-    QString statusText_ = QStringLiteral("正在启动加密核心");
+    QString statusText_ = QStringLiteral("正在启动服务");
     int dotCount_ = 0;
 };
 
@@ -93,10 +80,15 @@ int main(int argc, char** argv) {
     QApplication::setApplicationName(QStringLiteral("LAN WECHAT"));
     QApplication::setOrganizationName(QStringLiteral("LanWeChat"));
     QApplication::setApplicationVersion(QStringLiteral("0.1.0"));
+    QApplication::setWindowIcon(ui::appLogoIcon());
     QApplication::setStyle(QStyleFactory::create(QStringLiteral("Fusion")));
 
-    QFont font(QStringLiteral("Microsoft YaHei UI"));
+    QFont font;
+    font.setFamilies({QStringLiteral("Microsoft YaHei UI"), QStringLiteral("PingFang SC"),
+                      QStringLiteral("Noto Sans CJK SC"), QStringLiteral("Microsoft YaHei"),
+                      QStringLiteral("Segoe UI")});
     font.setPixelSize(13);
+    font.setStyleStrategy(QFont::PreferAntialias);
     QApplication::setFont(font);
     qApp->setStyleSheet(ui::appStyleSheet(ui::ThemeManager::instance().theme()));
 

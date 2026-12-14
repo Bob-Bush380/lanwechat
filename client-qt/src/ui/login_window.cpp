@@ -73,17 +73,9 @@ protected:
         p.drawLine(QPointF(142, height() * 0.34 + 112), QPointF(286, height() * 0.34 + 112));
         p.drawLine(QPointF(142, height() * 0.34 + 130), QPointF(250, height() * 0.34 + 130));
 
-        // lock badge
-        const QPointF c(width() / 2.0, height() * 0.21);
-        p.setBrush(QColor(255, 255, 255, 235));
-        p.setPen(Qt::NoPen);
-        p.drawEllipse(c, 27, 27);
-        p.setPen(QPen(QColor("#06A854"), 3, Qt::SolidLine, Qt::RoundCap));
-        p.setBrush(Qt::NoBrush);
-        p.drawArc(QRectF(c.x() - 8, c.y() - 9, 16, 16), 0, 180 * 16);
-        p.setBrush(QColor("#06A854"));
-        p.setPen(Qt::NoPen);
-        p.drawRoundedRect(QRectF(c.x() - 10, c.y() - 1, 20, 15), 3, 3);
+        // brand logo badge
+        const QPixmap logo = appLogoPixmap(58, 2.0);
+        p.drawPixmap(qRound(width() / 2.0 - 29), qRound(height() * 0.21 - 29), logo);
 
         p.setPen(Qt::white);
         QFont f = font();
@@ -99,12 +91,12 @@ protected:
         p.setFont(f);
         p.setPen(QColor(255, 255, 255, 210));
         p.drawText(QRect(0, height() - 128, width(), 24), Qt::AlignCenter,
-                   QStringLiteral("局域网 · 端到端加密"));
+                   QStringLiteral("局域网即时通讯"));
         f.setPixelSize(11);
         p.setFont(f);
         p.setPen(QColor(255, 255, 255, 140));
         p.drawText(QRect(0, height() - 40, width(), 20), Qt::AlignCenter,
-                   QStringLiteral("Double Ratchet · Sender Keys · X3DH"));
+                   QStringLiteral("轻量 · 简洁 · 高效"));
         p.restore();
     }
 };
@@ -113,6 +105,7 @@ LoginWindow::LoginWindow(ipc::IpcClient* ipc, QWidget* parent) : QWidget(parent)
     setWindowFlags(Qt::Window | Qt::FramelessWindowHint);
     setAttribute(Qt::WA_TranslucentBackground, true);
     setFixedSize(940, 660);
+    setWindowIcon(appLogoIcon());
     buildUi();
 }
 
@@ -245,7 +238,7 @@ QWidget* LoginWindow::buildFormPanel() {
     form->addWidget(switchBtn_, 0, Qt::AlignHCenter);
     form->addStretch(1);
 
-    auto* footer = new QLabel(QStringLiteral("私钥仅保存在本机 · 服务器无法读取消息内容"), center);
+    auto* footer = new QLabel(QStringLiteral("消息记录保存在本地设备"), center);
     footer->setObjectName(QStringLiteral("Hint"));
     footer->setAlignment(Qt::AlignCenter);
     form->addWidget(footer);
@@ -414,7 +407,7 @@ void LoginWindow::showServerDialog() {
 
 void LoginWindow::updateMode() {
     titleLabel_->setText(registerMode_ ? QStringLiteral("创建账号") : QStringLiteral("登录"));
-    subLabel_->setText(registerMode_ ? QStringLiteral("账号与密钥将保存在本机")
+    subLabel_->setText(registerMode_ ? QStringLiteral("账号资料将保存在本机")
                                      : QStringLiteral("使用本机账号登录，服务器自动发现"));
     nickLabel_->setVisible(registerMode_);
     nickEdit_->setVisible(registerMode_);

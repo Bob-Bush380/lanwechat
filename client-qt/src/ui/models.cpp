@@ -2,7 +2,6 @@
 #include "ui_common.hpp"
 
 #include <QApplication>
-#include <algorithm>
 #include <QDateTime>
 #include <QEvent>
 #include <QFontMetrics>
@@ -11,6 +10,7 @@
 #include <QPainterPath>
 #include <QStyle>
 #include <QtMath>
+#include <algorithm>
 
 namespace lanwechat::ui {
 
@@ -310,7 +310,7 @@ const Attachment& AttachmentListModel::at(int row) const { return rows_.at(row);
 SessionItemDelegate::SessionItemDelegate(QObject* parent) : QStyledItemDelegate(parent) {}
 
 QSize SessionItemDelegate::sizeHint(const QStyleOptionViewItem&, const QModelIndex&) const {
-    return QSize(260, 66);
+    return QSize(256, 64);
 }
 
 void SessionItemDelegate::paint(QPainter* p, const QStyleOptionViewItem& opt,
@@ -330,18 +330,26 @@ void SessionItemDelegate::paint(QPainter* p, const QStyleOptionViewItem& opt,
     const QString type = index.data(SessionListModel::TypeRole).toString();
     const QString peer = index.data(SessionListModel::PeerRole).toString();
 
-    QRect r = opt.rect.adjusted(6, 2, -6, -2);
+    const QRect r = opt.rect.adjusted(6, 2, -6, -2);
+    QColor rowBg = t.panelBg;
     if (opt.state & QStyle::State_Selected) {
-        p->setBrush(t.selectedBg);
+        rowBg = t.selectedBg;
+        p->setBrush(rowBg);
         p->setPen(Qt::NoPen);
         p->drawRoundedRect(r, 6, 6);
     } else if (opt.state & QStyle::State_MouseOver) {
-        p->setBrush(t.hoverBg);
+        rowBg = t.hoverBg;
+        p->setBrush(rowBg);
+        p->setPen(Qt::NoPen);
+        p->drawRoundedRect(r, 6, 6);
+    } else if (pinned) {
+        rowBg = t.dark ? QColor("#242424") : QColor("#ECECEC");
+        p->setBrush(rowBg);
         p->setPen(Qt::NoPen);
         p->drawRoundedRect(r, 6, 6);
     }
 
-    const int av = 44;
+    const int av = 40;
     const QRect avRect(r.left() + 8, r.top() + (r.height() - av) / 2, av, av);
     if (type == QStringLiteral("group")) {
         QStringList members;
@@ -355,11 +363,33 @@ void SessionItemDelegate::paint(QPainter* p, const QStyleOptionViewItem& opt,
         p->drawPixmap(avRect, renderAvatar(peer.isEmpty() ? convId : peer, title, av));
     }
 
+    if (unread > 0) {
+        if (muted) {
+            const QRect dot(avRect.right() - 4, avRect.top() - 3, 9, 9);
+            p->setPen(QPen(rowBg, 1.5));
+            p->setBrush(t.badge);
+            p->drawEllipse(dot);
+        } else {
+            const QString txt = unread > 99 ? QStringLiteral("99+") : QString::number(unread);
+            QFont bf = opt.font;
+            bf.setPixelSize(10);
+            bf.setWeight(QFont::Medium);
+            p->setFont(bf);
+            const int bw = qMax(16, QFontMetrics(bf).horizontalAdvance(txt) + 8);
+            const QRect badge(avRect.right() - bw / 2, avRect.top() - 5, bw, 16);
+            p->setPen(QPen(rowBg, 1.5));
+            p->setBrush(t.badge);
+            p->drawRoundedRect(badge, 8, 8);
+            p->setPen(Qt::white);
+            p->drawText(badge, Qt::AlignCenter, txt);
+        }
+    }
+
     const int textLeft = avRect.right() + 10;
-    const QRect titleRect(textLeft, r.top() + 11, r.width() - textLeft - r.left() - 48, 20);
+    const QRect titleRect(textLeft, r.top() + 9, r.right() - textLeft - 56, 20);
     QFont f = opt.font;
     f.setPixelSize(14);
-    f.setWeight(QFont::DemiBold);
+    f.setWeight(QFont::Normal);
     p->setFont(f);
     p->setPen(t.text);
     const QFontMetrics fm(f);
@@ -367,59 +397,59 @@ void SessionItemDelegate::paint(QPainter* p, const QStyleOptionViewItem& opt,
                 fm.elidedText(title, Qt::ElideRight, titleRect.width()));
 
     int previewLeft = textLeft;
+    QFont pf = opt.font;
+    pf.setPixelSize(12);
+    pf.setWeight(QFont::Normal);
+    const QFontMetrics pfm(pf);
     if (!draft.isEmpty()) {
-        QFont df = opt.font;
-        df.setPixelSize(12);
-        p->setFont(df);
+        p->setFont(pf);
         p->setPen(t.danger);
         const QString tag = QStringLiteral("[草稿]");
-        p->drawText(QRect(previewLeft, r.top() + 37, fm.horizontalAdvance(tag) + 2, 18),
-                    Qt::AlignLeft | Qt::AlignVCenter, tag);
-        previewLeft += fm.horizontalAdvance(tag) + 4;
-        f = df;
-    } else {
-        f.setPixelSize(12);
-        f.setWeight(QFont::Normal);
-        p->setFont(f);
+        const int tw = pfm.horizontalAdvance(tag) + 2;
+        p->drawText(QRect(previewLeft, r.top() + 33, tw, 18), Qt::AlignLeft | Qt::AlignVCenter, tag);
+        previewLeft += tw + 3;
     }
+    p->setFont(pf);
     p->setPen(t.subText);
     const QString shown = draft.isEmpty() ? preview : draft;
-    const int previewWidth = r.right() - 40 - previewLeft;
-    p->drawText(QRect(previewLeft, r.top() + 36, previewWidth, 18), Qt::AlignLeft | Qt::AlignVCenter,
-                fm.elidedText(shown, Qt::ElideRight, previewWidth));
+    const int previewRightPad = muted ? 26 : 8;
+    const int previewWidth = qMax(20, r.right() - previewRightPad - previewLeft);
+    p->drawText(QRect(previewLeft, r.top() + 33, previewWidth, 18), Qt::AlignLeft | Qt::AlignVCenter,
+                pfm.elidedText(shown, Qt::ElideRight, previewWidth));
 
     if (muted) {
-        p->drawPixmap(r.right() - 34, r.top() + 10,
-                      iconPixmap(Icon::Mute, t.muted, 14, qApp->devicePixelRatio()));
-    }
-    if (pinned) {
-        p->drawPixmap(r.left() + 2, r.top() + 8, iconPixmap(Icon::Pin, t.muted, 10, qApp->devicePixelRatio()));
+        p->drawPixmap(r.right() - 22, r.top() + 35,
+                      iconPixmap(Icon::Mute, t.muted, 13, qApp->devicePixelRatio()));
     }
 
     QFont tf = opt.font;
     tf.setPixelSize(11);
     p->setFont(tf);
     p->setPen(t.muted);
-    p->drawText(QRect(r.right() - 70, r.top() + 12, 62, 16), Qt::AlignRight | Qt::AlignVCenter, time);
+    p->drawText(QRect(r.right() - 62, r.top() + 10, 54, 16), Qt::AlignRight | Qt::AlignVCenter, time);
 
-    if (unread > 0) {
-        const QString txt = unread > 99 ? QStringLiteral("99+") : QString::number(unread);
-        QFont bf = opt.font;
-        bf.setPixelSize(10);
-        bf.setWeight(QFont::DemiBold);
-        p->setFont(bf);
-        const int w = qMax(17, QFontMetrics(bf).horizontalAdvance(txt) + 9);
-        const QRect badge(r.right() - w - 6, r.top() + 38, w, 17);
-        p->setPen(Qt::NoPen);
-        p->setBrush(muted ? t.muted : t.badge);
-        p->drawRoundedRect(badge, 8.5, 8.5);
-        p->setPen(Qt::white);
-        p->drawText(badge, Qt::AlignCenter, txt);
-    }
     p->restore();
 }
 
 // ---------- Message delegate ----------
+
+static QPainterPath buildBubblePath(const QRectF& br, qreal radius, bool mine) {
+    QPainterPath p;
+    p.addRoundedRect(br, radius, radius);
+    QPainterPath tail;
+    const qreal ty = qMin(br.top() + 13.0, br.bottom() - 10.0);
+    if (mine) {
+        tail.moveTo(br.right() - 0.5, ty);
+        tail.lineTo(br.right() + 5.5, ty + 4.5);
+        tail.lineTo(br.right() - 0.5, ty + 9.0);
+    } else {
+        tail.moveTo(br.left() + 0.5, ty);
+        tail.lineTo(br.left() - 5.5, ty + 4.5);
+        tail.lineTo(br.left() + 0.5, ty + 9.0);
+    }
+    tail.closeSubpath();
+    return p.united(tail);
+}
 
 MessageItemDelegate::MessageItemDelegate(MessageListModel* model, QObject* parent)
     : QStyledItemDelegate(parent), model_(model) {}
@@ -441,18 +471,18 @@ MessageItemDelegate::Layout MessageItemDelegate::layoutFor(const Message& msg,
                msg.sender_id == "system" || msg.is_revoked;
 
     int y = 6;
-    if (l.showTime) y += 22;
+    if (l.showTime) y += 26;
 
     if (l.system) {
-        l.height = y + 30 + 8;
-        l.bubble = QRect(0, y, w, 30);
+        l.height = y + 28 + 8;
+        l.bubble = QRect(0, y, w, 28);
         return l;
     }
 
-    const int margin = 16;
+    const int margin = 20;
     const int av = 36;
     const int gap = 10;
-    const int maxBubble = qMin(480, static_cast<int>(w * 0.60));
+    const int maxBubble = qMin(480, static_cast<int>(w * 0.62));
     const int maxTextW = maxBubble - 24;
 
     QFont textFont = opt.font;
@@ -471,8 +501,8 @@ MessageItemDelegate::Layout MessageItemDelegate::layoutFor(const Message& msg,
     int replyH = 0;
     int replyW = 0;
     if (!msg.reply_to_uuid.empty()) {
-        replyH = 38;
-        replyW = qMin(maxTextW, 150);
+        replyH = 34;
+        replyW = qMin(maxTextW, 170);
     }
 
     int attachW = 0;
@@ -484,65 +514,105 @@ MessageItemDelegate::Layout MessageItemDelegate::layoutFor(const Message& msg,
             const auto& a = msg.attachment;
             int iw = 200, ih = 150;
             if (a.width > 0 && a.height > 0) {
-                const double scale = qMin(230.0 / a.width, 230.0 / a.height);
-                iw = qMax(90, static_cast<int>(a.width * scale));
-                ih = qMax(70, static_cast<int>(a.height * scale));
+                const double scale = qMin(240.0 / a.width, 240.0 / a.height);
+                iw = qMax(88, static_cast<int>(a.width * scale));
+                ih = qMax(68, static_cast<int>(a.height * scale));
             }
             attachW = iw;
             attachH = ih;
         } else {
-            attachW = 260;
-            attachH = 74;
+            const int cardW = qMin(312, maxBubble);
+            const int tw = qMax(100, cardW - 76);
+            QFont fnFont = opt.font;
+            fnFont.setPixelSize(13);
+            fnFont.setWeight(QFont::Medium);
+            const QFontMetrics fnFm(fnFont);
+            const QString fileName = QString::fromStdString(msg.attachment.file_name);
+            const QRect fnRect = fnFm.boundingRect(
+                QRect(0, 0, tw, 1000), Qt::TextWordWrap | Qt::TextWrapAnywhere, fileName);
+            const QString st = QString::fromStdString(msg.attachment.transfer_state).toLower();
+            const bool showBar =
+                (st == QStringLiteral("preparing") || st == QStringLiteral("active") ||
+                 st == QStringLiteral("pending") || st == QStringLiteral("paused")) &&
+                msg.attachment.total_bytes > 0;
+            attachW = cardW;
+            attachH = qMax(82, 14 + fnRect.height() + 10 + 18 + (showBar ? 14 : 10));
         }
     }
 
+    const bool standaloneImage = msg.has_attachment && isImage && textH == 0 && replyH == 0;
+    const bool standaloneFile = msg.has_attachment && !isImage && textH == 0 && replyH == 0;
+
     const int contentW = qMax(textW, qMax(replyW, attachW));
     int bubbleW = contentW + 24;
-    if (isImage && textH == 0 && replyH == 0) bubbleW = attachW + 6;
-    bubbleW = qMin(maxBubble, qMax(48, bubbleW));
+    if (standaloneImage || standaloneFile) {
+        bubbleW = attachW;
+    } else {
+        bubbleW = qMin(maxBubble, qMax(42, bubbleW));
+    }
 
-    int bubbleH = 20; // padding
-    if (textH > 0) bubbleH += textH;
-    if (replyH > 0) bubbleH += replyH + (textH > 0 ? 6 : 0);
-    if (attachH > 0) bubbleH += attachH + (textH > 0 || replyH > 0 ? 6 : 0);
-    if (isImage && textH == 0 && replyH == 0) bubbleH = attachH + 6;
-    if (textH == 0 && replyH == 0 && attachH == 0) bubbleH = 24;
+    int bubbleH = 18;
+    if (standaloneImage || standaloneFile) {
+        bubbleH = attachH;
+    } else {
+        if (textH > 0) bubbleH += textH;
+        if (replyH > 0) bubbleH += replyH + (textH > 0 ? 6 : 0);
+        if (attachH > 0) bubbleH += attachH + (textH > 0 || replyH > 0 ? 6 : 0);
+        if (textH == 0 && replyH == 0 && attachH == 0) bubbleH = 36;
+    }
 
-    const int nameH = (msg.is_mine ? 0 : 16);
+    const int nameH = (!msg.is_mine && showSenderName && !msg.sender_name.empty()) ? 17 : 0;
     const int bubbleTop = y + nameH;
     const int sideX = msg.is_mine ? (w - margin - av - gap - bubbleW)
                                   : (margin + av + gap);
     l.avatar = QRect(msg.is_mine ? w - margin - av : margin, y, av, av);
-    l.name = QRect(sideX, y, bubbleW, 16);
+    l.name = QRect(sideX, y - 1, bubbleW, 15);
     l.bubble = QRect(sideX, bubbleTop, bubbleW, bubbleH);
 
-    int cy = bubbleTop + 10;
-    if (replyH > 0) {
-        l.reply = QRect(sideX + 10, cy, bubbleW - 20, replyH);
-        cy += replyH + 6;
-    }
-    if (textH > 0) {
-        l.text = QRect(sideX + 12, cy, bubbleW - 24, textH);
-        cy += textH + (attachH > 0 ? 6 : 0);
-    }
-    if (attachH > 0) {
-        if (isImage && textH == 0 && replyH == 0)
-            l.attachment = QRect(sideX + 3, bubbleTop + 3, bubbleW - 6, bubbleH - 6);
-        else
+    if (standaloneImage || standaloneFile) {
+        l.attachment = l.bubble;
+        if (standaloneImage) l.image = l.attachment;
+    } else {
+        int cy = bubbleTop + 9;
+        if (replyH > 0) {
+            l.reply = QRect(sideX + 10, cy, bubbleW - 20, replyH);
+            cy += replyH + 6;
+        }
+        if (textH > 0) {
+            l.text = QRect(sideX + 12, cy, bubbleW - 24, textH);
+            cy += textH + (attachH > 0 ? 6 : 0);
+        }
+        if (attachH > 0) {
             l.attachment = QRect(sideX + 10, cy, bubbleW - 20, attachH);
-        if (isImage) l.image = l.attachment;
+            if (isImage) l.image = l.attachment;
+        }
+    }
+    if (msg.has_attachment && !isImage && !l.attachment.isNull()) {
+        const QString st = QString::fromStdString(msg.attachment.transfer_state).toLower();
+        if (st == QStringLiteral("preparing") || st == QStringLiteral("active") ||
+            st == QStringLiteral("pending") || st == QStringLiteral("paused") ||
+            st == QStringLiteral("failed")) {
+            const bool showBar =
+                (st == QStringLiteral("preparing") || st == QStringLiteral("active") ||
+                 st == QStringLiteral("pending") || st == QStringLiteral("paused")) &&
+                msg.attachment.total_bytes > 0;
+            const int actionY = l.attachment.bottom() - (showBar ? 30 : 26);
+            // Keep strictly inside the left text column (10px left of 38px badge at right - 52).
+            l.fileAction = QRect(l.attachment.right() - 102, actionY, 40, 20);
+        }
     }
 
     int bottom = bubbleTop + bubbleH;
     if (msg.is_mine) {
-        l.status = QRect(sideX, bottom + 2, bubbleW, 16);
-        l.retry = QRect(sideX + bubbleW - 18, bottom + 2, 16, 16);
-        bottom += 18;
+        l.status = QRect(sideX, bottom + 2, bubbleW, 15);
+        l.retry = QRect(sideX + bubbleW - 16, bottom + 2, 15, 15);
+        const QString st = QString::fromStdString(msg.send_status);
+        if (st == "sending" || st == "failed") bottom += 17;
     }
     if (msg.is_revoked && msg.is_mine) {
         l.reedit = QRect(sideX + bubbleW + 8, bubbleTop + 6, 60, 18);
     }
-    l.height = bottom + 8;
+    l.height = bottom + 10;
     return l;
 }
 
@@ -556,13 +626,15 @@ QSize MessageItemDelegate::sizeHint(const QStyleOptionViewItem& opt,
 static void paintAttachmentImage(QPainter* p, const QRect& rect, const Attachment& a,
                                  const Theme& t) {
     p->save();
+    p->setRenderHint(QPainter::Antialiasing, true);
     QPainterPath clip;
-    clip.addRoundedRect(rect, 5, 5);
+    clip.addRoundedRect(rect, 6, 6);
     p->setClipPath(clip);
     QString path = QString::fromStdString(a.thumb_path);
     if (path.isEmpty()) path = QString::fromStdString(a.local_path);
     QPixmap pm;
     if (!path.isEmpty()) pm.load(path);
+    const QString st = QString::fromStdString(a.transfer_state).toLower();
     if (!pm.isNull()) {
         const QPixmap scaled = pm.scaled(rect.size(), Qt::KeepAspectRatioByExpanding,
                                          Qt::SmoothTransformation);
@@ -572,7 +644,8 @@ static void paintAttachmentImage(QPainter* p, const QRect& rect, const Attachmen
     } else {
         p->fillRect(rect, t.dark ? QColor("#2A2A2A") : QColor("#E4E4E4"));
         p->drawPixmap(rect.center() - QPoint(14, 14), iconPixmap(Icon::Image, t.muted, 28));
-        if (a.transfer_state == "active" || a.transfer_state == "pending") {
+        if (st == QStringLiteral("preparing") || st == QStringLiteral("active") ||
+            st == QStringLiteral("pending")) {
             p->setPen(t.accent);
             QFont f = p->font();
             f.setPixelSize(11);
@@ -581,83 +654,153 @@ static void paintAttachmentImage(QPainter* p, const QRect& rect, const Attachmen
                         QStringLiteral("传输中…"));
         }
     }
-    const bool active = a.transfer_state == "active" || a.transfer_state == "pending" ||
-                        a.transfer_state == "paused";
+    const bool active = st == QStringLiteral("preparing") || st == QStringLiteral("active") ||
+                        st == QStringLiteral("pending") || st == QStringLiteral("paused");
     if (active && a.total_bytes > 0) {
         const double ratio = qBound(0.0, a.transferred_bytes / double(a.total_bytes), 1.0);
-        const int bh = 26;
+        const int bh = 24;
         p->fillRect(QRect(rect.left(), rect.bottom() - bh, rect.width(), bh),
-                    QColor(0, 0, 0, 110));
+                    QColor(0, 0, 0, 120));
         p->setPen(Qt::white);
         QFont f = p->font();
         f.setPixelSize(11);
         p->setFont(f);
-        p->drawText(QRect(rect.left(), rect.bottom() - bh, rect.width(), bh), Qt::AlignCenter,
-                    QStringLiteral("%1%").arg(int(ratio * 100)));
+        const QString lbl = st == QStringLiteral("paused")
+                                ? QStringLiteral("已暂停 %1%").arg(int(ratio * 100))
+                                : QStringLiteral("%1%").arg(int(ratio * 100));
+        p->drawText(QRect(rect.left(), rect.bottom() - bh, rect.width(), bh), Qt::AlignCenter, lbl);
     }
-    if (a.transfer_state == "failed") {
-        p->fillRect(rect, QColor(0, 0, 0, 90));
+    if (st == QStringLiteral("failed")) {
+        p->fillRect(rect, QColor(0, 0, 0, 100));
         p->drawPixmap(rect.center() - QPoint(16, 16),
                       iconPixmap(Icon::Retry, QColor("#FFFFFF"), 32));
     }
+    p->setClipping(false);
+    p->setPen(QPen(t.dark ? QColor(255, 255, 255, 22) : QColor(0, 0, 0, 20), 1));
+    p->setBrush(Qt::NoBrush);
+    p->drawRoundedRect(QRectF(rect).adjusted(0.5, 0.5, -0.5, -0.5), 6, 6);
     p->restore();
 }
 
 static void paintFileCard(QPainter* p, const QRect& rect, const Attachment& a, const Theme& t,
-                          bool mine) {
+                          bool mine, bool withTail) {
     p->save();
     p->setRenderHint(QPainter::Antialiasing, true);
-    const QColor card = mine ? (t.dark ? QColor("#1E4B36") : QColor("#FFFFFF")) : t.cardBg;
-    p->setPen(QPen(t.border, 1));
-    p->setBrush(card);
-    p->drawRoundedRect(rect.adjusted(0, 0, -1, -1), 6, 6);
+    const QColor card = t.cardBg;
+    const QColor edge = t.dark ? QColor(255, 255, 255, 14) : QColor(0, 0, 0, 18);
+    const QRectF br = QRectF(rect).adjusted(0.5, 0.5, -0.5, -0.5);
+    if (withTail) {
+        const QPainterPath path = buildBubblePath(br, 6, mine);
+        p->setPen(QPen(edge, 1));
+        p->setBrush(card);
+        p->drawPath(path);
+    } else {
+        p->setPen(QPen(edge, 1));
+        p->setBrush(card);
+        p->drawRoundedRect(br, 6, 6);
+    }
 
-    const QRect iconRect(rect.left() + 10, rect.top() + 13, 46, 46);
-    p->setPen(Qt::NoPen);
-    p->setBrush(t.accentSoft);
-    p->drawRoundedRect(iconRect, 5, 5);
-    p->drawPixmap(iconRect.center() - QPoint(13, 13), iconPixmap(Icon::File, t.accent, 26));
+    const QString st = QString::fromStdString(a.transfer_state).toLower();
+    const bool showBar =
+        (st == QStringLiteral("preparing") || st == QStringLiteral("active") ||
+         st == QStringLiteral("pending") || st == QStringLiteral("paused")) &&
+        a.total_bytes > 0;
 
-    const int tx = iconRect.right() + 10;
-    const int tw = rect.right() - tx - 10;
+    const QString fileName = QString::fromStdString(a.file_name);
+    const QRect badgeRect(rect.right() - 52, rect.top() + 14, 38, 44);
+    p->drawPixmap(badgeRect, renderFileBadge(fileName, 38, 44));
+
+    const int tx = rect.left() + 14;
+    const int tw = badgeRect.left() - tx - 10;
     QFont f = p->font();
     f.setPixelSize(13);
-    f.setWeight(QFont::DemiBold);
+    f.setWeight(QFont::Medium);
     p->setFont(f);
     p->setPen(t.text);
-    const QFontMetrics fm(f);
-    p->drawText(QRect(tx, rect.top() + 12, tw, 20), Qt::AlignLeft | Qt::AlignVCenter,
-                fm.elidedText(QString::fromStdString(a.file_name), Qt::ElideMiddle, tw));
+    const int nameH = qMax(20, rect.height() - (showBar ? 46 : 42));
+    p->drawText(QRect(tx, rect.top() + 14, tw, nameH),
+                Qt::AlignLeft | Qt::AlignTop | Qt::TextWordWrap | Qt::TextWrapAnywhere, fileName);
+
     f.setPixelSize(11);
     f.setWeight(QFont::Normal);
     p->setFont(f);
-    p->setPen(t.subText);
+    const QFontMetrics sfm(f);
+
     QString state;
-    if (a.transfer_state == "active" || a.transfer_state == "pending") {
-        const int pct = a.total_bytes ? int(100.0 * a.transferred_bytes / a.total_bytes) : 0;
-        state = QStringLiteral("%1 · %2%").arg(formatFileSize(a.file_size)).arg(pct);
-    } else if (a.transfer_state == "paused") {
-        state = QStringLiteral("%1 · 已暂停").arg(formatFileSize(a.file_size));
-    } else if (a.transfer_state == "failed") {
-        state = QStringLiteral("%1 · 失败，点击重试").arg(formatFileSize(a.file_size));
-    } else if (a.transfer_state == "done" || a.transfer_state.empty()) {
-        state = QStringLiteral("%1 · 已接收").arg(formatFileSize(a.file_size));
-        if (a.is_mine) state = QStringLiteral("%1").arg(formatFileSize(a.file_size));
+    QString actionText;
+    QColor actionColor = t.accent;
+    if (st == QStringLiteral("preparing")) {
+        if (a.total_bytes > 0) {
+            const int pct = int(100.0 * a.transferred_bytes / a.total_bytes);
+            state = QStringLiteral("校验中 %1% · %2/%3")
+                        .arg(pct)
+                        .arg(formatFileSize(a.transferred_bytes), formatFileSize(a.total_bytes));
+        } else {
+            state = QStringLiteral("%1 · 校验中").arg(formatFileSize(a.file_size));
+        }
+        actionText = QStringLiteral("暂停");
+    } else if (st == QStringLiteral("active") || st == QStringLiteral("pending")) {
+        if (a.total_bytes > 0) {
+            const int pct = int(100.0 * a.transferred_bytes / a.total_bytes);
+            const QString dir = a.is_mine ? QStringLiteral("上传") : QStringLiteral("下载");
+            state = QStringLiteral("%1 %2% · %3/%4")
+                        .arg(dir)
+                        .arg(pct)
+                        .arg(formatFileSize(a.transferred_bytes), formatFileSize(a.total_bytes));
+        } else {
+            state = QStringLiteral("%1 · 准备中").arg(formatFileSize(a.file_size));
+        }
+        actionText = QStringLiteral("暂停");
+    } else if (st == QStringLiteral("paused")) {
+        if (a.total_bytes > 0) {
+            const int pct = int(100.0 * a.transferred_bytes / a.total_bytes);
+            state = QStringLiteral("已暂停 %1% · %2/%3")
+                        .arg(pct)
+                        .arg(formatFileSize(a.transferred_bytes), formatFileSize(a.total_bytes));
+        } else {
+            state = QStringLiteral("%1 · 已暂停").arg(formatFileSize(a.file_size));
+        }
+        actionText = QStringLiteral("继续");
+    } else if (st == QStringLiteral("failed")) {
+        state = QStringLiteral("%1 · 传输失败").arg(formatFileSize(a.file_size));
+        actionText = QStringLiteral("重试");
+        actionColor = t.danger;
+    } else if (st == QStringLiteral("cancelled")) {
+        state = QStringLiteral("%1 · 已取消").arg(formatFileSize(a.file_size));
+    } else if (st == QStringLiteral("done") || st == QStringLiteral("completed") || st.isEmpty()) {
+        state = a.is_mine ? formatFileSize(a.file_size)
+                          : QStringLiteral("%1 · 已接收").arg(formatFileSize(a.file_size));
     } else {
         state = formatFileSize(a.file_size);
     }
-    p->drawText(QRect(tx, rect.top() + 36, tw, 18), Qt::AlignLeft | Qt::AlignVCenter, state);
 
-    const bool active = a.transfer_state == "active" || a.transfer_state == "pending" ||
-                        a.transfer_state == "paused";
-    if (active && a.total_bytes > 0) {
-        const int barY = rect.bottom() - 10;
+    const int statusY = rect.bottom() - (showBar ? 29 : 25);
+    const int textColRight = badgeRect.left() - 10;
+    const int availStatusW = textColRight - tx - (actionText.isEmpty() ? 0 : 42);
+    p->setPen(st == QStringLiteral("failed") ? t.danger : t.subText);
+    p->drawText(QRect(tx, statusY, qMax(40, availStatusW), 18), Qt::AlignLeft | Qt::AlignVCenter,
+                sfm.elidedText(state, Qt::ElideRight, qMax(40, availStatusW)));
+
+    if (!actionText.isEmpty()) {
+        QFont af = f;
+        af.setWeight(QFont::Medium);
+        p->setFont(af);
+        p->setPen(actionColor);
+        p->drawText(QRect(textColRight - 40, statusY, 40, 18),
+                    Qt::AlignRight | Qt::AlignVCenter, actionText);
+    }
+
+    if (showBar) {
+        const int barY = rect.bottom() - 8;
+        const int barW = rect.right() - tx - 14;
         p->setPen(Qt::NoPen);
         p->setBrush(t.border);
-        p->drawRoundedRect(QRect(tx, barY, tw, 3), 1.5, 1.5);
-        p->setBrush(t.accent);
-        const int pw = int(tw * qBound(0.0, a.transferred_bytes / double(a.total_bytes), 1.0));
-        p->drawRoundedRect(QRect(tx, barY, pw, 3), 1.5, 1.5);
+        p->drawRoundedRect(QRect(tx, barY, barW, 4), 2.0, 2.0);
+        p->setBrush(st == QStringLiteral("paused") ? t.muted : t.accent);
+        const int pw = int(barW * qBound(0.0, a.transferred_bytes / double(a.total_bytes), 1.0));
+        if (pw > 0) {
+            p->drawRoundedRect(QRect(tx, barY, qMax(4, pw), 4), 2.0, 2.0);
+        }
     }
     p->restore();
 }
@@ -674,9 +817,8 @@ void MessageItemDelegate::paint(QPainter* p, const QStyleOptionViewItem& opt,
     p->setRenderHint(QPainter::Antialiasing, true);
 
     if (opt.state & QStyle::State_Selected) {
-        p->fillRect(QRect(0, 0, opt.rect.width(), l.height), t.selectedBg);
-    } else if (opt.state & QStyle::State_MouseOver) {
-        p->fillRect(QRect(0, 0, opt.rect.width(), l.height), t.hoverBg);
+        p->fillRect(QRect(0, 0, opt.rect.width(), l.height),
+                    t.dark ? QColor(255, 255, 255, 12) : QColor(0, 0, 0, 10));
     }
 
     if (l.showTime) {
@@ -684,7 +826,7 @@ void MessageItemDelegate::paint(QPainter* p, const QStyleOptionViewItem& opt,
         f.setPixelSize(11);
         p->setFont(f);
         p->setPen(t.muted);
-        p->drawText(QRect(0, 4, opt.rect.width(), 18), Qt::AlignCenter,
+        p->drawText(QRect(0, 6, opt.rect.width(), 18), Qt::AlignCenter,
                     formatMessageTime(msg.created_at_ms));
     }
 
@@ -697,17 +839,17 @@ void MessageItemDelegate::paint(QPainter* p, const QStyleOptionViewItem& opt,
             text = msg.is_mine ? QStringLiteral("你撤回了一条消息") : QStringLiteral("对方撤回了一条消息");
         }
         const QFontMetrics fm(f);
-        const int tw = fm.horizontalAdvance(text) + 20;
-        const QRect pill((opt.rect.width() - tw) / 2, 6 + (l.showTime ? 22 : 0), tw, 24);
+        const int tw = fm.horizontalAdvance(text) + 16;
+        const QRect pill((opt.rect.width() - tw) / 2, 6 + (l.showTime ? 26 : 0), tw, 22);
         p->setPen(Qt::NoPen);
-        p->setBrush(t.dark ? QColor(255, 255, 255, 18) : QColor(0, 0, 0, 12));
+        p->setBrush(t.dark ? QColor(255, 255, 255, 16) : QColor(0, 0, 0, 10));
         p->drawRoundedRect(pill, 4, 4);
         p->setPen(t.muted);
         p->drawText(pill, Qt::AlignCenter, text);
         if (msg.is_revoked && msg.is_mine) {
             const QString link = QStringLiteral("重新编辑");
             p->setPen(t.accent);
-            p->drawText(QRect(pill.right() + 4, pill.top(), 60, 24), Qt::AlignLeft | Qt::AlignVCenter,
+            p->drawText(QRect(pill.right() + 6, pill.top(), 60, 22), Qt::AlignLeft | Qt::AlignVCenter,
                         link);
         }
         p->restore();
@@ -727,61 +869,60 @@ void MessageItemDelegate::paint(QPainter* p, const QStyleOptionViewItem& opt,
                     QString::fromStdString(msg.sender_name));
     }
 
-    // bubble
-    QPainterPath bubble;
-    const qreal radius = 8;
-    const QRectF br = l.bubble;
-    bubble.addRoundedRect(br, radius, radius);
     const bool mine = msg.is_mine;
-    QPainterPath tail;
-    if (mine) {
-        tail.moveTo(br.right() - 1, br.top() + 12);
-        tail.lineTo(br.right() + 6, br.top() + 15);
-        tail.lineTo(br.right() - 1, br.top() + 18);
+    const bool standaloneImage = msg.has_attachment && msg.attachment.is_image &&
+                                 msg.text.empty() && msg.reply_to_uuid.empty();
+    const bool standaloneFile = msg.has_attachment && !msg.attachment.is_image &&
+                                msg.text.empty() && msg.reply_to_uuid.empty();
+
+    if (standaloneImage) {
+        paintAttachmentImage(p, l.image, msg.attachment, t);
+    } else if (standaloneFile) {
+        paintFileCard(p, l.attachment, msg.attachment, t, mine, true);
     } else {
-        tail.moveTo(br.left() + 1, br.top() + 12);
-        tail.lineTo(br.left() - 6, br.top() + 15);
-        tail.lineTo(br.left() + 1, br.top() + 18);
-    }
-    bubble.addPath(tail);
-    p->setPen(Qt::NoPen);
-    p->setBrush(mine ? t.bubbleMine : t.bubbleOther);
-    p->drawPath(bubble);
+        const QRectF br = QRectF(l.bubble).adjusted(0.5, 0.5, -0.5, -0.5);
+        const QPainterPath bubble = buildBubblePath(br, 6, mine);
+        const QColor borderCol = mine ? t.bubbleMine.darker(105)
+                                      : (t.dark ? QColor("#363636") : QColor("#E6E6E6"));
+        p->setPen(QPen(borderCol, 1));
+        p->setBrush(mine ? t.bubbleMine : t.bubbleOther);
+        p->drawPath(bubble);
 
-    if (!msg.reply_to_uuid.empty() && !l.reply.isNull()) {
-        p->save();
-        QPainterPath rp;
-        rp.addRoundedRect(l.reply, 4, 4);
-        p->fillPath(rp, mine ? QColor(0, 0, 0, 18) : (t.dark ? QColor(255, 255, 255, 14)
-                                                             : QColor(0, 0, 0, 10)));
-        p->fillRect(QRect(l.reply.left(), l.reply.top() + 4, 2, l.reply.height() - 8), t.accent);
-        QFont f = opt.font;
-        f.setPixelSize(11);
-        p->setFont(f);
-        p->setPen(mine ? QColor(0, 0, 0, 130) : t.subText);
-        QString preview = QString::fromStdString(msg.reply_preview);
-        if (preview.isEmpty()) preview = QStringLiteral("[消息]");
-        const QFontMetrics fm(f);
-        p->drawText(l.reply.adjusted(8, 2, -6, -2), Qt::AlignLeft | Qt::AlignVCenter,
-                    fm.elidedText(preview, Qt::ElideRight, l.reply.width() - 16));
-        p->restore();
-    }
+        if (!msg.reply_to_uuid.empty() && !l.reply.isNull()) {
+            p->save();
+            QPainterPath rp;
+            rp.addRoundedRect(l.reply, 4, 4);
+            p->fillPath(rp, mine ? QColor(0, 0, 0, 16) : (t.dark ? QColor(255, 255, 255, 14)
+                                                                 : QColor(0, 0, 0, 10)));
+            p->fillRect(QRect(l.reply.left(), l.reply.top() + 4, 2, l.reply.height() - 8), t.accent);
+            QFont f = opt.font;
+            f.setPixelSize(11);
+            p->setFont(f);
+            p->setPen(mine ? (t.dark ? QColor(255, 255, 255, 190) : QColor(0, 0, 0, 140)) : t.subText);
+            QString preview = QString::fromStdString(msg.reply_preview);
+            if (preview.isEmpty()) preview = QStringLiteral("[消息]");
+            const QFontMetrics fm(f);
+            p->drawText(l.reply.adjusted(8, 2, -6, -2), Qt::AlignLeft | Qt::AlignVCenter,
+                        fm.elidedText(preview, Qt::ElideRight, l.reply.width() - 16));
+            p->restore();
+        }
 
-    if (!msg.text.empty() && !l.text.isNull()) {
-        QFont f = opt.font;
-        f.setPixelSize(14);
-        p->setFont(f);
-        p->setPen(mine ? t.bubbleTextMine : t.bubbleTextOther);
-        p->drawText(l.text, Qt::TextWordWrap | Qt::AlignLeft | Qt::AlignTop,
-                    QString::fromStdString(msg.text));
-    }
+        if (!msg.text.empty() && !l.text.isNull()) {
+            QFont f = opt.font;
+            f.setPixelSize(14);
+            p->setFont(f);
+            p->setPen(mine ? t.bubbleTextMine : t.bubbleTextOther);
+            p->drawText(l.text, Qt::TextWordWrap | Qt::AlignLeft | Qt::AlignTop,
+                        QString::fromStdString(msg.text));
+        }
 
-    if (msg.has_attachment) {
-        const auto& a = msg.attachment;
-        if (a.is_image && !l.image.isNull()) {
-            paintAttachmentImage(p, l.image, a, t);
-        } else if (!l.attachment.isNull()) {
-            paintFileCard(p, l.attachment, a, t, mine);
+        if (msg.has_attachment) {
+            const auto& a = msg.attachment;
+            if (a.is_image && !l.image.isNull()) {
+                paintAttachmentImage(p, l.image, a, t);
+            } else if (!l.attachment.isNull()) {
+                paintFileCard(p, l.attachment, a, t, mine, false);
+            }
         }
     }
 
@@ -795,7 +936,8 @@ void MessageItemDelegate::paint(QPainter* p, const QStyleOptionViewItem& opt,
             p->drawText(l.status, Qt::AlignRight | Qt::AlignVCenter, QStringLiteral("发送中…"));
         } else if (status == "failed") {
             p->setPen(t.danger);
-            p->drawText(l.status, Qt::AlignRight | Qt::AlignVCenter, QStringLiteral("发送失败"));
+            p->drawText(l.status.adjusted(0, 0, -18, 0), Qt::AlignRight | Qt::AlignVCenter,
+                        QStringLiteral("发送失败"));
             p->drawPixmap(l.retry, iconPixmap(Icon::Retry, t.danger, 13));
         }
     }
@@ -831,19 +973,34 @@ bool MessageItemDelegate::editorEvent(QEvent* event, QAbstractItemModel*, const 
         return true;
     }
     if (msg.is_revoked && msg.is_mine) {
-        const int pillY = 6 + (l.showTime ? 22 : 0);
-        if (QRect(opt.rect.width() / 2 - 80, pillY, 200, 26).contains(pos)) {
+        const int pillY = 6 + (l.showTime ? 26 : 0);
+        if (QRect(opt.rect.width() / 2 - 80, pillY, 200, 24).contains(pos)) {
             onAction(msg, MsgAction::Reedit);
             return true;
         }
         return false;
     }
     if (!l.attachment.isNull() && l.attachment.contains(pos)) {
-        // Only the attachment card itself is actionable. Clicking elsewhere in
-        // the bubble must never open a file.
-        if (QString::fromStdString(msg.attachment.transfer_state).toLower() ==
-            QStringLiteral("failed")) {
+        const QString st = QString::fromStdString(msg.attachment.transfer_state).toLower();
+        if (!msg.attachment.is_image && !l.fileAction.isNull() && l.fileAction.contains(pos)) {
+            if (st == QStringLiteral("preparing") || st == QStringLiteral("active") ||
+                st == QStringLiteral("pending")) {
+                onAction(msg, MsgAction::Pause);
+                return true;
+            }
+            if (st == QStringLiteral("paused")) {
+                onAction(msg, MsgAction::Resume);
+                return true;
+            }
+            if (st == QStringLiteral("failed")) {
+                onAction(msg, MsgAction::Retry);
+                return true;
+            }
+        }
+        if (st == QStringLiteral("failed")) {
             onAction(msg, MsgAction::Retry);
+        } else if (!msg.attachment.is_image && st == QStringLiteral("paused")) {
+            onAction(msg, MsgAction::Resume);
         } else if (msg.attachment.is_image) {
             onAction(msg, MsgAction::Image);
         } else {

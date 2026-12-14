@@ -10,6 +10,7 @@ set(CMAKE_AUTORCC ON)
 set(CMAKE_AUTOUIC ON)
 
 find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets Network)
+find_package(Qt6 QUIET COMPONENTS PrintSupport)
 
 add_executable(wechat-ui WIN32
     src/main.cpp
@@ -42,7 +43,13 @@ target_link_libraries(wechat-ui PRIVATE
     Qt6::Network
 )
 
+if (TARGET Qt6::PrintSupport)
+    target_link_libraries(wechat-ui PRIVATE Qt6::PrintSupport)
+    target_compile_definitions(wechat-ui PRIVATE LANWECHAT_HAS_PRINTSUPPORT=1)
+endif()
+
 if (WIN32)
+    target_sources(wechat-ui PRIVATE resources/app.rc)
     target_compile_definitions(wechat-ui PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
     target_link_libraries(wechat-ui PRIVATE dwmapi)
 endif()

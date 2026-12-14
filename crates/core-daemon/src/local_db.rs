@@ -1593,6 +1593,19 @@ impl LocalDb {
         Ok(())
     }
 
+    pub fn update_attachment_sha256(
+        &self,
+        attachment_id: &str,
+        sha256: &str,
+    ) -> anyhow::Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "UPDATE attachments SET plaintext_sha256 = ?2 WHERE attachment_id = ?1",
+            params![attachment_id, sha256],
+        )?;
+        Ok(())
+    }
+
     pub fn update_attachment_blob(
         &self,
         attachment_id: &str,

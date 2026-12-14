@@ -26,13 +26,12 @@ use shared_proto::relay::{
     PresenceQueryResp, SendCipherMessage, ServerEnvelope, TargetType,
 };
 use tokio::sync::{broadcast, Mutex as AsyncMutex};
-use tokio::task::JoinHandle;
 use tracing::warn;
 use uuid::Uuid;
 
 use crate::attachments::{
-    self, bitmap_len, chunk_count, DownloadOutcome, TransferDecision, UploadOutcome,
-    UPLOAD_CHUNK_SIZE,
+    self, bitmap_len, chunk_count, recommended_chunk_size, DownloadOutcome, TransferDecision,
+    UploadOutcome, UPLOAD_CHUNK_SIZE,
 };
 use crate::local_db::{
     AttachmentRecord, ContactRecord, ConversationRecord, LocalDb, StoredMessage,
@@ -131,7 +130,7 @@ pub struct AppCore {
     logged_in: AtomicBool,
     settings: RwLock<SettingsData>,
     presence: RwLock<HashMap<String, bool>>,
-    tasks: AsyncMutex<HashMap<String, JoinHandle<()>>>,
+    transfer_tasks: Mutex<HashMap<String, tokio::task::AbortHandle>>,
     crypto_lock: AsyncMutex<()>,
 }
 
@@ -183,7 +182,7 @@ impl AppCore {
             logged_in: AtomicBool::new(false),
             settings: RwLock::new(settings),
             presence: RwLock::new(HashMap::new()),
-            tasks: AsyncMutex::new(HashMap::new()),
+            transfer_tasks: Mutex::new(HashMap::new()),
             crypto_lock: AsyncMutex::new(()),
         }))
     }
@@ -2678,14 +2677,18 @@ impl AppCore {
             .file_name()
             .map(|s| s.to_string_lossy().to_string())
             .unwrap_or_else(|| "file".into());
-        let sha = {
+        let sha = if meta.len() < 16 * 1024 * 1024 {
             let p = path.clone();
             tokio::task::spawn_blocking(move || attachments::sha256_file(&p)).await??
+        } else {
+            // Large files (up to 3GB+) are hashed asynchronously in run_upload so the chat card appears immediately.
+            String::new()
         };
         let uuid = Uuid::new_v4().to_string();
         let attachment_id = Uuid::new_v4().to_string();
         let file_uuid = derive_file_uuid(&attachment_id);
-        let header = FileCryptoHeader::generate(file_uuid, meta.len(), UPLOAD_CHUNK_SIZE);
+        let chunk_sz = recommended_chunk_size(meta.len());
+        let header = FileCryptoHeader::generate(file_uuid, meta.len(), chunk_sz);
         let is_image = req.kind == "image";
 
         let record = AttachmentRecord {
@@ -2865,31 +2868,53 @@ impl AppCore {
     fn spawn_upload(self: &Arc<Self>, attachment_id: &str) {
         let core = self.clone();
         let aid = attachment_id.to_string();
-        tokio::spawn(async move {
+        let aid_key = aid.clone();
+        let handle = tokio::spawn(async move {
             let runner = core.clone();
             if let Err(e) = runner.run_upload(&aid).await {
                 warn!(error = %e, attachment = %aid, "upload failed");
-                let db = core.db.lock().unwrap();
-                let _ = db.update_attachment_state(&aid, "Failed", &e.to_string());
-                drop(db);
-                core.emit_transfer(&aid, 0, 0, "Failed", &e.to_string());
+                let (transferred, total) = {
+                    let db = core.db.lock().unwrap();
+                    let _ = db.update_attachment_state(&aid, "Failed", &e.to_string());
+                    db.get_attachment(&aid)
+                        .ok()
+                        .flatten()
+                        .map(|a| (a.transferred_bytes, a.file_size))
+                        .unwrap_or((0, 0))
+                };
+                core.emit_transfer(&aid, transferred, total, "Failed", &e.to_string());
             }
         });
+        let mut tasks = self.transfer_tasks.lock().unwrap();
+        if let Some(prev) = tasks.insert(aid_key, handle.abort_handle()) {
+            prev.abort();
+        }
     }
 
     fn spawn_download(self: &Arc<Self>, attachment_id: &str) {
         let core = self.clone();
         let aid = attachment_id.to_string();
-        tokio::spawn(async move {
+        let aid_key = aid.clone();
+        let handle = tokio::spawn(async move {
             let runner = core.clone();
             if let Err(e) = runner.run_download(&aid).await {
                 warn!(error = %e, attachment = %aid, "download failed");
-                let db = core.db.lock().unwrap();
-                let _ = db.update_attachment_state(&aid, "Failed", &e.to_string());
-                drop(db);
-                core.emit_transfer(&aid, 0, 0, "Failed", &e.to_string());
+                let (transferred, total) = {
+                    let db = core.db.lock().unwrap();
+                    let _ = db.update_attachment_state(&aid, "Failed", &e.to_string());
+                    db.get_attachment(&aid)
+                        .ok()
+                        .flatten()
+                        .map(|a| (a.transferred_bytes, a.file_size))
+                        .unwrap_or((0, 0))
+                };
+                core.emit_transfer(&aid, transferred, total, "Failed", &e.to_string());
             }
         });
+        let mut tasks = self.transfer_tasks.lock().unwrap();
+        if let Some(prev) = tasks.insert(aid_key, handle.abort_handle()) {
+            prev.abort();
+        }
     }
 
     async fn run_upload(self: Arc<Self>, attachment_id: &str) -> anyhow::Result<()> {
@@ -2904,14 +2929,75 @@ impl AppCore {
         }
         let addr = self.server_addr()?;
         let cfg = self.tls_cfg();
-        let mut client = HttpsClient::connect(&addr, cfg).await?;
+        let mut client = HttpsClient::connect(&addr, cfg.clone()).await?;
         let acc = self.require_account()?;
 
         self.db
             .lock()
             .unwrap()
             .update_attachment_state(attachment_id, "Active", "")?;
-        self.emit_transfer(attachment_id, 0, record.file_size, "Active", "");
+        self.emit_transfer(
+            attachment_id,
+            record.transferred_bytes,
+            record.file_size,
+            "Active",
+            "",
+        );
+
+        let path_for_hash = PathBuf::from(&record.local_path);
+        if record.plaintext_sha256.is_empty() && path_for_hash.is_file() {
+            self.emit_transfer(attachment_id, 0, record.file_size, "Preparing", "");
+            let p_clone = path_for_hash.clone();
+            let core_hash = self.clone();
+            let aid_hash = attachment_id.to_string();
+            let total_hash = record.file_size;
+            let sha_opt = tokio::task::spawn_blocking(move || {
+                attachments::sha256_file_with_progress(&p_clone, |hashed| {
+                    let state = core_hash
+                        .db
+                        .lock()
+                        .unwrap()
+                        .get_attachment(&aid_hash)
+                        .ok()
+                        .flatten()
+                        .map(|a| a.transfer_state)
+                        .unwrap_or_else(|| "Active".into());
+                    core_hash.emit_transfer(&aid_hash, hashed.min(total_hash), total_hash, "Preparing", "");
+                    match state.as_str() {
+                        "Paused" => TransferDecision::Pause,
+                        "Cancelled" => TransferDecision::Cancel,
+                        _ => TransferDecision::Continue,
+                    }
+                })
+            })
+            .await??;
+            let Some(sha) = sha_opt else {
+                let state = self
+                    .db
+                    .lock()
+                    .unwrap()
+                    .get_attachment(attachment_id)
+                    .ok()
+                    .flatten()
+                    .map(|a| a.transfer_state)
+                    .unwrap_or_else(|| "Paused".into());
+                let emit_st = if state == "Cancelled" { "Cancelled" } else { "Paused" };
+                self.emit_transfer(attachment_id, record.transferred_bytes, record.file_size, emit_st, "");
+                client.close();
+                return Ok(());
+            };
+            self.db
+                .lock()
+                .unwrap()
+                .update_attachment_sha256(attachment_id, &sha)?;
+            self.emit_transfer(
+                attachment_id,
+                record.transferred_bytes,
+                record.file_size,
+                "Active",
+                "",
+            );
+        }
 
         // Optional thumbnail blob (small, single chunk).
         let mut thumb_blob_id = record.thumb_blob_id.clone();
@@ -2961,6 +3047,13 @@ impl AppCore {
         header.base_nonce = record.base_nonce;
         header.chunk_size = record.chunk_size;
 
+        let core_init = self.clone();
+        let aid_init = attachment_id.to_string();
+        let on_init = move |uid: &str| {
+            let db = core_init.db.lock().unwrap();
+            let _ = db.update_attachment_blob(&aid_init, "", uid);
+        };
+
         let core = self.clone();
         let aid = attachment_id.to_string();
         let total_size = record.file_size;
@@ -2984,12 +3077,14 @@ impl AppCore {
 
         let outcome = attachments::upload_file(
             &mut client,
+            cfg.clone(),
             &addr,
             &acc.user_id,
             &path,
             &header,
             resume_id,
             &bitmap,
+            &on_init,
             &progress,
         )
         .await?;
@@ -3080,6 +3175,9 @@ impl AppCore {
         let mut payload: ContentPayload = serde_json::from_str(&msg.content_json)?;
         if let Some(att) = payload.attachment.as_mut() {
             att.blob_id = blob_id.to_string();
+            if !record.plaintext_sha256.is_empty() {
+                att.plaintext_sha256 = record.plaintext_sha256.clone();
+            }
             att.thumb_blob_id = thumb_blob_id.to_string();
             if let Some(k) = thumb_key {
                 att.thumb_file_key_hex = hex::encode(k);
@@ -3141,11 +3239,18 @@ impl AppCore {
         }
         let addr = self.server_addr()?;
         let cfg = self.tls_cfg();
-        let mut client = HttpsClient::connect(&addr, cfg).await?;
+        let mut client = HttpsClient::connect(&addr, cfg.clone()).await?;
         self.db
             .lock()
             .unwrap()
             .update_attachment_state(attachment_id, "Active", "")?;
+        self.emit_transfer(
+            attachment_id,
+            record.transferred_bytes,
+            record.file_size,
+            "Active",
+            "",
+        );
 
         let safe_name = sanitize_file_name(&record.file_name);
         let files_dir = self.data_dir.join("files");
@@ -3169,6 +3274,7 @@ impl AppCore {
                 let cb = |_: u64, _: &[u8]| TransferDecision::Continue;
                 if let Ok(DownloadOutcome::Completed) = attachments::download_file(
                     &mut client,
+                    cfg.clone(),
                     &addr,
                     &record.thumb_blob_id,
                     &th,
@@ -3217,6 +3323,7 @@ impl AppCore {
         };
         let outcome = attachments::download_file(
             &mut client,
+            cfg.clone(),
             &addr,
             &record.blob_id,
             &header,

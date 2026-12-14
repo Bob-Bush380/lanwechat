@@ -11,7 +11,8 @@
 
 class QAction;
 class QCheckBox;
-class QComboBox;
+class QButtonGroup;
+class QFrame;
 class QLabel;
 class QLineEdit;
 class QListView;
@@ -26,6 +27,8 @@ class LoginWindow;
 class SearchOverlay;
 class NavBar;
 class AvatarWidget;
+class ChatFilesWidget;
+struct ImageViewerItem;
 
 class MainWindow : public QMainWindow {
     Q_OBJECT
@@ -50,7 +53,7 @@ protected:
 
 private:
     void buildUi();
-    QWidget* buildTitleBar();
+    QWidget* buildWindowControls(QWidget* parent);
     QWidget* buildChatsPage();
     QWidget* buildContactsPage();
     QWidget* buildFilesPage();
@@ -90,17 +93,21 @@ private:
     void sendText(const QString& convId, const QString& text, const QString& replyUuid);
     void sendFiles(const QString& convId, const QStringList& paths);
     void sendImage(const QString& convId, const QImage& image);
+    void pickFiles(const QString& convId);
     void pickImage(const QString& convId);
     void sendAttachment(const QString& convId, const QString& path);
     void handleMessageAction(const ipc::Message& msg, MsgAction action);
     void showMessageMenu(const QPoint& globalPos, const ipc::Message& msg);
-    void openAttachment(const ipc::Attachment& att, bool saveAs);
+    void openAttachment(const ipc::Attachment& att, bool saveAs,
+                        const QString& knownConvId = QString());
+    void forwardImageToTarget(const ImageViewerItem& item, const QImage& editedImage);
 
     void showSearch();
+    void showChatFiles(const QString& convId);
     void startScreenshot();
     void showGroupCreate();
     void showGroupInfo(const QString& convId);
-    void showSafety(const QString& peerId);
+    void showChatInfo(const QString& convId);
     void showAddContact();
     void showProfileMenu();
     void notify(const QString& title, const QString& body);
@@ -110,8 +117,8 @@ private:
 
     ipc::IpcClient* ipc_;
     NavBar* nav_ = nullptr;
+    QWidget* winControls_ = nullptr;
     QStackedWidget* pages_ = nullptr;
-    QLabel* titleLabel_ = nullptr;
     QToolButton* maxBtn_ = nullptr;
 
     // chats
@@ -120,7 +127,6 @@ private:
     QLineEdit* sessionSearch_ = nullptr;
     QLabel* connectionLabel_ = nullptr;
     ChatPanel* chat_ = nullptr;
-    QLabel* chatsTitle_ = nullptr;
 
     // contacts
     ContactListModel* contactModel_ = nullptr;
@@ -133,18 +139,18 @@ private:
     QLabel* contactStatus_ = nullptr;
     QLabel* contactGroupsLabel_ = nullptr;
     QPushButton* contactChatBtn_ = nullptr;
-    QPushButton* contactSafetyBtn_ = nullptr;
     QToolButton* groupBtn_ = nullptr;
     QVector<ipc::Contact> contacts_;
     QVector<ipc::ContactGroup> contactGroups_;
     QString selectedContact_;
 
     // files
-    QListWidget* filesList_ = nullptr;
+    ChatFilesWidget* filesView_ = nullptr;
     AttachmentListModel* attachmentModel_ = nullptr;
 
     // settings
-    QComboBox* themeCombo_ = nullptr;
+    QPushButton* themeLightBtn_ = nullptr;
+    QPushButton* themeDarkBtn_ = nullptr;
     QCheckBox* enterSendsBox_ = nullptr;
     QCheckBox* closeTrayBox_ = nullptr;
     QCheckBox* notifyBox_ = nullptr;

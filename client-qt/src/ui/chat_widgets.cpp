@@ -1,177 +1,421 @@
 #include "chat_widgets.hpp"
+#include "overlays.hpp"
 #include "ui_common.hpp"
 
 #include <QApplication>
 #include <QClipboard>
-#include <functional>
 #include <QContextMenuEvent>
-#include <QMouseEvent>
-#include <QDateTime>
-#include <QDialog>
 #include <QDragEnterEvent>
+#include <QDragMoveEvent>
 #include <QDropEvent>
 #include <QFileInfo>
 #include <QGridLayout>
 #include <QHBoxLayout>
-#include <QImage>
+#include <QImageReader>
 #include <QKeyEvent>
 #include <QLabel>
-#include <QListWidget>
 #include <QLocale>
 #include <QMimeData>
+#include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
 #include <QPushButton>
-#include <QScrollBar>
 #include <QScreen>
+#include <QScrollArea>
+#include <QScrollBar>
+#include <QSplitter>
 #include <QStackedWidget>
-#include <QTextDocument>
+#include <QStyle>
+#include <QTextCursor>
 #include <QTimer>
 #include <QToolButton>
 #include <QUrl>
 #include <QVBoxLayout>
-#include <QWheelEvent>
 
 namespace lanwechat::ui {
+
+namespace {
+
+QPixmap makeStageThumb(const QImage& img, const QString& path, int size) {
+    QPixmap src;
+    if (!img.isNull()) {
+        src = QPixmap::fromImage(img);
+    } else if (!path.isEmpty()) {
+        QImageReader reader(path);
+        reader.setAutoTransform(true);
+        const QImage loaded = reader.read();
+        if (!loaded.isNull()) src = QPixmap::fromImage(loaded);
+    }
+    if (src.isNull()) return {};
+    const QPixmap scaled =
+        src.scaled(size, size, Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation);
+    const QRect crop((scaled.width() - size) / 2, (scaled.height() - size) / 2, size, size);
+    QPixmap out(size, size);
+    out.fill(Qt::transparent);
+    QPainter p(&out);
+    p.setRenderHint(QPainter::Antialiasing, true);
+    QPainterPath clip;
+    clip.addRoundedRect(QRectF(0, 0, size, size), 6, 6);
+    p.setClipPath(clip);
+    p.drawPixmap(0, 0, scaled.copy(crop));
+    return out;
+}
+
+} // namespace
 
 // ---------- ChatTitleBar ----------
 
 ChatTitleBar::ChatTitleBar(QWidget* parent) : QWidget(parent) {
     setObjectName(QStringLiteral("ChatTitleBar"));
     setFixedHeight(60);
-    auto* lay = new QHBoxLayout(this);
-    lay->setContentsMargins(12, 0, 12, 0);
-    lay->setSpacing(8);
+
+    auto* root = new QHBoxLayout(this);
+    root->setContentsMargins(18, 0, 10, 0);
+    root->setSpacing(8);
 
     back_ = new QToolButton(this);
-    back_->setIcon(makeIcon(Icon::Back, ThemeManager::instance().theme().text, 20));
-    back_->setFixedSize(30, 30);
+    back_->setIcon(makeIcon(Icon::Back, ThemeManager::instance().theme().text, 18));
+    back_->setFixedSize(28, 28);
     back_->hide();
     connect(back_, &QToolButton::clicked, this, &ChatTitleBar::backClicked);
-    lay->addWidget(back_);
+    root->addWidget(back_, 0, Qt::AlignVCenter);
 
-    auto* textCol = new QVBoxLayout();
-    textCol->setSpacing(1);
-    textCol->setContentsMargins(0, 0, 0, 0);
-    title_ = new QLabel(this);
-    title_->setStyleSheet(QStringLiteral("font-size:16px; font-weight:600;"));
-    subtitle_ = new QLabel(this);
-    subtitle_->setObjectName(QStringLiteral("Sub"));
-    textCol->addWidget(title_);
-    textCol->addWidget(subtitle_);
     auto* textWrap = new QWidget(this);
-    textWrap->setLayout(textCol);
-    textWrap->setCursor(Qt::PointingHandCursor);
-    lay->addWidget(textWrap, 1);
+    auto* tv = new QVBoxLayout(textWrap);
+    tv->setContentsMargins(0, 6, 0, 4);
+    tv->setSpacing(1);
+
+    auto* titleRow = new QHBoxLayout();
+    titleRow->setContentsMargins(0, 0, 0, 0);
+    titleRow->setSpacing(6);
+    title_ = new QLabel(textWrap);
+    title_->setStyleSheet(QStringLiteral("font-size:15px; font-weight:500;"));
+    titleRow->addWidget(title_);
+    titleRow->addStretch(1);
+    tv->addLayout(titleRow);
+
+    subtitle_ = new QLabel(textWrap);
+    subtitle_->setObjectName(QStringLiteral("Sub"));
+    subtitle_->setStyleSheet(QStringLiteral("font-size:11px;"));
+    subtitle_->hide();
+    tv->addWidget(subtitle_);
+
+    root->addWidget(textWrap, 1, Qt::AlignVCenter);
+
+    // Right side reserves top 24px for MainWindow's top-right window controls
+    // and places search + more buttons cleanly below them, matching WeChat 4.0.
+    auto* rightCol = new QVBoxLayout();
+    rightCol->setContentsMargins(0, 26, 0, 2);
+    rightCol->setSpacing(0);
+    auto* actions = new QHBoxLayout();
+    actions->setContentsMargins(0, 0, 0, 0);
+    actions->setSpacing(2);
 
     search_ = new QToolButton(this);
-    search_->setFixedSize(32, 32);
-    search_->setToolTip(QStringLiteral("搜索聊天记录 (Ctrl+F)"));
-    connect(search_, &QToolButton::clicked, this, &ChatTitleBar::searchClicked);
-    lay->addWidget(search_);
+    search_->setIcon(makeIcon(Icon::Search, ThemeManager::instance().theme().subText, 16));
+    search_->setFixedSize(28, 28);
+    search_->setToolTip(QStringLiteral("查找聊天内容 (Ctrl+F)"));
+    search_->setAccessibleName(QStringLiteral("查找聊天内容"));
+    actions->addWidget(search_);
 
     more_ = new QToolButton(this);
-    more_->setFixedSize(32, 32);
-    more_->setToolTip(QStringLiteral("会话信息"));
+    more_->setIcon(makeIcon(Icon::More, ThemeManager::instance().theme().subText, 18));
+    more_->setFixedSize(28, 28);
+    more_->setToolTip(QStringLiteral("聊天详情"));
+    more_->setAccessibleName(QStringLiteral("聊天详情"));
+    actions->addWidget(more_);
+    more_->hide();
+
+    rightCol->addLayout(actions);
+    root->addLayout(rightCol);
+
+    connect(search_, &QToolButton::clicked, this, &ChatTitleBar::searchClicked);
     connect(more_, &QToolButton::clicked, this, &ChatTitleBar::moreClicked);
-    lay->addWidget(more_);
-
-    connect(textWrap, &QWidget::customContextMenuRequested, this, [] {});
-    auto refresh = [this]() {
+    connect(&ThemeManager::instance(), &ThemeManager::themeChanged, this, [this]() {
         const auto& t = ThemeManager::instance().theme();
-        search_->setIcon(makeIcon(Icon::Search, t.subText, 19));
-        more_->setIcon(makeIcon(Icon::More, t.subText, 19));
-        back_->setIcon(makeIcon(Icon::Back, t.text, 20));
-    };
-    refresh();
-    connect(&ThemeManager::instance(), &ThemeManager::themeChanged, this, refresh);
+        back_->setIcon(makeIcon(Icon::Back, t.text, 18));
+        search_->setIcon(makeIcon(Icon::Search, t.subText, 16));
+        more_->setIcon(makeIcon(Icon::More, t.subText, 18));
+    });
 
-    // QLabel has no clicked signal; install an event filter via a small helper.
-    class ClickFilter : public QObject {
-    public:
-        std::function<void()> fn;
-        using QObject::QObject;
-        bool eventFilter(QObject* o, QEvent* e) override {
-            if (e->type() == QEvent::MouseButtonRelease && fn) fn();
-            return QObject::eventFilter(o, e);
-        }
-    };
-    auto* filter = new ClickFilter(textWrap);
-    filter->fn = [this]() { emit titleClicked(); };
-    textWrap->installEventFilter(filter);
+    textWrap->setAttribute(Qt::WA_TransparentForMouseEvents, true);
 }
 
 void ChatTitleBar::setConversation(const QString& title, const QString& subtitle, bool group) {
     group_ = group;
     title_->setText(title);
-    subtitle_->setText(subtitle);
+    if (!subtitle.isEmpty()) {
+        subtitle_->setText(subtitle);
+        subtitle_->show();
+    } else {
+        subtitle_->clear();
+        subtitle_->hide();
+    }
 }
 
-void ChatTitleBar::setConnectionState(const QString& state) { subtitle_->setText(state); }
+void ChatTitleBar::setConnectionState(const QString& state) {
+    if (state.isEmpty()) {
+        subtitle_->clear();
+        subtitle_->hide();
+    } else {
+        subtitle_->setText(state);
+        subtitle_->show();
+    }
+}
 
 void ChatTitleBar::setBackVisible(bool visible) { back_->setVisible(visible); }
 
 // ---------- EmojiPanel ----------
 
+QStringList EmojiPanel::recentEmojis_ = {
+    QStringLiteral("😂"), QStringLiteral("👌"), QStringLiteral("😭"), QStringLiteral("💔"),
+    QStringLiteral("😅"), QStringLiteral("👍"), QStringLiteral("😘"), QStringLiteral("🙏"),
+    QStringLiteral("😴"), QStringLiteral("😲")};
+
 EmojiPanel::EmojiPanel(QWidget* parent) : QFrame(parent, Qt::Popup | Qt::FramelessWindowHint) {
     setObjectName(QStringLiteral("EmojiPanel"));
-    setFixedSize(398, 382);
-    setAttribute(Qt::WA_TranslucentBackground, false);
-    auto* grid = new QGridLayout(this);
-    grid->setContentsMargins(12, 12, 12, 12);
-    grid->setSpacing(3);
-    // A compact WeChat-style tray: familiar yellow-face expressions first,
-    // then gestures and everyday objects. 8 x 8 keeps it two rows shorter
-    // than a desktop emoji keyboard while making each glyph finger-sized.
-    const QStringList emojis = {
-        QStringLiteral("😀"), QStringLiteral("😁"), QStringLiteral("😂"), QStringLiteral("😃"),
-        QStringLiteral("😄"), QStringLiteral("😅"), QStringLiteral("😆"), QStringLiteral("😉"),
-        QStringLiteral("😊"), QStringLiteral("😋"), QStringLiteral("😎"), QStringLiteral("😍"),
-        QStringLiteral("😘"), QStringLiteral("🥰"), QStringLiteral("😗"), QStringLiteral("🙂"),
-        QStringLiteral("🤗"), QStringLiteral("🤔"), QStringLiteral("😐"), QStringLiteral("😑"),
-        QStringLiteral("😶"), QStringLiteral("🙄"), QStringLiteral("😏"), QStringLiteral("😣"),
-        QStringLiteral("😥"), QStringLiteral("😮"), QStringLiteral("🤐"), QStringLiteral("😯"),
-        QStringLiteral("😪"), QStringLiteral("😫"), QStringLiteral("🥱"), QStringLiteral("😴"),
-        QStringLiteral("😌"), QStringLiteral("😛"), QStringLiteral("😜"), QStringLiteral("😝"),
-        QStringLiteral("🤤"), QStringLiteral("😒"), QStringLiteral("😓"), QStringLiteral("😔"),
-        QStringLiteral("😕"), QStringLiteral("🙃"), QStringLiteral("🤑"), QStringLiteral("😲"),
-        QStringLiteral("🙁"), QStringLiteral("😖"), QStringLiteral("😞"), QStringLiteral("😟"),
-        QStringLiteral("😤"), QStringLiteral("😢"), QStringLiteral("😭"), QStringLiteral("😨"),
-        QStringLiteral("😩"), QStringLiteral("🤯"), QStringLiteral("😬"), QStringLiteral("😰"),
-        QStringLiteral("😱"), QStringLiteral("🥵"), QStringLiteral("😳"), QStringLiteral("🤪"),
-        QStringLiteral("😵"), QStringLiteral("🥴"), QStringLiteral("😡"), QStringLiteral("🤡")};
-    int r = 0, c = 0;
-    for (const auto& e : emojis) {
-        auto* b = new QToolButton(this);
+    setFixedSize(432, 384);
+    setAttribute(Qt::WA_TranslucentBackground, true);
+
+    auto* outer = new QVBoxLayout(this);
+    outer->setContentsMargins(1, 1, 1, 1);
+    outer->setSpacing(0);
+
+    scroll_ = new QScrollArea(this);
+    scroll_->setFrameShape(QFrame::NoFrame);
+    scroll_->setWidgetResizable(true);
+    scroll_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    scroll_->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+
+    content_ = new QWidget(scroll_);
+    auto* cv = new QVBoxLayout(content_);
+    cv->setContentsMargins(14, 12, 10, 12);
+    cv->setSpacing(6);
+
+    recentLabel_ = new QLabel(QStringLiteral("最近使用"), content_);
+    cv->addWidget(recentLabel_);
+    sectionAnchors_.append(recentLabel_);
+
+    recentGrid_ = new QGridLayout();
+    recentGrid_->setContentsMargins(0, 2, 0, 6);
+    recentGrid_->setHorizontalSpacing(2);
+    recentGrid_->setVerticalSpacing(4);
+    cv->addLayout(recentGrid_);
+
+    allLabel_ = new QLabel(QStringLiteral("所有表情"), content_);
+    cv->addWidget(allLabel_);
+    sectionAnchors_.append(allLabel_);
+
+    struct EmojiCat {
+        QString tabGlyph;
+        QString tip;
+        QStringList items;
+    };
+    const QVector<EmojiCat> cats = {
+        {QStringLiteral("😀"), QStringLiteral("经典表情"),
+         {QStringLiteral("🙂"), QStringLiteral("😀"), QStringLiteral("😁"), QStringLiteral("😂"),
+          QStringLiteral("😃"), QStringLiteral("😄"), QStringLiteral("😅"), QStringLiteral("😆"),
+          QStringLiteral("😉"), QStringLiteral("😊"), QStringLiteral("😋"), QStringLiteral("😎"),
+          QStringLiteral("😍"), QStringLiteral("😘"), QStringLiteral("🥰"), QStringLiteral("😗"),
+          QStringLiteral("🤗"), QStringLiteral("🤔"), QStringLiteral("😐"), QStringLiteral("😑"),
+          QStringLiteral("😶"), QStringLiteral("🙄"), QStringLiteral("😏"), QStringLiteral("😣"),
+          QStringLiteral("😥"), QStringLiteral("😮"), QStringLiteral("🤐"), QStringLiteral("😯"),
+          QStringLiteral("😪"), QStringLiteral("😫"), QStringLiteral("🥱"), QStringLiteral("😴"),
+          QStringLiteral("😌"), QStringLiteral("😛"), QStringLiteral("😜"), QStringLiteral("😝"),
+          QStringLiteral("🤤"), QStringLiteral("😒"), QStringLiteral("😓"), QStringLiteral("😔"),
+          QStringLiteral("😕"), QStringLiteral("🙃"), QStringLiteral("🤑"), QStringLiteral("😲"),
+          QStringLiteral("🙁"), QStringLiteral("😖"), QStringLiteral("😞"), QStringLiteral("😟"),
+          QStringLiteral("😤"), QStringLiteral("😢"), QStringLiteral("😭"), QStringLiteral("😨"),
+          QStringLiteral("😩"), QStringLiteral("🤯"), QStringLiteral("😬"), QStringLiteral("😰"),
+          QStringLiteral("😱"), QStringLiteral("🥵"), QStringLiteral("😳"), QStringLiteral("🤪"),
+          QStringLiteral("😵"), QStringLiteral("🥴"), QStringLiteral("😡"), QStringLiteral("🤬"),
+          QStringLiteral("😷"), QStringLiteral("🤒"), QStringLiteral("🤕"), QStringLiteral("🥺"),
+          QStringLiteral("🥳"), QStringLiteral("🤡")}},
+        {QStringLiteral("❤️"), QStringLiteral("心意与情绪"),
+         {QStringLiteral("❤️"), QStringLiteral("🧡"), QStringLiteral("💛"), QStringLiteral("💚"),
+          QStringLiteral("💙"), QStringLiteral("💜"), QStringLiteral("🖤"), QStringLiteral("🤍"),
+          QStringLiteral("💔"), QStringLiteral("💕"), QStringLiteral("💞"), QStringLiteral("💓"),
+          QStringLiteral("💗"), QStringLiteral("💖"), QStringLiteral("💘"), QStringLiteral("💝"),
+          QStringLiteral("💢"), QStringLiteral("💥"), QStringLiteral("💦"), QStringLiteral("💨")}},
+        {QStringLiteral("👍"), QStringLiteral("手势与动作"),
+         {QStringLiteral("👍"), QStringLiteral("👎"), QStringLiteral("👌"), QStringLiteral("✌️"),
+          QStringLiteral("🤞"), QStringLiteral("🤟"), QStringLiteral("🤘"), QStringLiteral("🤙"),
+          QStringLiteral("👋"), QStringLiteral("🤚"), QStringLiteral("🖐️"), QStringLiteral("👏"),
+          QStringLiteral("🙌"), QStringLiteral("🤝"), QStringLiteral("🙏"), QStringLiteral("💪"),
+          QStringLiteral("✊"), QStringLiteral("👊"), QStringLiteral("☝️"), QStringLiteral("🫶")}},
+        {QStringLiteral("🎉"), QStringLiteral("庆祝与日常"),
+         {QStringLiteral("🎉"), QStringLiteral("🎊"), QStringLiteral("🎁"), QStringLiteral("🎂"),
+          QStringLiteral("🎈"), QStringLiteral("✨"), QStringLiteral("🔥"), QStringLiteral("⭐"),
+          QStringLiteral("🌟"), QStringLiteral("💯"), QStringLiteral("🌹"), QStringLiteral("🥀"),
+          QStringLiteral("🍀"), QStringLiteral("☀️"), QStringLiteral("🌙"), QStringLiteral("🌈"),
+          QStringLiteral("☕"), QStringLiteral("🍺"), QStringLiteral("🥂"), QStringLiteral("🍉")}},
+    };
+
+    for (int ci = 0; ci < cats.size(); ++ci) {
+        if (ci > 0) {
+            auto* anchor = new QWidget(content_);
+            anchor->setFixedHeight(2);
+            cv->addWidget(anchor);
+            sectionAnchors_.append(anchor);
+        }
+        auto* grid = new QGridLayout();
+        grid->setContentsMargins(0, 2, 0, 2);
+        grid->setHorizontalSpacing(2);
+        grid->setVerticalSpacing(4);
+        int r = 0, c = 0;
+        for (const auto& e : cats[ci].items) {
+            auto* b = new QToolButton(content_);
+            b->setText(e);
+            b->setFixedSize(38, 38);
+            QFont f = b->font();
+            f.setPixelSize(26);
+            f.setFamilies({QStringLiteral("Segoe UI Emoji"), QStringLiteral("Apple Color Emoji"),
+                           QStringLiteral("Noto Color Emoji")});
+            b->setFont(f);
+            b->setAutoRaise(true);
+            b->setCursor(Qt::PointingHandCursor);
+            connect(b, &QToolButton::clicked, this, [this, e]() { pickEmoji(e); });
+            emojiButtons_.append(b);
+            grid->addWidget(b, r, c);
+            if (++c == 10) {
+                c = 0;
+                ++r;
+            }
+        }
+        cv->addLayout(grid);
+    }
+    cv->addStretch(1);
+    scroll_->setWidget(content_);
+    outer->addWidget(scroll_, 1);
+
+    bottomBar_ = new QWidget(this);
+    bottomBar_->setFixedHeight(40);
+    auto* bl = new QHBoxLayout(bottomBar_);
+    bl->setContentsMargins(12, 4, 12, 4);
+    bl->setSpacing(6);
+    for (int i = 0; i < cats.size(); ++i) {
+        auto* tb = new QToolButton(bottomBar_);
+        tb->setText(cats[i].tabGlyph);
+        tb->setToolTip(cats[i].tip);
+        tb->setCheckable(true);
+        tb->setChecked(i == 0);
+        tb->setFixedSize(32, 30);
+        tb->setCursor(Qt::PointingHandCursor);
+        QFont tf = tb->font();
+        tf.setPixelSize(18);
+        tf.setFamilies({QStringLiteral("Segoe UI Emoji"), QStringLiteral("Apple Color Emoji"),
+                        QStringLiteral("Noto Color Emoji")});
+        tb->setFont(tf);
+        const int anchorIdx = i + 1;
+        connect(tb, &QToolButton::clicked, this, [this, i, anchorIdx]() {
+            for (int j = 0; j < categoryTabs_.size(); ++j)
+                categoryTabs_[j]->setChecked(j == i);
+            if (i == 0) {
+                scroll_->verticalScrollBar()->setValue(0);
+            } else if (anchorIdx < sectionAnchors_.size()) {
+                scroll_->verticalScrollBar()->setValue(
+                    qMax(0, sectionAnchors_[anchorIdx]->y() - 8));
+            }
+        });
+        categoryTabs_.append(tb);
+        bl->addWidget(tb);
+    }
+    bl->addStretch(1);
+    outer->addWidget(bottomBar_);
+
+    rebuildRecent();
+    applyTheme();
+    connect(&ThemeManager::instance(), &ThemeManager::themeChanged, this, &EmojiPanel::applyTheme);
+}
+
+void EmojiPanel::pickEmoji(const QString& emoji) {
+    recentEmojis_.removeAll(emoji);
+    recentEmojis_.prepend(emoji);
+    while (recentEmojis_.size() > 10) recentEmojis_.removeLast();
+    rebuildRecent();
+    emit emojiPicked(emoji);
+    hide();
+}
+
+void EmojiPanel::rebuildRecent() {
+    while (QLayoutItem* item = recentGrid_->takeAt(0)) {
+        if (item->widget()) item->widget()->deleteLater();
+        delete item;
+    }
+    const auto& t = ThemeManager::instance().theme();
+    const QString hoverBg =
+        t.dark ? QStringLiteral("rgba(255,255,255,0.10)") : QStringLiteral("rgba(0,0,0,0.06)");
+    const QString pressBg =
+        t.dark ? QStringLiteral("rgba(255,255,255,0.16)") : QStringLiteral("rgba(0,0,0,0.11)");
+    const QString btnCss = QStringLiteral(
+                               "QToolButton { border:none; border-radius:6px; background:transparent; padding:0px; }"
+                               "QToolButton:hover { background:%1; }"
+                               "QToolButton:pressed { background:%2; }")
+                               .arg(hoverBg, pressBg);
+    for (int i = 0; i < qMin(10, recentEmojis_.size()); ++i) {
+        const QString e = recentEmojis_.at(i);
+        auto* b = new QToolButton(content_);
         b->setText(e);
-        b->setFixedSize(44, 42);
+        b->setFixedSize(38, 38);
         QFont f = b->font();
-        f.setPixelSize(28);
+        f.setPixelSize(26);
         f.setFamilies({QStringLiteral("Segoe UI Emoji"), QStringLiteral("Apple Color Emoji"),
                        QStringLiteral("Noto Color Emoji")});
         b->setFont(f);
         b->setAutoRaise(true);
-        b->setStyleSheet(QStringLiteral(
-            "QToolButton { border:none; border-radius:9px; background:transparent; }"
-            "QToolButton:hover { background:rgba(7,193,96,0.10); }"
-            "QToolButton:pressed { background:rgba(7,193,96,0.18); }"));
-        connect(b, &QToolButton::clicked, this, [this, e]() {
-            emit emojiPicked(e);
-            hide();
-        });
-        grid->addWidget(b, r, c);
-        if (++c == 8) {
-            c = 0;
-            ++r;
-        }
+        b->setCursor(Qt::PointingHandCursor);
+        b->setStyleSheet(btnCss);
+        connect(b, &QToolButton::clicked, this, [this, e]() { pickEmoji(e); });
+        recentGrid_->addWidget(b, 0, i);
     }
 }
 
+void EmojiPanel::applyTheme() {
+    const auto& t = ThemeManager::instance().theme();
+    const QString lblCss =
+        QStringLiteral("color:%1; font-size:12px; background:transparent; padding-left:2px;")
+            .arg(t.subText.name());
+    if (recentLabel_) recentLabel_->setStyleSheet(lblCss);
+    if (allLabel_) allLabel_->setStyleSheet(lblCss);
+    if (scroll_) {
+        scroll_->setStyleSheet(QStringLiteral("QScrollArea { background: transparent; border: none; }"));
+        scroll_->viewport()->setAutoFillBackground(false);
+        scroll_->viewport()->setStyleSheet(QStringLiteral("background: transparent;"));
+    }
+    if (content_) content_->setStyleSheet(QStringLiteral("background: transparent;"));
+    if (bottomBar_) {
+        bottomBar_->setStyleSheet(
+            QStringLiteral("background: %1; border-top: 1px solid %2; border-bottom-left-radius: 10px; "
+                           "border-bottom-right-radius: 10px;")
+                .arg(t.dark ? QStringLiteral("#202020") : QStringLiteral("#F7F7F7"),
+                     t.divider.name()));
+    }
+    const QString hoverBg =
+        t.dark ? QStringLiteral("rgba(255,255,255,0.10)") : QStringLiteral("rgba(0,0,0,0.06)");
+    const QString pressBg =
+        t.dark ? QStringLiteral("rgba(255,255,255,0.16)") : QStringLiteral("rgba(0,0,0,0.11)");
+    const QString btnCss = QStringLiteral(
+                               "QToolButton { border:none; border-radius:6px; background:transparent; padding:0px; }"
+                               "QToolButton:hover { background:%1; }"
+                               "QToolButton:pressed { background:%2; }")
+                               .arg(hoverBg, pressBg);
+    for (auto* b : emojiButtons_) b->setStyleSheet(btnCss);
+    const QString tabCss = QStringLiteral(
+                               "QToolButton { border:none; border-radius:6px; background:transparent; padding:0px; }"
+                               "QToolButton:hover { background:%1; }"
+                               "QToolButton:checked { background:%2; }")
+                               .arg(hoverBg, t.selectedBg.name());
+    for (auto* tb : categoryTabs_) tb->setStyleSheet(tabCss);
+    rebuildRecent();
+    update();
+}
+
 void EmojiPanel::popupAt(QWidget* anchor) {
+    applyTheme();
     const QPoint g = anchor->mapToGlobal(QPoint(0, 0));
     const QRect avail = anchor->screen() ? anchor->screen()->availableGeometry()
                                          : QRect(g, QSize(0, 0));
-    QPoint pos(g.x() - width() / 2 + anchor->width() / 2, g.y() - height() - 8);
+    QPoint pos(g.x() - 28, g.y() - height() - 8);
     pos.setX(qBound(avail.left() + 8, pos.x(), avail.right() - width() - 8));
     pos.setY(qMax(avail.top() + 8, pos.y()));
     move(pos);
@@ -186,7 +430,7 @@ void EmojiPanel::paintEvent(QPaintEvent*) {
     const auto& t = ThemeManager::instance().theme();
     p.setPen(QPen(t.border, 1));
     p.setBrush(t.cardBg);
-    p.drawRoundedRect(rect().adjusted(0, 0, -1, -1), 12, 12);
+    p.drawRoundedRect(rect().adjusted(0, 0, -1, -1), 10, 10);
 }
 
 // ---------- ChatInputEdit ----------
@@ -197,7 +441,7 @@ ChatInputEdit::ChatInputEdit(QWidget* parent) : QTextEdit(parent) {
     setFrameShape(QFrame::NoFrame);
     setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
     setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    setPlaceholderText(QStringLiteral("输入消息…"));
+    setPlaceholderText(QString());
 }
 
 void ChatInputEdit::keyPressEvent(QKeyEvent* e) {
@@ -220,8 +464,6 @@ void ChatInputEdit::insertFromMimeData(const QMimeData* source) {
             if (u.isLocalFile()) paths << u.toLocalFile();
         }
         if (!paths.isEmpty()) {
-            // Pasting files (including copied image files) stages them above
-            // the composer; several batches can be sent together.
             emit filesPasted(paths);
             return;
         }
@@ -237,25 +479,40 @@ void ChatInputEdit::insertFromMimeData(const QMimeData* source) {
 }
 
 void ChatInputEdit::dragEnterEvent(QDragEnterEvent* e) {
-    if (e->mimeData()->hasUrls() || e->mimeData()->hasImage()) e->acceptProposedAction();
+    if (e->mimeData()->hasUrls() || e->mimeData()->hasImage()) {
+        e->acceptProposedAction();
+        return;
+    }
+    QTextEdit::dragEnterEvent(e);
+}
+
+void ChatInputEdit::dragMoveEvent(QDragMoveEvent* e) {
+    if (e->mimeData()->hasUrls() || e->mimeData()->hasImage()) {
+        e->acceptProposedAction();
+        return;
+    }
+    QTextEdit::dragMoveEvent(e);
 }
 
 void ChatInputEdit::dropEvent(QDropEvent* e) {
-    if (e->mimeData()->hasImage()) {
-        const QImage img = qvariant_cast<QImage>(e->mimeData()->imageData());
-        if (!img.isNull()) {
-            emit imagePasted(img);
+    if (e->mimeData()->hasUrls()) {
+        QStringList paths;
+        for (const auto& u : e->mimeData()->urls()) {
+            if (u.isLocalFile()) paths << u.toLocalFile();
+        }
+        if (!paths.isEmpty()) {
+            emit filesDropped(paths);
             e->acceptProposedAction();
             return;
         }
     }
-    QStringList paths;
-    for (const auto& u : e->mimeData()->urls())
-        if (u.isLocalFile()) paths << u.toLocalFile();
-    if (!paths.isEmpty()) {
-        emit filesDropped(paths);
-        e->acceptProposedAction();
-        return;
+    if (e->mimeData()->hasImage()) {
+        const QImage img = qvariant_cast<QImage>(e->mimeData()->imageData());
+        if (!img.isNull()) {
+            emit imageDropped(img);
+            e->acceptProposedAction();
+            return;
+        }
     }
     QTextEdit::dropEvent(e);
 }
@@ -266,13 +523,21 @@ void ChatInputEdit::resizeEvent(QResizeEvent* e) { QTextEdit::resizeEvent(e); }
 
 ChatInputPanel::ChatInputPanel(QWidget* parent) : QWidget(parent) {
     setObjectName(QStringLiteral("InputPanel"));
-    auto* root = new QVBoxLayout(this);
-    root->setContentsMargins(14, 8, 14, 10);
+    auto* outer = new QVBoxLayout(this);
+    outer->setContentsMargins(14, 10, 14, 12);
+    outer->setSpacing(0);
+
+    composerBox_ = new QFrame(this);
+    composerBox_->setObjectName(QStringLiteral("ComposerBox"));
+    outer->addWidget(composerBox_, 1);
+
+    auto* root = new QVBoxLayout(composerBox_);
+    root->setContentsMargins(12, 10, 12, 10);
     root->setSpacing(6);
 
-    replyBanner_ = new QWidget(this);
+    replyBanner_ = new QWidget(composerBox_);
     replyBanner_->setObjectName(QStringLiteral("ReplyBanner"));
-    replyBanner_->setFixedHeight(34);
+    replyBanner_->setFixedHeight(30);
     auto* rb = new QHBoxLayout(replyBanner_);
     rb->setContentsMargins(10, 0, 4, 0);
     replyLabel_ = new QLabel(replyBanner_);
@@ -280,90 +545,85 @@ ChatInputPanel::ChatInputPanel(QWidget* parent) : QWidget(parent) {
     rb->addWidget(replyLabel_, 1);
     replyClose_ = new QToolButton(replyBanner_);
     replyClose_->setIcon(makeIcon(Icon::Close, ThemeManager::instance().theme().subText, 12));
-    replyClose_->setFixedSize(24, 24);
+    replyClose_->setFixedSize(22, 22);
     connect(replyClose_, &QToolButton::clicked, this, &ChatInputPanel::clearReply);
     rb->addWidget(replyClose_);
     replyBanner_->hide();
     root->addWidget(replyBanner_);
 
-    stagedBar_ = new QWidget(this);
-    stagedBar_->setObjectName(QStringLiteral("StagedBar"));
-    auto* stagedLay = new QVBoxLayout(stagedBar_);
-    stagedLay->setContentsMargins(10, 6, 10, 6);
-    stagedLay->setSpacing(3);
-    auto* stagedHead = new QHBoxLayout();
-    stagedTitle_ = new QLabel(stagedBar_);
-    stagedTitle_->setStyleSheet(QStringLiteral("font-size:11px; font-weight:600;"));
-    stagedHead->addWidget(stagedTitle_);
-    stagedHead->addStretch(1);
-    auto* clearStaged = new QToolButton(stagedBar_);
-    clearStaged->setText(QStringLiteral("清空"));
-    clearStaged->setToolTip(QStringLiteral("清空待发送文件"));
-    clearStaged->setStyleSheet(QStringLiteral(
-        "QToolButton { border:none; background:transparent; color:#8E8E93; font-size:11px; }"
-        "QToolButton:hover { color:#FA5151; }"));
-    connect(clearStaged, &QToolButton::clicked, this, &ChatInputPanel::clearStagedFiles);
-    stagedHead->addWidget(clearStaged);
-    stagedLay->addLayout(stagedHead);
-    stagedList_ = new QListWidget(stagedBar_);
-    stagedList_->setObjectName(QStringLiteral("StagedList"));
-    stagedList_->setFrameShape(QFrame::NoFrame);
-    stagedList_->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
-    stagedList_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    stagedList_->setSelectionMode(QAbstractItemView::NoSelection);
-    stagedList_->setFixedHeight(0);
-    stagedLay->addWidget(stagedList_);
-    stagedBar_->hide();
-    root->addWidget(stagedBar_);
+    stagedScroll_ = new QScrollArea(composerBox_);
+    stagedScroll_->setObjectName(QStringLiteral("StagedTray"));
+    stagedScroll_->setFrameShape(QFrame::NoFrame);
+    stagedScroll_->setWidgetResizable(true);
+    stagedScroll_->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+    stagedScroll_->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    stagedScroll_->setFixedHeight(86);
+    stagedScroll_->setStyleSheet(QStringLiteral("QScrollArea { background: transparent; border: none; }"));
+    stagedContainer_ = new QWidget(stagedScroll_);
+    stagedContainer_->setStyleSheet(QStringLiteral("background: transparent;"));
+    stagedLayout_ = new QHBoxLayout(stagedContainer_);
+    stagedLayout_->setContentsMargins(0, 2, 0, 4);
+    stagedLayout_->setSpacing(8);
+    stagedScroll_->setWidget(stagedContainer_);
+    stagedScroll_->hide();
+    root->addWidget(stagedScroll_);
 
-    auto* tools = new QHBoxLayout();
-    tools->setSpacing(4);
-    emojiBtn_ = new QToolButton(this);
-    emojiBtn_->setIcon(makeIcon(Icon::Emoji, ThemeManager::instance().theme().subText, 21));
-    emojiBtn_->setFixedSize(30, 30);
-    emojiBtn_->setToolTip(QStringLiteral("表情"));
-    emojiBtn_->setAccessibleName(QStringLiteral("表情"));
-    imageBtn_ = new QToolButton(this);
-    imageBtn_->setIcon(makeIcon(Icon::Image, ThemeManager::instance().theme().subText, 21));
-    imageBtn_->setFixedSize(30, 30);
-    imageBtn_->setToolTip(QStringLiteral("发送图片"));
-    imageBtn_->setAccessibleName(QStringLiteral("发送图片"));
-    fileBtn_ = new QToolButton(this);
-    fileBtn_->setIcon(makeIcon(Icon::File, ThemeManager::instance().theme().subText, 21));
-    fileBtn_->setFixedSize(30, 30);
-    fileBtn_->setToolTip(QStringLiteral("发送文件"));
-    fileBtn_->setAccessibleName(QStringLiteral("发送文件"));
-    shotBtn_ = new QToolButton(this);
-    shotBtn_->setIcon(makeIcon(Icon::Scissors, ThemeManager::instance().theme().subText, 21));
-    shotBtn_->setFixedSize(30, 30);
-    shotBtn_->setToolTip(QStringLiteral("截图 (Ctrl+Alt+A)"));
-    shotBtn_->setAccessibleName(QStringLiteral("截图"));
-    historyBtn_ = new QToolButton(this);
-    historyBtn_->setIcon(makeIcon(Icon::Folder, ThemeManager::instance().theme().subText, 21));
-    historyBtn_->setFixedSize(30, 30);
-    historyBtn_->setToolTip(QStringLiteral("聊天文件"));
-    historyBtn_->setAccessibleName(QStringLiteral("聊天文件"));
-    tools->addWidget(emojiBtn_);
-    tools->addWidget(imageBtn_);
-    tools->addWidget(fileBtn_);
-    tools->addWidget(shotBtn_);
-    tools->addWidget(historyBtn_);
-    tools->addStretch(1);
-    root->addLayout(tools);
-
-    edit_ = new ChatInputEdit(this);
-    edit_->setFixedHeight(72);
-    root->addWidget(edit_);
+    edit_ = new ChatInputEdit(composerBox_);
+    edit_->setMinimumHeight(52);
+    root->addWidget(edit_, 1);
+    setMinimumHeight(134);
+    setMaximumHeight(460);
 
     auto* bottom = new QHBoxLayout();
-    bottom->setContentsMargins(0, 0, 0, 0);
-    hint_ = new QLabel(QStringLiteral("Enter 发送，Shift+Enter 换行"), this);
-    hint_->setObjectName(QStringLiteral("Hint"));
-    bottom->addWidget(hint_);
+    bottom->setContentsMargins(0, 2, 0, 0);
+    bottom->setSpacing(6);
+
+    auto makeToolBtn = [this](Icon icon, const QString& tip) {
+        auto* b = new QToolButton(composerBox_);
+        b->setIcon(makeIcon(icon, ThemeManager::instance().theme().subText, 19));
+        b->setFixedSize(28, 28);
+        b->setToolTip(tip);
+        b->setAccessibleName(tip);
+        b->setCursor(Qt::PointingHandCursor);
+        return b;
+    };
+
+    emojiBtn_ = makeToolBtn(Icon::Emoji, QStringLiteral("表情"));
+    imageBtn_ = makeToolBtn(Icon::Image, QStringLiteral("发送图片"));
+    fileBtn_ = makeToolBtn(Icon::File, QStringLiteral("发送文件"));
+    shotBtn_ = makeToolBtn(Icon::Scissors, QStringLiteral("截图 (Ctrl+Alt+A)"));
+    historyBtn_ = makeToolBtn(Icon::Folder, QStringLiteral("聊天文件"));
+
+    bottom->addWidget(emojiBtn_);
+    bottom->addWidget(imageBtn_);
+    bottom->addWidget(fileBtn_);
+    bottom->addWidget(shotBtn_);
+    bottom->addWidget(historyBtn_);
+
+    bottom->addSpacing(8);
+    stagedSummary_ = new QLabel(composerBox_);
+    stagedSummary_->setObjectName(QStringLiteral("Hint"));
+    stagedSummary_->hide();
+    bottom->addWidget(stagedSummary_);
+
+    clearStagedBtn_ = new QToolButton(composerBox_);
+    clearStagedBtn_->setText(QStringLiteral("清空"));
+    clearStagedBtn_->setToolTip(QStringLiteral("清空待发送图片和文件"));
+    clearStagedBtn_->setCursor(Qt::PointingHandCursor);
+    clearStagedBtn_->setStyleSheet(QStringLiteral(
+        "QToolButton { border:none; background:transparent; color:#8E8E93; font-size:11px; padding:2px 6px; }"
+        "QToolButton:hover { color:#FA5151; }"));
+    clearStagedBtn_->hide();
+    bottom->addWidget(clearStagedBtn_);
+
     bottom->addStretch(1);
-    sendBtn_ = new QPushButton(QStringLiteral("发送(S)"), this);
-    sendBtn_->setObjectName(QStringLiteral("Primary"));
-    sendBtn_->setFixedSize(96, 30);
+
+    sendBtn_ = new QPushButton(QStringLiteral("发送"), composerBox_);
+    sendBtn_->setObjectName(QStringLiteral("SendBtn"));
+    sendBtn_->setProperty("ready", false);
+    sendBtn_->setFixedSize(88, 30);
+    sendBtn_->setToolTip(QStringLiteral("Enter 发送，Shift+Enter 换行"));
+    sendBtn_->setCursor(Qt::PointingHandCursor);
     bottom->addWidget(sendBtn_);
     root->addLayout(bottom);
 
@@ -374,40 +634,35 @@ ChatInputPanel::ChatInputPanel(QWidget* parent) : QWidget(parent) {
     connect(emojiBtn_, &QToolButton::clicked, this,
             [this]() { emojiPanel_->popupAt(emojiBtn_); });
     connect(emojiPanel_, &EmojiPanel::emojiPicked, this, &ChatInputPanel::insertEmoji);
-    connect(imageBtn_, &QToolButton::clicked, this, [this]() {
-        const QImage img = QApplication::clipboard()->image();
-        if (!img.isNull()) {
-            emit sendImage(img);
-        } else {
-            // Image button is image-only: never fall back to the file picker.
-            emit pickImageRequested();
-        }
-    });
-    connect(fileBtn_, &QToolButton::clicked, this, [this]() { emit sendFiles(QStringList()); });
+    connect(imageBtn_, &QToolButton::clicked, this, [this]() { emit pickImageRequested(); });
+    connect(fileBtn_, &QToolButton::clicked, this, [this]() { emit pickFilesRequested(); });
     connect(shotBtn_, &QToolButton::clicked, this, &ChatInputPanel::screenshotRequested);
     connect(historyBtn_, &QToolButton::clicked, this, &ChatInputPanel::historyRequested);
-    connect(edit_, &QTextEdit::textChanged, this, [this]() {
-        updateHeight();
-        sendBtn_->setEnabled(enabled_ &&
-                             (!edit_->toPlainText().trimmed().isEmpty() || !stagedFiles_.isEmpty()));
-    });
-    connect(edit_, &ChatInputEdit::imagePasted, this, &ChatInputPanel::sendImage);
+    connect(clearStagedBtn_, &QToolButton::clicked, this, &ChatInputPanel::clearStagedFiles);
+
+    connect(edit_, &QTextEdit::textChanged, this, [this]() { updateSendButtonState(); });
+    connect(edit_, &ChatInputEdit::imagePasted, this,
+            [this](const QImage& img) { stageImage(img); });
     connect(edit_, &ChatInputEdit::filesPasted, this, &ChatInputPanel::stageFiles);
-    connect(edit_, &ChatInputEdit::filesDropped, this, &ChatInputPanel::filesDropped);
+    connect(edit_, &ChatInputEdit::filesDropped, this, &ChatInputPanel::stageFiles);
+    connect(edit_, &ChatInputEdit::imageDropped, this,
+            [this](const QImage& img) { stageImage(img); });
 
     auto refresh = [this]() {
         const auto& t = ThemeManager::instance().theme();
-        emojiBtn_->setIcon(makeIcon(Icon::Emoji, t.subText, 21));
-        imageBtn_->setIcon(makeIcon(Icon::Image, t.subText, 21));
-        fileBtn_->setIcon(makeIcon(Icon::File, t.subText, 21));
-        shotBtn_->setIcon(makeIcon(Icon::Scissors, t.subText, 21));
-        historyBtn_->setIcon(makeIcon(Icon::Folder, t.subText, 21));
+        emojiBtn_->setIcon(makeIcon(Icon::Emoji, t.subText, 19));
+        imageBtn_->setIcon(makeIcon(Icon::Image, t.subText, 19));
+        fileBtn_->setIcon(makeIcon(Icon::File, t.subText, 19));
+        shotBtn_->setIcon(makeIcon(Icon::Scissors, t.subText, 19));
+        historyBtn_->setIcon(makeIcon(Icon::Folder, t.subText, 19));
         replyClose_->setIcon(makeIcon(Icon::Close, t.subText, 12));
+        rebuildStagedTray();
     };
     connect(&ThemeManager::instance(), &ThemeManager::themeChanged, this, refresh);
 
     setEnabledForChat(false);
     updateHeight();
+    updateSendButtonState();
 }
 
 void ChatInputPanel::setReply(const QString& uuid, const QString& name, const QString& preview) {
@@ -428,25 +683,35 @@ void ChatInputPanel::clearReply() {
 
 void ChatInputPanel::setEnterSends(bool v) {
     edit_->setEnterSends(v);
-    hint_->setText(v ? QStringLiteral("Enter 发送，Shift+Enter 换行")
-                     : QStringLiteral("Ctrl+Enter 发送，Enter 换行"));
+    sendBtn_->setToolTip(v ? QStringLiteral("Enter 发送，Shift+Enter 换行")
+                         : QStringLiteral("Ctrl+Enter 发送，Enter 换行"));
 }
 
 void ChatInputPanel::setEnabledForChat(bool v) {
     enabled_ = v;
     edit_->setEnabled(v);
-    sendBtn_->setEnabled(v && (!edit_->toPlainText().trimmed().isEmpty() ||
-                               !stagedFiles_.isEmpty()));
-    edit_->setPlaceholderText(v ? QStringLiteral("输入消息…") : QStringLiteral("选择一个会话开始聊天"));
+    emojiBtn_->setEnabled(v);
+    imageBtn_->setEnabled(v);
+    fileBtn_->setEnabled(v);
+    shotBtn_->setEnabled(v);
+    historyBtn_->setEnabled(v);
+    updateSendButtonState();
 }
 
-void ChatInputPanel::setDraft(const QString& text) { edit_->setPlainText(text); }
+void ChatInputPanel::setDraft(const QString& text) {
+    edit_->setPlainText(text);
+    updateSendButtonState();
+}
 
 QString ChatInputPanel::text() const { return edit_->toPlainText(); }
 
 void ChatInputPanel::setText(const QString& text) {
     edit_->setPlainText(text);
-    edit_->moveCursor(QTextCursor::End);
+    QTextCursor c = edit_->textCursor();
+    c.movePosition(QTextCursor::End);
+    edit_->setTextCursor(c);
+    edit_->setFocus();
+    updateSendButtonState();
 }
 
 void ChatInputPanel::focusInput() { edit_->setFocus(); }
@@ -457,101 +722,257 @@ void ChatInputPanel::insertEmoji(const QString& emoji) {
 }
 
 void ChatInputPanel::stageFiles(const QStringList& paths) {
+    bool changed = false;
     for (const auto& p : paths) {
         if (p.isEmpty() || !QFileInfo::exists(p)) continue;
-        const QString abs = QFileInfo(p).absoluteFilePath();
-        if (stagedFiles_.contains(abs)) continue;
-        stagedFiles_ << abs;
-        if (stagedFiles_.size() >= 20) break;
+        const QFileInfo fi(p);
+        if (fi.isDir()) continue;
+        const QString abs = fi.absoluteFilePath();
+        bool dup = false;
+        for (const auto& existing : stagedItems_) {
+            if (!existing.path.isEmpty() && existing.path == abs) {
+                dup = true;
+                break;
+            }
+        }
+        if (dup) continue;
+        if (stagedItems_.size() >= 20) break;
+
+        StagedItem item;
+        item.isImage = isImageFilePath(abs);
+        item.path = abs;
+        item.name = fi.fileName();
+        item.size = fi.size();
+        stagedItems_.push_back(item);
+        changed = true;
     }
-    updateStagedBar();
+    if (changed) {
+        rebuildStagedTray();
+        emit stagedChanged();
+    }
     edit_->setFocus();
 }
 
-void ChatInputPanel::clearStagedFiles() {
-    stagedFiles_.clear();
-    updateStagedBar();
+void ChatInputPanel::stageImage(const QImage& image, const QString& label) {
+    if (image.isNull() || stagedItems_.size() >= 20) return;
+    StagedItem item;
+    item.isImage = true;
+    item.image = image;
+    item.name = label.isEmpty()
+                    ? QStringLiteral("图片 %1×%2").arg(image.width()).arg(image.height())
+                    : label;
+    item.size = image.sizeInBytes();
+    stagedItems_.push_back(item);
+    rebuildStagedTray();
+    emit stagedChanged();
+    edit_->setFocus();
 }
 
-void ChatInputPanel::updateStagedBar() {
-    if (!stagedBar_ || !stagedList_) return;
-    stagedList_->clear();
-    qint64 total = 0;
-    for (int i = 0; i < stagedFiles_.size(); ++i) {
-        const QString path = stagedFiles_.at(i);
-        const QFileInfo fi(path);
-        total += fi.size();
-        auto* item = new QListWidgetItem(stagedList_);
-        item->setSizeHint(QSize(0, 30));
-        auto* row = new QWidget(stagedList_);
-        row->setObjectName(QStringLiteral("StagedRow"));
-        auto* h = new QHBoxLayout(row);
-        h->setContentsMargins(4, 0, 2, 0);
-        h->setSpacing(6);
-        auto* name = new QLabel(fi.fileName(), row);
-        name->setToolTip(fi.absoluteFilePath());
-        name->setStyleSheet(QStringLiteral("font-size:12px; color:#1D1D1F;"));
-        h->addWidget(name, 1);
-        auto* size = new QLabel(
-            QLocale().formattedDataSize(fi.size(), 1, QLocale::DataSizeTraditionalFormat), row);
-        size->setStyleSheet(QStringLiteral("font-size:11px; color:#8E8E93;"));
-        h->addWidget(size);
-        auto* remove = new QToolButton(row);
-        remove->setText(QStringLiteral("✕"));
-        remove->setToolTip(QStringLiteral("移出待发送列表"));
-        remove->setFixedSize(22, 22);
-        remove->setStyleSheet(QStringLiteral(
-            "QToolButton { border:none; border-radius:11px; background:transparent;"
-            " color:#8E8E93; font-size:12px; }"
-            "QToolButton:hover { background:#FFE8E8; color:#FA5151; }"));
-        connect(remove, &QToolButton::clicked, this, [this, path]() {
-            stagedFiles_.removeAll(path);
-            updateStagedBar();
-        });
-        h->addWidget(remove);
-        stagedList_->setItemWidget(item, row);
+void ChatInputPanel::setStagedItems(const QVector<StagedItem>& items) {
+    stagedItems_ = items;
+    rebuildStagedTray();
+}
+
+void ChatInputPanel::clearStagedFiles() {
+    if (stagedItems_.isEmpty()) return;
+    stagedItems_.clear();
+    rebuildStagedTray();
+    emit stagedChanged();
+}
+
+void ChatInputPanel::rebuildStagedTray() {
+    if (!stagedLayout_ || !stagedScroll_) return;
+    while (QLayoutItem* child = stagedLayout_->takeAt(0)) {
+        if (QWidget* w = child->widget()) w->deleteLater();
+        delete child;
     }
-    const int rows = qMin(3, stagedFiles_.size());
-    const int listH = rows > 0 ? rows * 30 + 2 : 0;
-    stagedList_->setFixedHeight(listH);
-    stagedBar_->setFixedHeight(34 + listH);
-    stagedTitle_->setText(
-        QStringLiteral("待发送 %1 个文件 · %2")
-            .arg(stagedFiles_.size())
-            .arg(QLocale().formattedDataSize(total, 1, QLocale::DataSizeTraditionalFormat)));
-    stagedBar_->setVisible(!stagedFiles_.isEmpty());
-    sendBtn_->setEnabled(enabled_ &&
-                         (!edit_->toPlainText().trimmed().isEmpty() || !stagedFiles_.isEmpty()));
+
+    const auto& t = ThemeManager::instance().theme();
+    qint64 totalBytes = 0;
+
+    for (int i = 0; i < stagedItems_.size(); ++i) {
+        const StagedItem item = stagedItems_.at(i);
+        totalBytes += item.size;
+
+        if (item.isImage) {
+            auto* card = new QWidget(stagedContainer_);
+            card->setFixedSize(76, 76);
+
+            auto* thumbBtn = new QToolButton(card);
+            thumbBtn->setGeometry(0, 6, 70, 70);
+            thumbBtn->setCursor(Qt::PointingHandCursor);
+            thumbBtn->setToolTip(QStringLiteral("%1（点击查看大图）").arg(item.name));
+            thumbBtn->setStyleSheet(QStringLiteral(
+                "QToolButton { border:1px solid %1; border-radius:6px; padding:0; background:%2; }"
+                "QToolButton:hover { border-color:%3; }")
+                                        .arg(t.border.name(), t.cardBg.name(), t.accent.name()));
+            const QPixmap pm = makeStageThumb(item.image, item.path, 68);
+            if (!pm.isNull()) {
+                thumbBtn->setIcon(QIcon(pm));
+                thumbBtn->setIconSize(QSize(68, 68));
+            } else {
+                thumbBtn->setIcon(makeIcon(Icon::Image, t.muted, 24));
+                thumbBtn->setIconSize(QSize(24, 24));
+            }
+            connect(thumbBtn, &QToolButton::clicked, this, [this, item]() {
+                if (!item.path.isEmpty()) {
+                    ImageViewer::open({item.path}, 0, item.name, window());
+                } else if (!item.image.isNull()) {
+                    ImageViewer::openImage(item.image, item.name, window());
+                }
+            });
+
+            auto* removeBtn = new QToolButton(card);
+            removeBtn->setGeometry(58, 0, 18, 18);
+            removeBtn->setText(QStringLiteral("✕"));
+            removeBtn->setToolTip(QStringLiteral("移出待发送列表"));
+            removeBtn->setCursor(Qt::PointingHandCursor);
+            removeBtn->setStyleSheet(QStringLiteral(
+                "QToolButton { border:none; border-radius:9px; background:rgba(0,0,0,0.68);"
+                " color:#FFFFFF; font-size:10px; font-weight:600; padding:0; }"
+                "QToolButton:hover { background:#FA5151; }"));
+            connect(removeBtn, &QToolButton::clicked, this, [this, i]() {
+                if (i >= 0 && i < stagedItems_.size()) {
+                    stagedItems_.removeAt(i);
+                    rebuildStagedTray();
+                    emit stagedChanged();
+                }
+            });
+            removeBtn->raise();
+
+            stagedLayout_->addWidget(card);
+        } else {
+            auto* card = new QWidget(stagedContainer_);
+            card->setObjectName(QStringLiteral("StagedFileCard"));
+            card->setFixedSize(184, 66);
+            card->setToolTip(item.path.isEmpty() ? item.name : item.path);
+
+            auto* h = new QHBoxLayout(card);
+            h->setContentsMargins(10, 8, 22, 8);
+            h->setSpacing(9);
+
+            auto* badge = new QLabel(card);
+            badge->setFixedSize(34, 40);
+            badge->setPixmap(renderFileBadge(item.name, 34, 40));
+            h->addWidget(badge);
+
+            auto* info = new QVBoxLayout();
+            info->setSpacing(2);
+            auto* nameLbl = new QLabel(card);
+            const QFontMetrics fm(nameLbl->font());
+            nameLbl->setText(fm.elidedText(item.name, Qt::ElideMiddle, 108));
+            nameLbl->setStyleSheet(
+                QStringLiteral("font-size:12px; font-weight:600; color:%1;").arg(t.text.name()));
+            info->addWidget(nameLbl);
+
+            auto* sizeLbl = new QLabel(
+                QLocale().formattedDataSize(item.size, 1, QLocale::DataSizeTraditionalFormat),
+                card);
+            sizeLbl->setStyleSheet(QStringLiteral("font-size:11px; color:%1;").arg(t.subText.name()));
+            info->addWidget(sizeLbl);
+            h->addLayout(info, 1);
+
+            auto* removeBtn = new QToolButton(card);
+            removeBtn->setGeometry(162, 4, 18, 18);
+            removeBtn->setText(QStringLiteral("✕"));
+            removeBtn->setToolTip(QStringLiteral("移出待发送列表"));
+            removeBtn->setCursor(Qt::PointingHandCursor);
+            removeBtn->setStyleSheet(QStringLiteral(
+                "QToolButton { border:none; border-radius:9px; background:transparent;"
+                " color:%1; font-size:11px; padding:0; }"
+                "QToolButton:hover { background:#FFE8E8; color:#FA5151; }")
+                                         .arg(t.muted.name()));
+            connect(removeBtn, &QToolButton::clicked, this, [this, i]() {
+                if (i >= 0 && i < stagedItems_.size()) {
+                    stagedItems_.removeAt(i);
+                    rebuildStagedTray();
+                    emit stagedChanged();
+                }
+            });
+            removeBtn->raise();
+
+            stagedLayout_->addWidget(card);
+        }
+    }
+    stagedLayout_->addStretch(1);
+
+    const bool hasStaged = !stagedItems_.isEmpty();
+    stagedScroll_->setVisible(hasStaged);
+    stagedSummary_->setVisible(hasStaged);
+    clearStagedBtn_->setVisible(hasStaged);
+    if (hasStaged) {
+        stagedSummary_->setText(
+            QStringLiteral("待发送 %1 项 · %2")
+                .arg(stagedItems_.size())
+                .arg(QLocale().formattedDataSize(totalBytes, 1, QLocale::DataSizeTraditionalFormat)));
+    }
     updateHeight();
+    updateSendButtonState();
+}
+
+void ChatInputPanel::updateSendButtonState() {
+    const bool ready =
+        enabled_ && (!edit_->toPlainText().trimmed().isEmpty() || !stagedItems_.isEmpty());
+    sendBtn_->setEnabled(ready);
+    if (sendBtn_->property("ready").toBool() != ready) {
+        sendBtn_->setProperty("ready", ready);
+        sendBtn_->style()->unpolish(sendBtn_);
+        sendBtn_->style()->polish(sendBtn_);
+    }
 }
 
 void ChatInputPanel::submit() {
     if (!enabled_) return;
     const QString text = edit_->toPlainText().trimmed();
-    if (text.isEmpty() && stagedFiles_.isEmpty()) return;
-    const QStringList files = stagedFiles_;
+    if (text.isEmpty() && stagedItems_.isEmpty()) return;
+
+    const QVector<StagedItem> items = stagedItems_;
     const QString reply = replyUuid_;
+
     if (!text.isEmpty()) {
         emit sendText(text, reply);
         edit_->clear();
     }
-    if (!files.isEmpty()) {
-        stagedFiles_.clear();
-        updateStagedBar();
-        emit sendFiles(files);
+
+    if (!items.isEmpty()) {
+        stagedItems_.clear();
+        rebuildStagedTray();
+        emit stagedChanged();
+
+        QStringList filePaths;
+        for (const auto& item : items) {
+            if (!item.path.isEmpty()) {
+                filePaths << item.path;
+            } else if (!item.image.isNull()) {
+                emit sendImage(item.image);
+            }
+        }
+        if (!filePaths.isEmpty()) {
+            emit sendFiles(filePaths);
+        }
     }
+
     clearReply();
     updateHeight();
+    updateSendButtonState();
 }
 
 void ChatInputPanel::updateHeight() {
-    // The composer is deliberately fixed-height: dragging the chat window
-    // changes the message area, never the input box.
-    edit_->setFixedHeight(72);
-    int panelH = 8 + 10 + 30 + 6 + 72 + 6 + 30;
-    if (replyBanner_->isVisible()) panelH += 34 + 6;
-    if (stagedBar_ && stagedBar_->isVisible()) panelH += stagedBar_->height() + 6;
-    setFixedHeight(panelH);
+    const bool hasStaged = stagedScroll_ && stagedScroll_->isVisible();
+    const int minEditH = 52;
+    int minPanelH = 22 + 20 + minEditH + 6 + 34;
+    if (replyBanner_->isVisible()) minPanelH += 30 + 6;
+    if (hasStaged) minPanelH += stagedScroll_->height() + 6;
+    setMinimumHeight(minPanelH);
+    if (auto* sp = qobject_cast<QSplitter*>(parentWidget())) {
+        QList<int> sizes = sp->sizes();
+        if (sizes.size() == 2 && sizes[1] < minPanelH) {
+            const int delta = minPanelH - sizes[1];
+            sizes[0] = qMax(140, sizes[0] - delta);
+            sizes[1] = minPanelH;
+            sp->setSizes(sizes);
+        }
+    }
 }
 
 void ChatInputPanel::positionEmojiPanel() {}
@@ -560,6 +981,7 @@ void ChatInputPanel::positionEmojiPanel() {}
 
 MessageListView::MessageListView(QWidget* parent) : QListView(parent) {
     setObjectName(QStringLiteral("MessageList"));
+    setAcceptDrops(true);
     model_ = new MessageListModel(this);
     setModel(model_);
     delegate_ = new MessageItemDelegate(model_, this);
@@ -585,7 +1007,6 @@ MessageListView::MessageListView(QWidget* parent) : QListView(parent) {
     scrollBtn_->hide();
     connect(scrollBtn_, &QToolButton::clicked, this, [this]() { scrollToBottom(true); });
 
-    connect(delegate_, &MessageItemDelegate::destroyed, [] {});
     delegate_->onAction = [this](const ipc::Message& m, MsgAction a) { emit messageAction(m, a); };
 
     connect(verticalScrollBar(), &QScrollBar::valueChanged, this, [this](int v) {
@@ -647,8 +1068,19 @@ void MessageListView::notifyNewMessage() {
 }
 
 void MessageListView::resizeEvent(QResizeEvent* e) {
+    const int oldH = e->oldSize().height();
+    const int newH = e->size().height();
+    auto* sb = verticalScrollBar();
+    const int oldVal = sb->value();
+    const bool atBottom = (sb->maximum() - oldVal) <= 12;
     QListView::resizeEvent(e);
-    scrollBtn_->move(width() - 54, height() - 56);
+    scrollBtn_->move(width() - 52, height() - 52);
+    if (oldH > 0 && newH > 0 && oldH != newH) {
+        const int target = atBottom ? sb->maximum()
+                                    : qBound(0, oldVal + (oldH - newH), sb->maximum());
+        sb->setValue(target);
+        if (sb->value() >= sb->maximum() - 40) scrollBtn_->hide();
+    }
 }
 
 void MessageListView::contextMenuEvent(QContextMenuEvent* e) {
@@ -657,8 +1089,6 @@ void MessageListView::contextMenuEvent(QContextMenuEvent* e) {
 }
 
 void MessageListView::mouseReleaseEvent(QMouseEvent* e) {
-    // Attachment hit-testing lives in MessageItemDelegate::editorEvent, where
-    // the exact image/file card rectangle is known.
     QListView::mouseReleaseEvent(e);
 }
 
@@ -670,63 +1100,46 @@ void MessageListView::wheelEvent(QWheelEvent* e) {
     }
 }
 
-// ---------- ChatPanel ----------
-
-static bool confirmDroppedFiles(QWidget* parent, const QStringList& paths) {
-    if (paths.isEmpty()) return false;
-    QDialog d(parent);
-    d.setWindowTitle(QStringLiteral("发送文件"));
-    d.resize(430, 330);
-    auto* v = new QVBoxLayout(&d);
-    v->setContentsMargins(24, 22, 24, 20);
-    v->setSpacing(10);
-    auto* title = new QLabel(QStringLiteral("发送文件"), &d);
-    title->setObjectName(QStringLiteral("PageTitle"));
-    v->addWidget(title);
-    qint64 total = 0;
-    for (const auto& p : paths) total += QFileInfo(p).size();
-    auto* sub = new QLabel(
-        QStringLiteral("将发送 %1 个文件，共 %2。")
-            .arg(paths.size())
-            .arg(QLocale().formattedDataSize(total, 1, QLocale::DataSizeTraditionalFormat)),
-        &d);
-    sub->setObjectName(QStringLiteral("Hint"));
-    v->addWidget(sub);
-    auto* list = new QListWidget(&d);
-    list->setObjectName(QStringLiteral("DropFileList"));
-    list->setMinimumHeight(140);
-    list->setSelectionMode(QAbstractItemView::NoSelection);
-    list->setFocusPolicy(Qt::NoFocus);
-    list->setStyleSheet(QStringLiteral(
-        "QListWidget#DropFileList { background:#FFFFFF; border:1px solid #E8E8ED;"
-        " border-radius:10px; padding:6px; }"
-        "QListWidget#DropFileList::item { padding:8px 10px; color:#1D1D1F; }"));
-    for (const auto& p : paths) {
-        const QFileInfo fi(p);
-        auto* item = new QListWidgetItem(
-            QStringLiteral("%1    %2")
-                .arg(fi.fileName(),
-                     QLocale().formattedDataSize(fi.size(), 1, QLocale::DataSizeTraditionalFormat)),
-            list);
-        item->setToolTip(fi.absoluteFilePath());
+void MessageListView::dragEnterEvent(QDragEnterEvent* e) {
+    if (e->mimeData()->hasUrls() || e->mimeData()->hasImage()) {
+        e->acceptProposedAction();
+        return;
     }
-    v->addWidget(list, 1);
-    auto* row = new QHBoxLayout();
-    row->addStretch(1);
-    auto* cancel = new QPushButton(QStringLiteral("取消"), &d);
-    cancel->setObjectName(QStringLiteral("Ghost"));
-    cancel->setAutoDefault(false);
-    QObject::connect(cancel, &QPushButton::clicked, &d, &QDialog::reject);
-    row->addWidget(cancel);
-    auto* send = new QPushButton(QStringLiteral("发送"), &d);
-    send->setObjectName(QStringLiteral("Primary"));
-    send->setAutoDefault(false);
-    send->setDefault(false);
-    QObject::connect(send, &QPushButton::clicked, &d, &QDialog::accept);
-    row->addWidget(send);
-    v->addLayout(row);
-    return d.exec() == QDialog::Accepted;
+    QListView::dragEnterEvent(e);
 }
+
+void MessageListView::dragMoveEvent(QDragMoveEvent* e) {
+    if (e->mimeData()->hasUrls() || e->mimeData()->hasImage()) {
+        e->acceptProposedAction();
+        return;
+    }
+    QListView::dragMoveEvent(e);
+}
+
+void MessageListView::dropEvent(QDropEvent* e) {
+    if (e->mimeData()->hasUrls()) {
+        QStringList paths;
+        for (const auto& u : e->mimeData()->urls()) {
+            if (u.isLocalFile()) paths << u.toLocalFile();
+        }
+        if (!paths.isEmpty()) {
+            emit filesDropped(paths);
+            e->acceptProposedAction();
+            return;
+        }
+    }
+    if (e->mimeData()->hasImage()) {
+        const QImage img = qvariant_cast<QImage>(e->mimeData()->imageData());
+        if (!img.isNull()) {
+            emit imageDropped(img);
+            e->acceptProposedAction();
+            return;
+        }
+    }
+    QListView::dropEvent(e);
+}
+
+// ---------- ChatPanel ----------
 
 ChatPanel::ChatPanel(QWidget* parent) : QWidget(parent) {
     setObjectName(QStringLiteral("ChatPanel"));
@@ -738,33 +1151,16 @@ ChatPanel::ChatPanel(QWidget* parent) : QWidget(parent) {
     emptyPage_ = new QWidget(stack_);
     auto* ev = new QVBoxLayout(emptyPage_);
     ev->setAlignment(Qt::AlignCenter);
-    ev->setSpacing(12);
+    ev->setSpacing(10);
     auto* logo = new QLabel(emptyPage_);
-    QPixmap logoPm(104, 104);
-    logoPm.fill(Qt::transparent);
-    {
-        QPainter p(&logoPm);
-        p.setRenderHint(QPainter::Antialiasing, true);
-        QLinearGradient g(0, 0, 104, 104);
-        g.setColorAt(0, QColor("#30D158"));
-        g.setColorAt(1, QColor("#07A854"));
-        p.setBrush(g);
-        p.setPen(Qt::NoPen);
-        p.drawRoundedRect(QRectF(0, 0, 104, 104), 26, 26);
-        p.drawPixmap(26, 26, iconPixmap(Icon::Chat, QColor("#FFFFFF"), 52));
-    }
-    logo->setPixmap(logoPm);
+    logo->setPixmap(iconPixmap(Icon::Chat, QColor(142, 142, 147, 110), 76));
     logo->setAlignment(Qt::AlignCenter);
     ev->addWidget(logo);
     auto* name = new QLabel(QStringLiteral("LAN WECHAT"), emptyPage_);
-    name->setStyleSheet(QStringLiteral("font-size:20px; font-weight:600; letter-spacing:2px;"));
+    name->setStyleSheet(QStringLiteral("font-size:16px; font-weight:600; letter-spacing:1.5px; color:#9A9AA0;"));
     name->setAlignment(Qt::AlignCenter);
     ev->addWidget(name);
-    auto* hint = new QLabel(QStringLiteral("局域网端到端加密通讯"), emptyPage_);
-    hint->setObjectName(QStringLiteral("Sub"));
-    hint->setAlignment(Qt::AlignCenter);
-    ev->addWidget(hint);
-    auto* actionHint = new QLabel(QStringLiteral("从左侧选择会话，或按 Ctrl+F 搜索联系人"), emptyPage_);
+    auto* actionHint = new QLabel(QStringLiteral("选择一个会话开始聊天，或按 Ctrl+F 查找内容"), emptyPage_);
     actionHint->setObjectName(QStringLiteral("Hint"));
     actionHint->setAlignment(Qt::AlignCenter);
     ev->addWidget(actionHint);
@@ -775,45 +1171,41 @@ ChatPanel::ChatPanel(QWidget* parent) : QWidget(parent) {
     cv->setContentsMargins(0, 0, 0, 0);
     cv->setSpacing(0);
     title_ = new ChatTitleBar(chatPage_);
-    list_ = new MessageListView(chatPage_);
-    input_ = new ChatInputPanel(chatPage_);
+    splitter_ = new QSplitter(Qt::Vertical, chatPage_);
+    splitter_->setObjectName(QStringLiteral("ChatSplitter"));
+    splitter_->setHandleWidth(4);
+    splitter_->setChildrenCollapsible(false);
+    list_ = new MessageListView(splitter_);
+    list_->setMinimumHeight(140);
+    input_ = new ChatInputPanel(splitter_);
+    splitter_->addWidget(list_);
+    splitter_->addWidget(input_);
+    splitter_->setStretchFactor(0, 1);
+    splitter_->setStretchFactor(1, 0);
+    splitter_->setSizes({1000, 178});
+    if (auto* h = splitter_->handle(1)) h->setCursor(Qt::SplitVCursor);
     cv->addWidget(title_);
-    cv->addWidget(list_, 1);
-    cv->addWidget(input_);
+    cv->addWidget(splitter_, 1);
     stack_->addWidget(chatPage_);
 
     root->addWidget(stack_);
     stack_->setCurrentWidget(emptyPage_);
 
     connect(title_, &ChatTitleBar::searchClicked, this, &ChatPanel::searchRequested);
-    connect(title_, &ChatTitleBar::moreClicked, this, [this]() {
-        emit infoRequested(convId_, group_);
-    });
-    connect(title_, &ChatTitleBar::titleClicked, this, [this]() {
-        if (!convId_.isEmpty()) emit infoRequested(convId_, group_);
-    });
+
     connect(input_, &ChatInputPanel::sendText, this, [this](const QString& text, const QString& reply) {
         if (!convId_.isEmpty()) emit sendText(convId_, text, reply);
     });
     connect(input_, &ChatInputPanel::sendFiles, this, [this](const QStringList& paths) {
-        if (convId_.isEmpty()) return;
-        if (paths.isEmpty()) {
-            emit sendFiles(convId_, paths);
-            return;
-        }
-        for (const auto& p : paths) {
-            if (!QFileInfo::exists(p)) return;
-        }
-        emit sendFiles(convId_, paths);
-    });
-    connect(input_, &ChatInputPanel::filesDropped, this, [this](const QStringList& paths) {
         if (convId_.isEmpty() || paths.isEmpty()) return;
-        const QString target = convId_;
-        // 等拖拽的鼠标释放事件结束再弹确认框，避免释放事件误触“发送”。
-        QTimer::singleShot(120, this, [this, target, paths]() {
-            if (target.isEmpty() || !confirmDroppedFiles(this, paths)) return;
-            emit sendFiles(target, paths);
-        });
+        QStringList valid;
+        for (const auto& p : paths) {
+            if (QFileInfo::exists(p)) valid << p;
+        }
+        if (!valid.isEmpty()) emit sendFiles(convId_, valid);
+    });
+    connect(input_, &ChatInputPanel::pickFilesRequested, this, [this]() {
+        if (!convId_.isEmpty()) emit pickFiles(convId_);
     });
     connect(input_, &ChatInputPanel::pickImageRequested, this, [this]() {
         if (!convId_.isEmpty()) emit pickImage(convId_);
@@ -821,17 +1213,26 @@ ChatPanel::ChatPanel(QWidget* parent) : QWidget(parent) {
     connect(input_, &ChatInputPanel::sendImage, this, [this](const QImage& img) {
         if (!convId_.isEmpty()) emit sendImage(convId_, img);
     });
+    connect(input_, &ChatInputPanel::stagedChanged, this, [this]() {
+        if (convId_.isEmpty()) return;
+        const auto items = input_->stagedItems();
+        if (items.isEmpty()) stagedByConv_.remove(convId_);
+        else stagedByConv_.insert(convId_, items);
+    });
     connect(input_, &ChatInputPanel::screenshotRequested, this, &ChatPanel::screenshotRequested);
     connect(input_, &ChatInputPanel::historyRequested, this, &ChatPanel::historyRequested);
+
+    connect(list_, &MessageListView::filesDropped, this, [this](const QStringList& paths) {
+        if (!convId_.isEmpty()) input_->stageFiles(paths);
+    });
+    connect(list_, &MessageListView::imageDropped, this, [this](const QImage& img) {
+        if (!convId_.isEmpty()) input_->stageImage(img);
+    });
     connect(list_, &MessageListView::loadMoreRequested, this, &ChatPanel::loadMore);
     connect(list_, &MessageListView::messageAction, this,
             [this](const ipc::Message& msg, MsgAction a) {
                 if (a == MsgAction::Reply) {
                     setReplyTarget(msg);
-                    return;
-                }
-                if (a == MsgAction::Reedit) {
-                    emit messageAction(msg, a);
                     return;
                 }
                 emit messageAction(msg, a);
@@ -843,29 +1244,45 @@ ChatPanel::ChatPanel(QWidget* parent) : QWidget(parent) {
 }
 
 void ChatPanel::setConversation(const ipc::Conversation& conv, bool group) {
-    convId_ = QString::fromStdString(conv.conv_id);
+    const QString nextId = QString::fromStdString(conv.conv_id);
+    if (!convId_.isEmpty() && convId_ != nextId) {
+        const auto prevStaged = input_->stagedItems();
+        if (prevStaged.isEmpty()) stagedByConv_.remove(convId_);
+        else stagedByConv_.insert(convId_, prevStaged);
+    }
+    convId_ = nextId;
     group_ = group;
     stack_->setCurrentWidget(chatPage_);
     QString title = QString::fromStdString(conv.title);
     if (title.isEmpty()) title = QString::fromStdString(conv.peer_id);
     if (title.isEmpty()) title = convId_;
-    QString sub;
-    if (group) {
-        sub = QStringLiteral("%1 人 · 端到端加密").arg(conv.member_ids.size());
-    } else {
-        sub = QStringLiteral("端到端加密");
+    if (group && !conv.member_ids.empty()) {
+        title = QStringLiteral("%1 (%2)").arg(title).arg(conv.member_ids.size());
     }
-    title_->setConversation(title, sub, group);
+    title_->setConversation(title, QString(), group);
     input_->setEnabledForChat(true);
     input_->setDraft(QString::fromStdString(conv.draft));
+    input_->setStagedItems(stagedByConv_.value(convId_));
     list_->setConversation(convId_, group);
     input_->focusInput();
     emit markRead(convId_);
 }
 
 void ChatPanel::clearConversation() {
+    if (!convId_.isEmpty()) stagedByConv_.remove(convId_);
     convId_.clear();
+    input_->clearStagedFiles();
     stack_->setCurrentWidget(emptyPage_);
+}
+
+void ChatPanel::stageFiles(const QStringList& paths) {
+    if (convId_.isEmpty()) return;
+    input_->stageFiles(paths);
+}
+
+void ChatPanel::stageImage(const QImage& image, const QString& label) {
+    if (convId_.isEmpty()) return;
+    input_->stageImage(image, label);
 }
 
 void ChatPanel::setMessages(const QVector<ipc::Message>& messages, bool hasMore) {
@@ -903,9 +1320,10 @@ void ChatPanel::updateConversationMeta(const ipc::Conversation& conv, bool group
     QString title = QString::fromStdString(conv.title);
     if (title.isEmpty()) title = QString::fromStdString(conv.peer_id);
     if (title.isEmpty()) title = convId_;
-    QString sub = group ? QStringLiteral("%1 人 · 端到端加密").arg(conv.member_ids.size())
-                        : QStringLiteral("端到端加密");
-    title_->setConversation(title, sub, group);
+    if (group && !conv.member_ids.empty()) {
+        title = QStringLiteral("%1 (%2)").arg(title).arg(conv.member_ids.size());
+    }
+    title_->setConversation(title, QString(), group);
 }
 
 void ChatPanel::updateTransfer(const QString& attachmentId, const QString& msgUuid,
@@ -924,12 +1342,18 @@ void ChatPanel::updateTransfer(const QString& attachmentId, const QString& msgUu
         m.attachment.error = error.toStdString();
         if (state == QStringLiteral("Completed") || state == QStringLiteral("Done"))
             m.attachment.transfer_state = "done";
-        if (state == QStringLiteral("Failed"))
+        else if (state == QStringLiteral("Failed"))
             m.attachment.transfer_state = "failed";
-        if (state == QStringLiteral("Active"))
+        else if (state == QStringLiteral("Preparing"))
+            m.attachment.transfer_state = "preparing";
+        else if (state == QStringLiteral("Active"))
             m.attachment.transfer_state = "active";
-        if (state == QStringLiteral("Paused"))
+        else if (state == QStringLiteral("Pending"))
+            m.attachment.transfer_state = "pending";
+        else if (state == QStringLiteral("Paused"))
             m.attachment.transfer_state = "paused";
+        else if (state == QStringLiteral("Cancelled"))
+            m.attachment.transfer_state = "cancelled";
         model->updateMessage(m);
     }
 }
