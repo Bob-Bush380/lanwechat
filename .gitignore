@@ -1,6 +1,9 @@
 /target
 /dist
+/dist.stale-*
 /build
 /client-qt/build-debug
 /client-qt/build-release
+/client-qt/build-linux-*
 /tmp
+/.workbuddy/

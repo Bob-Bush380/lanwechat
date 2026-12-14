@@ -495,7 +495,6 @@ void LoginWindow::submit() {
                         return;
                     }
                     emit loggedIn(uid);
-                    close();
                 });
             } else {
                 setBusy(true, QStringLiteral("登录中…"));
@@ -510,7 +509,6 @@ void LoginWindow::submit() {
                         return;
                     }
                     emit loggedIn(uid);
-                    close();
                 });
             }
         });

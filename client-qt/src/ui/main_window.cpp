@@ -3725,6 +3725,10 @@ void MainWindow::showLogin() {
             show();
             raise();
             activateWindow();
+            if (login_) {
+                login_->close();
+                login_ = nullptr;
+            }
             nav_->setIdentity(myId_, myNick_);
             if (tray_) tray_->show();
             loadAll();
