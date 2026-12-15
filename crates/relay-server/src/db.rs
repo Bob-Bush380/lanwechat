@@ -45,16 +45,23 @@ pub struct BlobRecord {
     pub expires_at: i64,
 }
 
-/// One pending `RevokeSignal` for a recipient that has not acknowledged it yet.
+/// A signed group-state update queued for a member that was removed while offline.
 #[derive(Clone, Debug)]
-pub struct RevokeRecord {
+pub struct GroupNoticeRecord {
     pub recipient_id: String,
-    pub msg_uuid: String,
-    pub target_type: i32,
+    pub group_id: String,
+    pub epoch: u64,
+    pub signed_state_blob: Vec<u8>,
+}
+
+/// A pending group-dissolved notice for an offline member.
+#[derive(Clone, Debug)]
+pub struct GroupDissolveRecord {
+    pub recipient_id: String,
+    pub group_id: String,
     pub sender_id: String,
-    pub target_id: String,
+    pub dissolved_at_ms: i64,
     pub sender_signature: Vec<u8>,
-    pub revoked_at_ms: i64,
 }
 
 fn now_secs() -> i64 {
@@ -85,6 +92,7 @@ impl RelayDb {
                 spk_sig BLOB NOT NULL,
                 display_name TEXT NOT NULL DEFAULT '',
                 avatar TEXT NOT NULL DEFAULT '',
+                profile_group TEXT NOT NULL DEFAULT '',
                 created_at INTEGER NOT NULL,
                 last_seen_at INTEGER NOT NULL
             );
@@ -150,22 +158,34 @@ impl RelayDb {
                 updated_at INTEGER NOT NULL
             );
 
-            CREATE TABLE IF NOT EXISTS revoke_queue (
+            CREATE TABLE IF NOT EXISTS group_notice_queue (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 recipient_id TEXT NOT NULL,
-                msg_uuid TEXT NOT NULL,
-                target_type INTEGER NOT NULL,
-                sender_id TEXT NOT NULL,
-                target_id TEXT NOT NULL,
-                sender_signature BLOB NOT NULL,
-                revoked_at_ms INTEGER NOT NULL,
+                group_id TEXT NOT NULL,
+                epoch INTEGER NOT NULL,
+                signed_state_blob BLOB NOT NULL,
                 created_at INTEGER NOT NULL,
-                UNIQUE(recipient_id, msg_uuid)
+                UNIQUE(recipient_id, group_id, epoch)
+            );
+
+            CREATE TABLE IF NOT EXISTS group_dissolve_queue (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                recipient_id TEXT NOT NULL,
+                group_id TEXT NOT NULL,
+                sender_id TEXT NOT NULL,
+                dissolved_at_ms INTEGER NOT NULL,
+                sender_signature BLOB NOT NULL,
+                created_at INTEGER NOT NULL,
+                UNIQUE(recipient_id, group_id)
             );
             ",
         )?;
         let _ = conn.execute(
             "ALTER TABLE users ADD COLUMN avatar TEXT NOT NULL DEFAULT ''",
+            [],
+        );
+        let _ = conn.execute(
+            "ALTER TABLE users ADD COLUMN profile_group TEXT NOT NULL DEFAULT ''",
             [],
         );
         Ok(Self {
@@ -232,11 +252,12 @@ impl RelayDb {
         user_id: &str,
         display_name: &str,
         avatar: &str,
+        profile_group: &str,
     ) -> anyhow::Result<bool> {
         let conn = self.conn.lock().unwrap();
         let n = conn.execute(
-            "UPDATE users SET display_name = ?2, avatar = ?3, last_seen_at = ?4 WHERE user_id = ?1",
-            params![user_id, display_name, avatar, now_secs()],
+            "UPDATE users SET display_name = ?2, avatar = ?3, profile_group = ?4, last_seen_at = ?5 WHERE user_id = ?1",
+            params![user_id, display_name, avatar, profile_group, now_secs()],
         )?;
         Ok(n > 0)
     }
@@ -266,10 +287,14 @@ impl RelayDb {
         Ok(rec)
     }
 
-    pub fn list_directory(&self) -> anyhow::Result<Vec<(String, String, String, Vec<u8>)>> {
+    pub fn list_directory(&self) -> anyhow::Result<Vec<(String, String, String, Vec<u8>, String)>> {
         let conn = self.conn.lock().unwrap();
-        let mut stmt = conn.prepare("SELECT user_id, display_name, avatar, ik_sign_pub FROM users ORDER BY user_id")?;
-        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?;
+        let mut stmt = conn.prepare(
+            "SELECT user_id, display_name, avatar, ik_sign_pub, profile_group FROM users ORDER BY user_id",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+        })?;
         let mut out = Vec::new();
         for row in rows {
             out.push(row?);
@@ -529,6 +554,40 @@ impl RelayDb {
         Ok(hit.is_some())
     }
 
+    pub fn group_member_role(&self, group_id: &str, user_id: &str) -> anyhow::Result<Option<i32>> {
+        let conn = self.conn.lock().unwrap();
+        let role: Option<i32> = conn
+            .query_row(
+                "SELECT role FROM group_routing_members WHERE group_id = ?1 AND user_id = ?2",
+                params![group_id, user_id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        Ok(role)
+    }
+
+    /// Deletes every relay-side record of a dissolved group: signed state,
+    /// history, routing members and pending state notices.
+    pub fn dissolve_group(&self, group_id: &str) -> anyhow::Result<()> {
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction()?;
+        tx.execute("DELETE FROM groups WHERE group_id = ?1", params![group_id])?;
+        tx.execute(
+            "DELETE FROM group_state_history WHERE group_id = ?1",
+            params![group_id],
+        )?;
+        tx.execute(
+            "DELETE FROM group_routing_members WHERE group_id = ?1",
+            params![group_id],
+        )?;
+        tx.execute(
+            "DELETE FROM group_notice_queue WHERE group_id = ?1",
+            params![group_id],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
     pub fn count_offline_envelopes(&self, recipient_id: &str) -> anyhow::Result<u64> {
         let conn = self.conn.lock().unwrap();
         let n: i64 = conn.query_row(
@@ -594,51 +653,44 @@ impl RelayDb {
         Ok(())
     }
 
-    // ---- pending revoke signals -----------------------------------------
+    // ---- pending group notices (removed members) --------------------------
 
-    /// Queue a revoke for a recipient. Re-queuing the same message replaces the
-    /// previous row so a repeat revoke never duplicates.
-    pub fn queue_revoke(&self, rec: &RevokeRecord) -> anyhow::Result<()> {
+    pub fn queue_group_notice(
+        &self,
+        recipient_id: &str,
+        group_id: &str,
+        epoch: u64,
+        signed_state_blob: &[u8],
+    ) -> anyhow::Result<()> {
         self.conn.lock().unwrap().execute(
-            "INSERT INTO revoke_queue
-                (recipient_id, msg_uuid, target_type, sender_id, target_id,
-                 sender_signature, revoked_at_ms, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
-             ON CONFLICT(recipient_id, msg_uuid) DO UPDATE SET
-                 target_type = excluded.target_type,
-                 target_id = excluded.target_id,
-                 sender_signature = excluded.sender_signature,
-                 revoked_at_ms = excluded.revoked_at_ms",
+            "INSERT INTO group_notice_queue
+                (recipient_id, group_id, epoch, signed_state_blob, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT(recipient_id, group_id, epoch) DO UPDATE SET
+                 signed_state_blob = excluded.signed_state_blob",
             params![
-                rec.recipient_id,
-                rec.msg_uuid,
-                rec.target_type,
-                rec.sender_id,
-                rec.target_id,
-                rec.sender_signature,
-                rec.revoked_at_ms,
+                recipient_id,
+                group_id,
+                epoch as i64,
+                signed_state_blob,
                 now_secs()
             ],
         )?;
         Ok(())
     }
 
-    pub fn fetch_revokes(&self, recipient_id: &str) -> anyhow::Result<Vec<RevokeRecord>> {
+    pub fn fetch_group_notices(&self, recipient_id: &str) -> anyhow::Result<Vec<GroupNoticeRecord>> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(
-            "SELECT recipient_id, msg_uuid, target_type, sender_id, target_id,
-                    sender_signature, revoked_at_ms
-             FROM revoke_queue WHERE recipient_id = ?1 ORDER BY id ASC",
+            "SELECT recipient_id, group_id, epoch, signed_state_blob
+             FROM group_notice_queue WHERE recipient_id = ?1 ORDER BY id ASC",
         )?;
         let rows = stmt.query_map(params![recipient_id], |r| {
-            Ok(RevokeRecord {
+            Ok(GroupNoticeRecord {
                 recipient_id: r.get(0)?,
-                msg_uuid: r.get(1)?,
-                target_type: r.get(2)?,
-                sender_id: r.get(3)?,
-                target_id: r.get(4)?,
-                sender_signature: r.get(5)?,
-                revoked_at_ms: r.get(6)?,
+                group_id: r.get(1)?,
+                epoch: r.get::<_, i64>(2)? as u64,
+                signed_state_blob: r.get(3)?,
             })
         })?;
         let mut out = Vec::new();
@@ -648,24 +700,97 @@ impl RelayDb {
         Ok(out)
     }
 
-    pub fn delete_revoke(&self, recipient_id: &str, msg_uuid: &str) -> anyhow::Result<()> {
+    pub fn delete_group_notice(
+        &self,
+        recipient_id: &str,
+        group_id: &str,
+        epoch: u64,
+    ) -> anyhow::Result<()> {
         self.conn.lock().unwrap().execute(
-            "DELETE FROM revoke_queue WHERE recipient_id = ?1 AND msg_uuid = ?2",
-            params![recipient_id, msg_uuid],
+            "DELETE FROM group_notice_queue WHERE recipient_id = ?1 AND group_id = ?2 AND epoch = ?3",
+            params![recipient_id, group_id, epoch as i64],
         )?;
         Ok(())
     }
 
-    pub fn prune_revoke_queue(&self, older_than_secs: i64) -> anyhow::Result<usize> {
+    pub fn prune_group_notices(&self, older_than_secs: i64) -> anyhow::Result<usize> {
         let cutoff = now_secs() - older_than_secs;
-        Ok(self
-            .conn
-            .lock()
-            .unwrap()
-            .execute(
-                "DELETE FROM revoke_queue WHERE created_at < ?1",
-                params![cutoff],
-            )?)
+        Ok(self.conn.lock().unwrap().execute(
+            "DELETE FROM group_notice_queue WHERE created_at < ?1",
+            params![cutoff],
+        )?)
+    }
+
+    // ---- pending group dissolved notices ---------------------------------
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn queue_group_dissolve(
+        &self,
+        recipient_id: &str,
+        group_id: &str,
+        sender_id: &str,
+        dissolved_at_ms: i64,
+        sender_signature: &[u8],
+    ) -> anyhow::Result<()> {
+        self.conn.lock().unwrap().execute(
+            "INSERT INTO group_dissolve_queue
+                (recipient_id, group_id, sender_id, dissolved_at_ms, sender_signature, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+             ON CONFLICT(recipient_id, group_id) DO UPDATE SET
+                 sender_id = excluded.sender_id,
+                 dissolved_at_ms = excluded.dissolved_at_ms,
+                 sender_signature = excluded.sender_signature",
+            params![
+                recipient_id,
+                group_id,
+                sender_id,
+                dissolved_at_ms,
+                sender_signature,
+                now_secs()
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn fetch_group_dissolves(
+        &self,
+        recipient_id: &str,
+    ) -> anyhow::Result<Vec<GroupDissolveRecord>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT recipient_id, group_id, sender_id, dissolved_at_ms, sender_signature
+             FROM group_dissolve_queue WHERE recipient_id = ?1 ORDER BY id ASC",
+        )?;
+        let rows = stmt.query_map(params![recipient_id], |r| {
+            Ok(GroupDissolveRecord {
+                recipient_id: r.get(0)?,
+                group_id: r.get(1)?,
+                sender_id: r.get(2)?,
+                dissolved_at_ms: r.get(3)?,
+                sender_signature: r.get(4)?,
+            })
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    }
+
+    pub fn delete_group_dissolve(&self, recipient_id: &str, group_id: &str) -> anyhow::Result<()> {
+        self.conn.lock().unwrap().execute(
+            "DELETE FROM group_dissolve_queue WHERE recipient_id = ?1 AND group_id = ?2",
+            params![recipient_id, group_id],
+        )?;
+        Ok(())
+    }
+
+    pub fn prune_group_dissolves(&self, older_than_secs: i64) -> anyhow::Result<usize> {
+        let cutoff = now_secs() - older_than_secs;
+        Ok(self.conn.lock().unwrap().execute(
+            "DELETE FROM group_dissolve_queue WHERE created_at < ?1",
+            params![cutoff],
+        )?)
     }
 
     pub fn save_contact_groups(
@@ -754,24 +879,41 @@ mod tests {
     }
 
     #[test]
-    fn revoke_queue_dedupes_and_clears() {
+    fn group_dissolve_clears_group_state_and_membership() {
         let (_dir, db) = test_db();
-        let rec = RevokeRecord {
-            recipient_id: "alice".to_string(),
-            msg_uuid: "m1".to_string(),
-            target_type: 1,
-            sender_id: "bob".to_string(),
-            target_id: "alice".to_string(),
-            sender_signature: vec![7u8; 64],
-            revoked_at_ms: 1_700_000_000_000,
-        };
-        db.queue_revoke(&rec).unwrap();
-        db.queue_revoke(&rec).unwrap();
-        let rows = db.fetch_revokes("alice").unwrap();
-        assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].sender_signature.len(), 64);
+        db.save_group_state(
+            "g1",
+            1,
+            b"state",
+            &[("alice".to_string(), 2), ("bob".to_string(), 0)],
+        )
+        .unwrap();
+        assert_eq!(db.group_member_role("g1", "alice").unwrap(), Some(2));
+        db.dissolve_group("g1").unwrap();
+        assert!(!db.is_group_member("g1", "alice").unwrap());
+        assert!(db.get_group_state_blob("g1").unwrap().is_none());
+        assert!(db.list_groups_for_user("bob").unwrap().is_empty());
+    }
 
-        db.delete_revoke("alice", "m1").unwrap();
-        assert!(db.fetch_revokes("alice").unwrap().is_empty());
+    #[test]
+    fn group_notice_and_dissolve_queues_dedupe() {
+        let (_dir, db) = test_db();
+        db.queue_group_notice("bob", "g1", 2, b"state2").unwrap();
+        db.queue_group_notice("bob", "g1", 2, b"state2b").unwrap();
+        let notices = db.fetch_group_notices("bob").unwrap();
+        assert_eq!(notices.len(), 1);
+        assert_eq!(notices[0].signed_state_blob, b"state2b");
+        db.delete_group_notice("bob", "g1", 2).unwrap();
+        assert!(db.fetch_group_notices("bob").unwrap().is_empty());
+
+        db.queue_group_dissolve("bob", "g1", "alice", 123, &[9u8; 64])
+            .unwrap();
+        db.queue_group_dissolve("bob", "g1", "alice", 124, &[8u8; 64])
+            .unwrap();
+        let list = db.fetch_group_dissolves("bob").unwrap();
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].dissolved_at_ms, 124);
+        db.delete_group_dissolve("bob", "g1").unwrap();
+        assert!(db.fetch_group_dissolves("bob").unwrap().is_empty());
     }
 }

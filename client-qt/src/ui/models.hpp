@@ -129,7 +129,7 @@ public:
     QSize sizeHint(const QStyleOptionViewItem& option, const QModelIndex& index) const override;
 };
 
-enum class MsgAction { None, Avatar, Image, File, Retry, Pause, Resume, Reedit, Reply };
+enum class MsgAction { None, Avatar, Image, File, Retry, Pause, Resume, Reply };
 
 class MessageItemDelegate : public QStyledItemDelegate {
 public:
@@ -156,7 +156,6 @@ private:
         QRect fileAction;
         QRect status;
         QRect retry;
-        QRect reedit;
         QRect image;
         bool system = false;
         bool showTime = false;

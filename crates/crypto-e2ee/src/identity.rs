@@ -162,6 +162,18 @@ pub fn verify_identity_binding(
         .map_err(|_| CryptoError::InvalidSignature)
 }
 
+/// Verifies an arbitrary message signed by an Ed25519 identity public key.
+pub fn verify_identity_signature(
+    ik_sign_pub: &[u8; 32],
+    message: &[u8],
+    signature: &[u8],
+) -> Result<(), CryptoError> {
+    let vk = VerifyingKey::from_bytes(ik_sign_pub).map_err(|_| CryptoError::InvalidSignature)?;
+    let sig = Signature::from_slice(signature).map_err(|_| CryptoError::InvalidSignature)?;
+    vk.verify(message, &sig)
+        .map_err(|_| CryptoError::InvalidSignature)
+}
+
 #[derive(Clone, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
 pub struct SignedPreKey {
     pub spk_id: u32,

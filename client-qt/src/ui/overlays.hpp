@@ -212,18 +212,6 @@ private:
     QToolButton* doneBtn_ = nullptr;
 };
 
-class SafetyDialog : public QDialog {
-    Q_OBJECT
-public:
-    explicit SafetyDialog(const ipc::SafetyInfo& info, QWidget* parent = nullptr);
-
-signals:
-    void verifiedChanged(bool verified);
-
-private:
-    QCheckBox* verified_;
-};
-
 class GroupCreateDialog : public QDialog {
     Q_OBJECT
 public:

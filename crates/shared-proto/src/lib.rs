@@ -23,9 +23,9 @@ pub mod signing {
         format!("lanwechat.delete-blob.v1\n{blob_id}\n{timestamp_ms}")
     }
 
-    /// Signed by the sender when emitting a `RevokeSignal`.
-    pub fn revoke_payload(msg_uuid: &str, target_id: &str, revoked_at_ms: i64) -> String {
-        format!("lanwechat.revoke.v1\n{msg_uuid}\n{target_id}\n{revoked_at_ms}")
+    /// Signed by the group owner when dissolving a group.
+    pub fn dissolve_group_payload(group_id: &str, timestamp_ms: i64) -> String {
+        format!("lanwechat.dissolve-group.v1\n{group_id}\n{timestamp_ms}")
     }
 
     /// Signed by the user when updating their profile: `POST /api/v1/profile`.
@@ -34,8 +34,11 @@ pub mod signing {
         timestamp_ms: i64,
         display_name: &str,
         avatar: &str,
+        group: &str,
     ) -> String {
-        format!("lanwechat.update-profile.v1\n{user_id}\n{timestamp_ms}\n{display_name}\n{avatar}")
+        format!(
+            "lanwechat.update-profile.v1\n{user_id}\n{timestamp_ms}\n{display_name}\n{avatar}\n{group}"
+        )
     }
 }
 pub const IPC_PROTOCOL_VERSION: u32 = 1;

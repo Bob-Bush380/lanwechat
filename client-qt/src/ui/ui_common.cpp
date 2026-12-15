@@ -1,23 +1,32 @@
 #include "ui_common.hpp"
 
 #include <QAction>
+#include <QApplication>
 #include <QBuffer>
 #include <QCryptographicHash>
+#include <QDialog>
 #include <QDir>
 #include <QFileInfo>
 #include <QFont>
 #include <QFontMetrics>
+#include <QHBoxLayout>
 #include <QHash>
+#include <QLabel>
+#include <QLineEdit>
 #include <QLinearGradient>
 #include <QMenu>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
+#include <QPalette>
 #include <QPixmapCache>
+#include <QPlainTextEdit>
 #include <QPolygonF>
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QStringList>
+#include <QUrl>
+#include <QVBoxLayout>
 #include <QWidgetAction>
 #include <QtMath>
 #include <cmath>
@@ -38,8 +47,9 @@ Theme Theme::light() {
     t.hoverBg = QColor("#EFEFEF");
     t.selectedBg = QColor("#E1E1E1");
     t.text = QColor("#111111");
-    t.subText = QColor("#7F7F7F");
-    t.muted = QColor("#999999");
+    t.subText = QColor("#4A4A4A");
+    t.muted = QColor("#666666");
+    t.controlBorder = QColor("#B8B8B8");
     t.accent = QColor("#07C160");
     t.accentHover = QColor("#06AD56");
     t.accentSoft = QColor("#E6F7EE");
@@ -70,8 +80,9 @@ Theme Theme::darkTheme() {
     t.hoverBg = QColor("#272727");
     t.selectedBg = QColor("#333333");
     t.text = QColor("#E5E5E5");
-    t.subText = QColor("#9E9E9E");
-    t.muted = QColor("#7A7A7A");
+    t.subText = QColor("#C7C7C7");
+    t.muted = QColor("#9A9A9A");
+    t.controlBorder = QColor("#4A4A4A");
     t.accent = QColor("#07C160");
     t.accentHover = QColor("#06AD56");
     t.accentSoft = QColor("#143624");
@@ -105,27 +116,54 @@ void ThemeManager::toggle() { setTheme(theme_.dark ? QStringLiteral("light") : Q
 
 static QString checkmarkPngPath() {
     static QString cached;
-    if (!cached.isEmpty() && QFileInfo::exists(cached)) return cached;
-    const QString path = QDir::tempPath() + QStringLiteral("/lanwechat_check_v1.png");
-    QPixmap pm(32, 32);
+    // Keep the pixmap at the indicator's logical size (16x16): Qt's style
+    // sheet draws `image` unscaled from the top-left, so a larger bitmap gets
+    // clipped and the check mark disappears entirely.
+    const QString path = QDir::tempPath() + QStringLiteral("/lanwechat_check_v2.png");
+    if (!cached.isEmpty() && QFileInfo::exists(path)) return cached;
+    QPixmap pm(16, 16);
     pm.fill(Qt::transparent);
     {
         QPainter p(&pm);
         p.setRenderHint(QPainter::Antialiasing, true);
-        QPen pen(Qt::white, 3.2, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
+        QPen pen(Qt::white, 1.9, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
         p.setPen(pen);
         QPolygonF check;
-        check << QPointF(7.5, 16.5) << QPointF(13.5, 22.5) << QPointF(24.5, 10.0);
+        check << QPointF(3.2, 8.3) << QPointF(6.6, 11.6) << QPointF(12.8, 4.6);
         p.drawPolyline(check);
     }
     pm.save(path, "PNG");
-    cached = path;
-    cached.replace(QLatin1Char('\\'), QLatin1Char('/'));
+    cached = QDir::fromNativeSeparators(path);
     return cached;
+}
+
+static QString comboArrowPngUrl(const QColor& color) {
+    const QString key = color.name(QColor::HexRgb).mid(1);
+    static QHash<QString, QString> cache;
+    const QString path =
+        QDir::tempPath() + QStringLiteral("/lanwechat_arrow_%1_v2.png").arg(key);
+    if (cache.contains(key) && QFileInfo::exists(path)) return cache.value(key);
+    // Matches QComboBox::down-arrow { width: 10px; height: 10px; }.
+    QPixmap pm(10, 10);
+    pm.fill(Qt::transparent);
+    {
+        QPainter p(&pm);
+        p.setRenderHint(QPainter::Antialiasing, true);
+        QPen pen(color, 1.6, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
+        p.setPen(pen);
+        QPolygonF arrow;
+        arrow << QPointF(2.2, 3.6) << QPointF(5.0, 6.4) << QPointF(7.8, 3.6);
+        p.drawPolyline(arrow);
+    }
+    pm.save(path, "PNG");
+    const QString url = QDir::fromNativeSeparators(path);
+    cache.insert(key, url);
+    return url;
 }
 
 QString appStyleSheet(const Theme& t) {
     const QString checkUrl = checkmarkPngPath();
+    const QString arrowUrl = comboArrowPngUrl(t.subText);
     return QStringLiteral(R"(
 QWidget { color: %1; font-family: "Microsoft YaHei UI", "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", "Segoe UI", sans-serif; font-size: 13px; }
 QWidget#Root { background: %2; border-radius: 10px; }
@@ -158,9 +196,9 @@ QTextEdit#ChatInput:focus { background: transparent; border: none; }
 
 QPushButton#Primary { background: %9; color: white; border: none; border-radius: 6px; padding: 8px 20px; font-size: 13px; font-weight: 600; }
 QPushButton#Primary:hover { background: %12; }
-QPushButton#Primary:disabled { background: %13; color: %14; }
+QPushButton#Primary:disabled { background: %10; color: %21; border: 1px solid %5; }
 QPushButton#Primary:pressed { padding-top: 9px; padding-bottom: 7px; }
-QPushButton#SendBtn { background: %10; color: %14; border: none; border-radius: 6px; font-size: 13px; font-weight: 500; }
+QPushButton#SendBtn { background: %10; color: %21; border: none; border-radius: 6px; font-size: 13px; font-weight: 500; }
 QPushButton#SendBtn[ready="true"] { background: %9; color: #FFFFFF; font-weight: 600; }
 QPushButton#SendBtn[ready="true"]:hover { background: %12; }
 QPushButton#SendBtn[ready="true"]:pressed { padding-top: 1px; }
@@ -194,7 +232,7 @@ QToolButton#CloseButton:hover { background: #E81123; }
 QToolButton#SessionPlus { background: %10; border: none; border-radius: 6px; padding: 0px; }
 QToolButton#SessionPlus:hover { background: %17; }
 QToolButton#AvatarPresetBtn { background: %10; border: 2px solid transparent; border-radius: 10px; padding: 2px; }
-QToolButton#AvatarPresetBtn:hover { border-color: %14; background: %11; }
+QToolButton#AvatarPresetBtn:hover { border-color: %25; background: %11; }
 QToolButton#AvatarPresetBtn:checked { border-color: %9; background: %8; }
 
 QListView { background: transparent; border: none; outline: none; }
@@ -202,7 +240,7 @@ QListView#SessionList::item { border: none; }
 QListView#MessageList { background: %6; }
 QScrollBar:vertical { background: transparent; width: 8px; margin: 2px 2px 2px 0; }
 QScrollBar::handle:vertical { background: %20; min-height: 32px; border-radius: 4px; }
-QScrollBar::handle:vertical:hover { background: %14; }
+QScrollBar::handle:vertical:hover { background: %25; }
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
 QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: none; }
 QScrollBar:horizontal { height: 6px; background: transparent; }
@@ -211,19 +249,24 @@ QScrollBar::handle:horizontal { background: %20; border-radius: 3px; }
 QMenu { background: %7; border: 1px solid %5; border-radius: 8px; padding: 6px; min-width: 164px; }
 QMenu::item { padding: 8px 18px; border-radius: 6px; color: %1; font-size: 13px; }
 QMenu::item:selected { background: %9; color: #FFFFFF; }
-QMenu::item:disabled { color: %14; background: transparent; }
+QMenu::item:disabled { color: %21; background: transparent; }
 QMenu::separator { height: 1px; background: %5; margin: 5px 8px; }
-QMenu::indicator { width: 14px; height: 14px; margin-left: 8px; border: 1.5px solid %14; border-radius: 3px; background: transparent; }
+QMenu::indicator { width: 14px; height: 14px; margin-left: 8px; border: 1.5px solid %25; border-radius: 3px; background: transparent; }
 QMenu::indicator:checked { background: %9; border-color: %9; image: url("%23"); }
 
 QCheckBox { spacing: 8px; }
-QCheckBox::indicator, QAbstractItemView::indicator { width: 16px; height: 16px; border: 1.5px solid %14; border-radius: 4px; background: transparent; }
+QCheckBox::indicator, QAbstractItemView::indicator { width: 16px; height: 16px; border: 1.5px solid %25; border-radius: 4px; background: transparent; }
 QCheckBox::indicator:hover, QAbstractItemView::indicator:hover { border-color: %9; }
 QCheckBox::indicator:checked, QAbstractItemView::indicator:checked { background: %9; border-color: %9; image: url("%23"); }
-QComboBox { combobox-popup: 0; background: %10; border: 1px solid %5; border-radius: 6px; padding: 6px 10px; }
-QComboBox::drop-down { border: none; width: 22px; background: transparent; }
+QComboBox { combobox-popup: 0; background: %10; color: %1; border: 1px solid %5; border-radius: 6px; padding: 6px 28px 6px 10px; min-height: 18px; }
+QComboBox:hover { border-color: %25; }
+QComboBox:focus { border: 1px solid %9; }
+QComboBox::drop-down { border: none; width: 24px; background: transparent; subcontrol-origin: padding; subcontrol-position: top right; }
+QComboBox::down-arrow { image: url("%24"); width: 10px; height: 10px; }
 QComboBox QAbstractItemView { background: %7; color: %1; border: 1px solid %5; border-radius: 8px; padding: 4px; selection-background-color: %9; selection-color: #FFFFFF; outline: none; }
-QComboBox QAbstractItemView::item { padding: 6px 10px; border-radius: 5px; }
+QComboBox QAbstractItemView::item { padding: 6px 10px; border-radius: 5px; min-height: 22px; color: %1; }
+QComboBox QAbstractItemView::item:hover { background: %11; }
+QComboBoxPrivateContainer { background: %7; border: 1px solid %5; border-radius: 8px; }
 
 QDialog { background: %4; }
 QToolTip { background: %7; color: %1; border: 1px solid %5; padding: 5px 8px; border-radius: 6px; }
@@ -239,7 +282,133 @@ QLabel#Sub { color: %21; font-size: 12px; }
              t.accent.name(), t.searchBg.name(), t.hoverBg.name(), t.accentHover.name(),
              t.border.name(), t.muted.name(), t.danger.name(), t.accent.name(),
              t.selectedBg.name(), t.sidebarHover.name(), t.sidebarActive.name(), t.border.name(),
-             t.subText.name(), t.divider.name(), checkUrl);
+             t.subText.name(), t.divider.name(), checkUrl, arrowUrl, t.controlBorder.name());
+}
+
+void applyAppPalette(const Theme& t) {
+    QPalette p;
+    p.setColor(QPalette::Window, t.windowBg);
+    p.setColor(QPalette::WindowText, t.text);
+    p.setColor(QPalette::Base, t.cardBg);
+    p.setColor(QPalette::AlternateBase, t.searchBg);
+    p.setColor(QPalette::ToolTipBase, t.cardBg);
+    p.setColor(QPalette::ToolTipText, t.text);
+    p.setColor(QPalette::Text, t.text);
+    p.setColor(QPalette::Button, t.cardBg);
+    p.setColor(QPalette::ButtonText, t.text);
+    p.setColor(QPalette::BrightText, Qt::white);
+    p.setColor(QPalette::Highlight, t.accent);
+    p.setColor(QPalette::HighlightedText, Qt::white);
+    p.setColor(QPalette::Link, t.accent);
+    p.setColor(QPalette::PlaceholderText, t.subText);
+    p.setColor(QPalette::Mid, t.border);
+    p.setColor(QPalette::Dark, t.border);
+    p.setColor(QPalette::Light, t.cardBg);
+    // Disabled group: keep readable contrast (used by disabled primary buttons).
+    p.setColor(QPalette::Disabled, QPalette::ButtonText, t.subText);
+    p.setColor(QPalette::Disabled, QPalette::Text, t.subText);
+    p.setColor(QPalette::Disabled, QPalette::WindowText, t.subText);
+    if (qApp) {
+        qApp->setPalette(p);
+    }
+}
+
+QString promptText(QWidget* parent, const QString& title, const QString& label,
+                   const QString& initial, bool* ok, bool password) {
+    if (ok) *ok = false;
+    QDialog dlg(parent);
+    dlg.setWindowTitle(title);
+    dlg.setMinimumWidth(330);
+    auto* lay = new QVBoxLayout(&dlg);
+    lay->setContentsMargins(22, 18, 22, 16);
+    lay->setSpacing(10);
+    auto* lbl = new QLabel(label, &dlg);
+    lay->addWidget(lbl);
+    auto* edit = new QLineEdit(&dlg);
+    edit->setObjectName(QStringLiteral("FormInput"));
+    edit->setText(initial);
+    edit->setMinimumHeight(34);
+    if (password) edit->setEchoMode(QLineEdit::Password);
+    lay->addWidget(edit);
+    auto* row = new QHBoxLayout();
+    row->addStretch(1);
+    auto* cancelBtn = new QPushButton(QStringLiteral("取消"), &dlg);
+    cancelBtn->setObjectName(QStringLiteral("Ghost"));
+    auto* okBtn = new QPushButton(QStringLiteral("确定"), &dlg);
+    okBtn->setObjectName(QStringLiteral("Primary"));
+    okBtn->setDefault(true);
+    row->addWidget(cancelBtn);
+    row->addWidget(okBtn);
+    lay->addLayout(row);
+    QObject::connect(cancelBtn, &QPushButton::clicked, &dlg, &QDialog::reject);
+    QObject::connect(okBtn, &QPushButton::clicked, &dlg, &QDialog::accept);
+    QObject::connect(edit, &QLineEdit::returnPressed, &dlg, &QDialog::accept);
+    edit->setFocus();
+    edit->selectAll();
+    if (dlg.exec() == QDialog::Accepted) {
+        if (ok) *ok = true;
+        return edit->text();
+    }
+    return {};
+}
+
+QString promptMultiLineText(QWidget* parent, const QString& title, const QString& label,
+                            const QString& initial, bool* ok) {
+    if (ok) *ok = false;
+    QDialog dlg(parent);
+    dlg.setWindowTitle(title);
+    dlg.resize(380, 230);
+    auto* lay = new QVBoxLayout(&dlg);
+    lay->setContentsMargins(22, 18, 22, 16);
+    lay->setSpacing(10);
+    lay->addWidget(new QLabel(label, &dlg));
+    auto* edit = new QPlainTextEdit(&dlg);
+    edit->setPlainText(initial);
+    lay->addWidget(edit, 1);
+    auto* row = new QHBoxLayout();
+    row->addStretch(1);
+    auto* cancelBtn = new QPushButton(QStringLiteral("取消"), &dlg);
+    cancelBtn->setObjectName(QStringLiteral("Ghost"));
+    auto* okBtn = new QPushButton(QStringLiteral("确定"), &dlg);
+    okBtn->setObjectName(QStringLiteral("Primary"));
+    okBtn->setDefault(true);
+    row->addWidget(cancelBtn);
+    row->addWidget(okBtn);
+    lay->addLayout(row);
+    QObject::connect(cancelBtn, &QPushButton::clicked, &dlg, &QDialog::reject);
+    QObject::connect(okBtn, &QPushButton::clicked, &dlg, &QDialog::accept);
+    edit->setFocus();
+    if (dlg.exec() == QDialog::Accepted) {
+        if (ok) *ok = true;
+        return edit->toPlainText();
+    }
+    return {};
+}
+
+bool confirmDialog(QWidget* parent, const QString& title, const QString& text,
+                   const QString& confirmText) {
+    QDialog dlg(parent);
+    dlg.setWindowTitle(title);
+    dlg.setMinimumWidth(320);
+    auto* lay = new QVBoxLayout(&dlg);
+    lay->setContentsMargins(22, 18, 22, 16);
+    lay->setSpacing(12);
+    auto* lbl = new QLabel(text, &dlg);
+    lbl->setWordWrap(true);
+    lay->addWidget(lbl);
+    auto* row = new QHBoxLayout();
+    row->addStretch(1);
+    auto* cancelBtn = new QPushButton(QStringLiteral("取消"), &dlg);
+    cancelBtn->setObjectName(QStringLiteral("Ghost"));
+    auto* okBtn = new QPushButton(confirmText, &dlg);
+    okBtn->setObjectName(QStringLiteral("Primary"));
+    okBtn->setDefault(true);
+    row->addWidget(cancelBtn);
+    row->addWidget(okBtn);
+    lay->addLayout(row);
+    QObject::connect(cancelBtn, &QPushButton::clicked, &dlg, &QDialog::reject);
+    QObject::connect(okBtn, &QPushButton::clicked, &dlg, &QDialog::accept);
+    return dlg.exec() == QDialog::Accepted;
 }
 
 void preparePopupMenu(QMenu* menu) {
@@ -1049,6 +1218,38 @@ QString encodeAvatarImage(const QImage& image) {
     return {};
 }
 
+static QHash<QString, bool>& userOnlineMap() {
+    static QHash<QString, bool> map;
+    return map;
+}
+
+void setUserOnlineStatus(const QString& userId, bool online) {
+    const QString key = userId.trimmed();
+    if (key.isEmpty()) return;
+    userOnlineMap().insert(key, online);
+}
+
+bool isUserOnlineStatus(const QString& userId) {
+    const QString key = userId.trimmed();
+    if (key.isEmpty()) return true;
+    auto it = userOnlineMap().constFind(key);
+    return it == userOnlineMap().constEnd() ? true : it.value();
+}
+
+QPixmap grayscalePixmap(const QPixmap& src) {
+    if (src.isNull()) return src;
+    QImage img = src.toImage().convertToFormat(QImage::Format_ARGB32);
+    for (int y = 0; y < img.height(); ++y) {
+        QRgb* row = reinterpret_cast<QRgb*>(img.scanLine(y));
+        for (int x = 0; x < img.width(); ++x) {
+            const QRgb c = row[x];
+            const int gray = qGray(c);
+            row[x] = qRgba(gray, gray, gray, qAlpha(c));
+        }
+    }
+    return QPixmap::fromImage(img);
+}
+
 static void paintAvatarPixmap(QPainter& p, const QRectF& r, const QString& id,
                               const QString& name) {
     const QString spec = avatarForId(id);
@@ -1082,6 +1283,9 @@ QPixmap renderAvatar(const QString& id, const QString& name, int size) {
     QPainter p(&pm);
     p.setRenderHint(QPainter::Antialiasing, true);
     paintAvatarPixmap(p, QRectF(0, 0, size, size), id, name);
+    if (!isUserOnlineStatus(id)) {
+        return grayscalePixmap(pm);
+    }
     return pm;
 }
 
@@ -1201,8 +1405,9 @@ void AvatarWidget::paintEvent(QPaintEvent*) {
         p.drawPixmap(0, 0, renderGroupAvatar(members_, size_));
     } else if (hasSpecOverride_) {
         if (!specOverride_.isEmpty()) {
-            const QPixmap av = avatarPixmapForSpec(specOverride_, size_);
+            QPixmap av = avatarPixmapForSpec(specOverride_, size_);
             if (!av.isNull()) {
+                if (!id_.isEmpty() && !isUserOnlineStatus(id_)) av = grayscalePixmap(av);
                 p.drawPixmap(0, 0, av);
                 return;
             }
@@ -1221,8 +1426,13 @@ void AvatarWidget::paintEvent(QPaintEvent*) {
         f.setWeight(QFont::DemiBold);
         p.setFont(f);
         p.drawText(rect(), Qt::AlignCenter, initialsFor(name_));
+        if (!id_.isEmpty() && !isUserOnlineStatus(id_)) {
+            // Keep the placeholder grey as well when the user is offline.
+            p.setCompositionMode(QPainter::CompositionMode_SourceAtop);
+            p.fillRect(rect(), QColor(128, 128, 128, 255));
+        }
     } else {
-        paintAvatarPixmap(p, rect(), id_, name_);
+        p.drawPixmap(0, 0, renderAvatar(id_, name_, size_));
     }
 }
 

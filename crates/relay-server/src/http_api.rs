@@ -50,6 +50,7 @@ pub struct DirectoryEntry {
     pub user_id: String,
     pub display_name: String,
     pub avatar: String,
+    pub group: String,
     pub ik_sign_pub_hex: String,
 }
 
@@ -59,6 +60,8 @@ pub struct ProfileUpdateReq {
     pub display_name: String,
     #[serde(default)]
     pub avatar: String,
+    #[serde(default)]
+    pub group: String,
     pub timestamp_ms: i64,
     pub signature_hex: String,
 }
@@ -192,10 +195,12 @@ async fn update_profile(
 ) -> Result<StatusCode, (StatusCode, String)> {
     const WINDOW_MS: i64 = 5 * 60 * 1000;
     let display_name = req.display_name.trim().to_string();
+    let profile_group = req.group.trim().to_string();
     if req.user_id.is_empty()
         || display_name.is_empty()
         || display_name.chars().count() > 64
         || req.avatar.len() > 131_072
+        || profile_group.chars().count() > 40
     {
         return Err(bad_request("invalid profile payload"));
     }
@@ -223,12 +228,13 @@ async fn update_profile(
         req.timestamp_ms,
         &display_name,
         &req.avatar,
+        &profile_group,
     );
     vk.verify(payload.as_bytes(), &sig)
         .map_err(|_| (StatusCode::UNAUTHORIZED, "signature verification failed".into()))?;
 
     st.db
-        .update_user_profile(&req.user_id, &display_name, &req.avatar)
+        .update_user_profile(&req.user_id, &display_name, &req.avatar, &profile_group)
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
 
     let env = shared_proto::relay::ServerEnvelope {
@@ -238,6 +244,7 @@ async fn update_profile(
                 user_id: req.user_id.clone(),
                 display_name,
                 avatar: req.avatar,
+                group: profile_group,
             },
         )),
     };
@@ -262,15 +269,16 @@ async fn get_directory(
     let needle = q.q.unwrap_or_default().to_lowercase();
     let entries = rows
         .into_iter()
-        .filter(|(user_id, display_name, _, _)| {
+        .filter(|(user_id, display_name, _, _, _)| {
             needle.is_empty()
                 || user_id.to_lowercase().contains(&needle)
                 || display_name.to_lowercase().contains(&needle)
         })
-        .map(|(user_id, display_name, avatar, ik_sign)| DirectoryEntry {
+        .map(|(user_id, display_name, avatar, ik_sign, group)| DirectoryEntry {
             user_id,
             display_name,
             avatar,
+            group,
             ik_sign_pub_hex: hex::encode(ik_sign),
         })
         .collect();

@@ -31,6 +31,7 @@ struct Theme {
     QColor text;
     QColor subText;
     QColor muted;
+    QColor controlBorder;
     QColor accent;
     QColor accentHover;
     QColor accentSoft;
@@ -66,8 +67,19 @@ private:
 };
 
 QString appStyleSheet(const Theme& t);
+void applyAppPalette(const Theme& t);
 void preparePopupMenu(QMenu* menu);
 QAction* addDangerMenuAction(QMenu* menu, const QString& text);
+
+QString promptText(QWidget* parent, const QString& title, const QString& label,
+                   const QString& initial, bool* ok, bool password = false);
+QString promptMultiLineText(QWidget* parent, const QString& title, const QString& label,
+                            const QString& initial, bool* ok);
+bool confirmDialog(QWidget* parent, const QString& title, const QString& text,
+                   const QString& confirmText = QStringLiteral("确定"));
+
+void setUserOnlineStatus(const QString& userId, bool online);
+bool isUserOnlineStatus(const QString& userId);
 
 enum class Icon {
     Chat,

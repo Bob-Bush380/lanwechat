@@ -321,10 +321,11 @@ void LoginWindow::discoverServers(std::function<void()> onFound, bool quiet) {
             return;
         }
         const auto& s = list->servers.front();
+        QString host = QString::fromStdString(s.host).trimmed();
+        if (host.startsWith('[') && host.endsWith(']')) host = host.mid(1, host.size() - 2);
+        if (host.contains(':')) host = QStringLiteral("[%1]").arg(host);
         selectedName_ = QString::fromStdString(s.name.empty() ? s.host : s.name);
-        selectedAddr_ = QStringLiteral("%1:%2")
-                            .arg(QString::fromStdString(s.host))
-                            .arg(s.port);
+        selectedAddr_ = QStringLiteral("%1:%2").arg(host).arg(s.port);
         selectedFp_ = QString::fromStdString(s.fp_full.empty() ? s.fp_prefix : s.fp_full);
         discovered_ = true;
         discoveryLabel_->setText(QStringLiteral("已发现服务器：%1 · %2")

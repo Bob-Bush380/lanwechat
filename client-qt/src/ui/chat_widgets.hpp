@@ -225,7 +225,6 @@ public:
     void scrollToMessage(const QString& uuid);
     bool hasMessage(const QString& uuid) const;
     void setReplyTarget(const ipc::Message& msg);
-    void setReeditText(const QString& text);
     void setDraft(const QString& text);
     void setEnterSends(bool v);
     void setConnectionState(const QString& state);

@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -10,13 +11,12 @@ use prost::Message as ProstMessage;
 use rand::RngCore;
 use shared_proto::relay::{
     server_envelope, AuthChallenge, AuthResult, ContactGroupSnapshot, DeliverCipherMessage,
-    GroupStateFetchResp, GroupStateSync, ListGroupsResp, PreKeyFetchResp, PresenceQueryResp,
-    RevokeSignal, ServerEnvelope, TargetType,
+    GroupDissolved, GroupStateFetchResp, GroupStateSync, ListGroupsResp, PreKeyFetchResp,
+    PresenceQueryResp, ServerEnvelope, TargetType,
 };
 use tokio::sync::mpsc;
 use tracing::{info, warn};
 
-use crate::db::RevokeRecord;
 use crate::state::AppState;
 
 fn now_ms() -> i64 {
@@ -150,23 +150,37 @@ async fn handle_socket(mut socket: WebSocket, state: Arc<AppState>) {
         }
     }
 
-    // Replay revokes that were broadcast while this user was offline, after the
-    // backlog so the client always sees the original message before its revoke.
-    if let Ok(revokes) = state.db.fetch_revokes(&authed_user) {
-        for r in revokes {
+    // Replay queued group-state notices (e.g. this user was removed while offline).
+    if let Ok(notices) = state.db.fetch_group_notices(&authed_user) {
+        for n in notices {
             let pkt = ServerEnvelope {
                 seq_id: 0,
-                payload: Some(server_envelope::Payload::RevokeSignal(RevokeSignal {
-                    msg_uuid: r.msg_uuid.clone(),
-                    target_type: r.target_type,
-                    target_id: r.target_id.clone(),
-                    sender_signature: r.sender_signature.clone(),
-                    revoked_at_ms: r.revoked_at_ms,
-                    sender_id: r.sender_id.clone(),
+                payload: Some(server_envelope::Payload::GroupStateSync(GroupStateSync {
+                    group_id: n.group_id.clone(),
+                    epoch: n.epoch,
+                    signed_state_blob: n.signed_state_blob.clone(),
                 })),
             };
             if tx.send(pkt).await.is_ok() {
-                let _ = state.db.delete_revoke(&authed_user, &r.msg_uuid);
+                let _ = state.db.delete_group_notice(&authed_user, &n.group_id, n.epoch);
+            }
+        }
+    }
+
+    // Replay pending group-dissolved notices for offline members.
+    if let Ok(list) = state.db.fetch_group_dissolves(&authed_user) {
+        for d in list {
+            let pkt = ServerEnvelope {
+                seq_id: 0,
+                payload: Some(server_envelope::Payload::GroupDissolved(GroupDissolved {
+                    group_id: d.group_id.clone(),
+                    dissolved_at_ms: d.dissolved_at_ms,
+                    sender_id: d.sender_id.clone(),
+                    sender_signature: d.sender_signature.clone(),
+                })),
+            };
+            if tx.send(pkt).await.is_ok() {
+                let _ = state.db.delete_group_dissolve(&authed_user, &d.group_id);
             }
         }
     }
@@ -386,6 +400,7 @@ async fn handle_client_envelope(
                     .and_then(|b| serde_json::from_slice::<GroupState>(&b).ok());
 
                 if GroupState::verify_transition(prev_state.as_ref(), &next_state).is_ok() {
+                    let old_members = state.db.get_group_members(&sync.group_id).unwrap_or_default();
                     let members: Vec<(String, i32)> = next_state
                         .members
                         .iter()
@@ -409,10 +424,42 @@ async fn handle_client_envelope(
                         warn!(error = %e, "failed to persist group state");
                         return;
                     }
-                    // Fan out the new signed state to remaining online members.
-                    for uid in members.iter().map(|(u, _)| u).filter(|u| *u != sender_id) {
-                        if let Some(tx) = state.online.read().await.get(uid).cloned() {
-                            let _ = tx
+                    let new_ids: HashSet<&str> = members.iter().map(|(u, _)| u.as_str()).collect();
+                    let mut targets: Vec<String> = Vec::new();
+                    for uid in &old_members {
+                        if !new_ids.contains(uid.as_str()) && !targets.contains(uid) {
+                            targets.push(uid.clone());
+                        }
+                    }
+                    for (uid, _) in &members {
+                        if !targets.contains(uid) {
+                            targets.push(uid.clone());
+                        }
+                    }
+                    // Fan out the new signed state to both remaining and removed
+                    // members. Removed offline members get a queued notice so they
+                    // also learn about the loss of membership.
+                    for uid in targets {
+                        if uid == sender_id {
+                            continue;
+                        }
+                        let removed = !new_ids.contains(uid.as_str());
+                        if removed {
+                            if let Err(e) = state.db.queue_group_notice(
+                                &uid,
+                                &next_state.group_id,
+                                next_state.epoch,
+                                &sync.signed_state_blob,
+                            ) {
+                                warn!(error = %e, "failed to queue group notice");
+                            }
+                        }
+                        let rcpt_tx = {
+                            let online = state.online.read().await;
+                            online.get(&uid).cloned()
+                        };
+                        if let Some(tx) = rcpt_tx {
+                            let delivered = tx
                                 .send(ServerEnvelope {
                                     seq_id: 0,
                                     payload: Some(server_envelope::Payload::GroupStateSync(
@@ -423,11 +470,92 @@ async fn handle_client_envelope(
                                         },
                                     )),
                                 })
-                                .await;
+                                .await
+                                .is_ok();
+                            if delivered && removed {
+                                let _ = state.db.delete_group_notice(
+                                    &uid,
+                                    &next_state.group_id,
+                                    next_state.epoch,
+                                );
+                            }
                         }
                     }
                 } else {
                     warn!(group_id = %sync.group_id, "rejected invalid signed GroupState transition");
+                }
+            }
+        }
+        Some(server_envelope::Payload::DissolveGroupReq(req)) => {
+            let group_id = req.group_id.trim().to_string();
+            if group_id.is_empty() {
+                return;
+            }
+            const WINDOW_MS: i64 = 5 * 60 * 1000;
+            if (now_ms() - req.timestamp_ms).abs() > WINDOW_MS {
+                warn!(user = %sender_id, group = %group_id, "rejected DissolveGroupReq outside timestamp window");
+                return;
+            }
+            match state.db.group_member_role(&group_id, sender_id) {
+                Ok(Some(2)) => {}
+                _ => {
+                    warn!(user = %sender_id, group = %group_id, "rejected DissolveGroupReq: not group owner");
+                    return;
+                }
+            }
+            let canonical =
+                shared_proto::signing::dissolve_group_payload(&group_id, req.timestamp_ms);
+            if !verify_identity_signature(
+                state,
+                sender_id,
+                canonical.as_bytes(),
+                &req.sender_signature,
+            ) {
+                warn!(user = %sender_id, group = %group_id, "rejected DissolveGroupReq with invalid signature");
+                return;
+            }
+            let members = state.db.get_group_members(&group_id).unwrap_or_default();
+            if let Err(e) = state.db.dissolve_group(&group_id) {
+                warn!(error = %e, "failed to dissolve group");
+                return;
+            }
+            let notice = GroupDissolved {
+                group_id: group_id.clone(),
+                dissolved_at_ms: req.timestamp_ms,
+                sender_id: sender_id.to_string(),
+                sender_signature: req.sender_signature.clone(),
+            };
+            let _ = sender_tx
+                .send(ServerEnvelope {
+                    seq_id: env.seq_id,
+                    payload: Some(server_envelope::Payload::GroupDissolved(notice.clone())),
+                })
+                .await;
+            for rcpt in members.into_iter().filter(|u| u != sender_id) {
+                if let Err(e) = state.db.queue_group_dissolve(
+                    &rcpt,
+                    &group_id,
+                    sender_id,
+                    req.timestamp_ms,
+                    &req.sender_signature,
+                ) {
+                    warn!(error = %e, "failed to queue group dissolve notice");
+                }
+                let rcpt_tx = {
+                    let online = state.online.read().await;
+                    online.get(&rcpt).cloned()
+                };
+                if let Some(rcpt_tx) = rcpt_tx {
+                    let delivered = rcpt_tx
+                        .send(ServerEnvelope {
+                            seq_id: 0,
+                            payload: Some(server_envelope::Payload::GroupDissolved(notice.clone())),
+                        })
+                        .await
+                        .is_ok();
+                    if delivered {
+                        let _ = state.db.delete_group_dissolve(&rcpt, &group_id);
+                    }
                 }
             }
         }
@@ -523,81 +651,6 @@ async fn handle_client_envelope(
                         payload: Some(server_envelope::Payload::ContactGroups(snapshot.clone())),
                     })
                     .await;
-            }
-        }
-        Some(server_envelope::Payload::RevokeSignal(sig)) => {
-            let target_type =
-                TargetType::try_from(sig.target_type).unwrap_or(TargetType::Unspecified);
-            if sig.msg_uuid.is_empty() || sig.target_id.is_empty() {
-                return;
-            }
-            let canonical =
-                shared_proto::signing::revoke_payload(&sig.msg_uuid, &sig.target_id, sig.revoked_at_ms);
-            if !verify_identity_signature(state, sender_id, canonical.as_bytes(), &sig.sender_signature) {
-                warn!(
-                    user = %sender_id,
-                    msg_uuid = %sig.msg_uuid,
-                    "rejected RevokeSignal with invalid sender signature"
-                );
-                return;
-            }
-
-            let recipients: Vec<String> = match target_type {
-                TargetType::Direct => vec![sig.target_id.clone()],
-                TargetType::Group => match state.db.is_group_member(&sig.target_id, sender_id) {
-                    Ok(true) => state
-                        .db
-                        .get_group_members(&sig.target_id)
-                        .unwrap_or_default()
-                        .into_iter()
-                        .filter(|uid| uid != sender_id)
-                        .collect(),
-                    Ok(false) => {
-                        warn!(
-                            user = %sender_id,
-                            group = %sig.target_id,
-                            "rejected RevokeSignal from non-member"
-                        );
-                        Vec::new()
-                    }
-                    Err(_) => Vec::new(),
-                },
-                TargetType::Unspecified => Vec::new(),
-            };
-
-            for rcpt in recipients {
-                let rec = RevokeRecord {
-                    recipient_id: rcpt.clone(),
-                    msg_uuid: sig.msg_uuid.clone(),
-                    target_type: sig.target_type,
-                    sender_id: sender_id.to_string(),
-                    target_id: sig.target_id.clone(),
-                    sender_signature: sig.sender_signature.clone(),
-                    revoked_at_ms: sig.revoked_at_ms,
-                };
-                if let Err(e) = state.db.queue_revoke(&rec) {
-                    warn!(error = %e, "failed to queue revoke");
-                }
-                // The relay is authoritative for who sent this: receivers must
-                // not trust a client-supplied identity.
-                let mut out = sig.clone();
-                out.sender_id = sender_id.to_string();
-                let rcpt_tx = {
-                    let online = state.online.read().await;
-                    online.get(&rcpt).cloned()
-                };
-                if let Some(rcpt_tx) = rcpt_tx {
-                    let delivered = rcpt_tx
-                        .send(ServerEnvelope {
-                            seq_id: 0,
-                            payload: Some(server_envelope::Payload::RevokeSignal(out)),
-                        })
-                        .await
-                        .is_ok();
-                    if delivered {
-                        let _ = state.db.delete_revoke(&rcpt, &sig.msg_uuid);
-                    }
-                }
             }
         }
         _ => {}

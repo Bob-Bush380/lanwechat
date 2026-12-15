@@ -117,6 +117,9 @@ private:
     void showAddContact();
     void showProfileMenu();
     void notify(const QString& title, const QString& body);
+    void startTaskbarFlash();
+    void stopTaskbarFlash();
+    void updateTrayIcon(bool unread);
 
     void applyTheme(const QString& name);
     void persistSettings();
@@ -135,6 +138,8 @@ private:
     QListView* sessionList_ = nullptr;
     QLineEdit* sessionSearch_ = nullptr;
     QLabel* connectionLabel_ = nullptr;
+    QFrame* connBanner_ = nullptr;
+    QLabel* connBannerLabel_ = nullptr;
     ChatPanel* chat_ = nullptr;
 
     // contacts
@@ -201,6 +206,11 @@ private:
     QSystemTrayIcon* tray_ = nullptr;
     QAction* showAction_ = nullptr;
     QAction* quitAction_ = nullptr;
+    QTimer* trayBlinkTimer_ = nullptr;
+    bool trayBlinkOn_ = false;
+    bool taskbarFlashing_ = false;
+    QString connBannerState_;
+    QString connBannerDetail_;
 };
 
 } // namespace lanwechat::ui

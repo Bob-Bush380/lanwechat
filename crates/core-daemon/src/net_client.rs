@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -219,6 +220,7 @@ pub struct DirectoryUser {
     pub user_id: String,
     pub display_name: String,
     pub avatar: String,
+    pub group: String,
     pub ik_sign_pub_hex: String,
 }
 
@@ -256,6 +258,11 @@ pub async fn fetch_directory(
                     .to_string(),
                 avatar: v
                     .get("avatar")
+                    .and_then(|s| s.as_str())
+                    .unwrap_or_default()
+                    .to_string(),
+                group: v
+                    .get("group")
                     .and_then(|s| s.as_str())
                     .unwrap_or_default()
                     .to_string(),
@@ -333,19 +340,22 @@ pub async fn update_profile_http(
     user_id: &str,
     display_name: &str,
     avatar: &str,
+    group: &str,
     id: &IdentityKeyPair,
 ) -> anyhow::Result<()> {
     let ts = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as i64)
         .unwrap_or(0);
-    let canonical = shared_proto::signing::update_profile_payload(user_id, ts, display_name, avatar);
+    let canonical =
+        shared_proto::signing::update_profile_payload(user_id, ts, display_name, avatar, group);
     let sig_hex = hex::encode(id.sign(canonical.as_bytes()));
     let mut client = HttpsClient::connect(addr, tls_cfg).await?;
     let body_json = serde_json::json!({
         "user_id": user_id,
         "display_name": display_name,
         "avatar": avatar,
+        "group": group,
         "timestamp_ms": ts,
         "signature_hex": sig_hex,
     });
@@ -377,6 +387,60 @@ pub struct DiscoveredServer {
     pub fp_full: String,
 }
 
+/// Formats a host and port as a socket address, bracketing IPv6 literals.
+pub fn format_host_port(host: &str, port: u16) -> String {
+    let h = host
+        .trim()
+        .trim_start_matches('[')
+        .trim_end_matches(']');
+    if h.contains(':') {
+        format!("[{h}]:{port}")
+    } else {
+        format!("{h}:{port}")
+    }
+}
+
+fn is_link_local_v6(ip: Ipv6Addr) -> bool {
+    (ip.segments()[0] & 0xffc0) == 0xfe80
+}
+
+fn addr_rank(ip: IpAddr) -> u8 {
+    match ip {
+        IpAddr::V4(v4) => {
+            let o = v4.octets();
+            if o[0] == 192 && o[1] == 168 {
+                // Host-only adapters (VMware/VirtualBox) commonly use x.x.x.1;
+                // prefer other LAN addresses first.
+                if o[3] == 1 { 3 } else { 0 }
+            } else if o[0] == 10 {
+                1
+            } else if o[0] == 172 && (16..=31).contains(&o[1]) {
+                2
+            } else if v4.is_loopback() {
+                5
+            } else {
+                4
+            }
+        }
+        IpAddr::V6(_) => 5,
+    }
+}
+
+fn usable_lan_addr(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => {
+            !v4.is_unspecified()
+                && !v4.is_multicast()
+                && !(v4.octets()[0] == 169 && v4.octets()[1] == 254)
+        }
+        IpAddr::V6(v6) => {
+            // Link-local IPv6 addresses require a scope/interface id that mDNS
+            // resolution does not preserve, so they cannot be dialed reliably.
+            !v6.is_unspecified() && !v6.is_multicast() && !is_link_local_v6(v6)
+        }
+    }
+}
+
 pub async fn discover_lan_servers(timeout: Duration) -> anyhow::Result<Vec<DiscoveredServer>> {
     let mdns = mdns_sd::ServiceDaemon::new()?;
     let rx = mdns.browse("_lanwechat._tcp.local.")?;
@@ -386,7 +450,9 @@ pub async fn discover_lan_servers(timeout: Duration) -> anyhow::Result<Vec<Disco
     while tokio::time::Instant::now() < deadline {
         match tokio::time::timeout(Duration::from_millis(150), async { rx.try_recv() }).await {
             Ok(Ok(mdns_sd::ServiceEvent::ServiceResolved(info))) => {
-                if let Some(ip) = info.get_addresses().iter().next() {
+                let mut addrs: Vec<IpAddr> = info.get_addresses().iter().copied().collect();
+                addrs.sort_by_key(|ip| addr_rank(*ip));
+                if let Some(ip) = addrs.into_iter().find(|ip| usable_lan_addr(*ip)) {
                     let fp_full = info
                         .get_properties()
                         .get_property_val_str("fp")
@@ -405,12 +471,13 @@ pub async fn discover_lan_servers(timeout: Duration) -> anyhow::Result<Vec<Disco
                         .get_property_val_str("name")
                         .unwrap_or(info.get_fullname())
                         .to_string();
+                    let host = ip.to_string();
                     if !found.iter().any(|s: &DiscoveredServer| {
-                        s.host == ip.to_string() && s.port == info.get_port()
+                        s.host == host && s.port == info.get_port()
                     }) {
                         found.push(DiscoveredServer {
                             name: display,
-                            host: ip.to_string(),
+                            host,
                             port: info.get_port(),
                             fp_prefix,
                             fp_full,
@@ -422,27 +489,13 @@ pub async fn discover_lan_servers(timeout: Duration) -> anyhow::Result<Vec<Disco
         }
     }
     let _ = mdns.shutdown();
-    // Prefer a real LAN IPv4 address: 192.168.x.x, then 10.x.x.x, then
-    // 172.16-31.x.x. Hyper-V/WSL virtual adapters often advertise addresses
-    // such as 172.28.x.x that other machines cannot reach.
-    fn rank(host: &str) -> u8 {
-        match host.parse::<std::net::Ipv4Addr>() {
-            Ok(ip) => {
-                let o = ip.octets();
-                if o[0] == 192 && o[1] == 168 {
-                    0
-                } else if o[0] == 10 {
-                    1
-                } else if o[0] == 172 && (16..=31).contains(&o[1]) {
-                    2
-                } else {
-                    3
-                }
-            }
-            Err(_) => 4,
-        }
-    }
-    found.sort_by_key(|s: &DiscoveredServer| rank(&s.host));
+    // Prefer a real LAN IPv4 address: 192.168.x.x (non-.1 host addresses first),
+    // then 10.x.x.x, then 172.16-31.x.x, then other IPv4, then IPv6.
+    found.sort_by(|a, b| {
+        let ka = addr_rank(a.host.parse::<IpAddr>().unwrap_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED)));
+        let kb = addr_rank(b.host.parse::<IpAddr>().unwrap_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED)));
+        ka.cmp(&kb).then_with(|| a.host.cmp(&b.host))
+    });
     Ok(found)
 }
 
@@ -453,9 +506,8 @@ pub enum NetEvent {
     AuthFailed(String),
     Kicked(String),
     Delivered(shared_proto::relay::DeliverCipherMessage),
-    RevokePushed(shared_proto::relay::RevokeSignal),
     GroupStatePushed(shared_proto::relay::GroupStateSync),
-    ContactGroupsPushed(shared_proto::relay::ContactGroupSnapshot),
+    GroupDissolvedPushed(shared_proto::relay::GroupDissolved),
     ProfileUpdated(shared_proto::relay::ProfileUpdated),
     Toast(String),
 }
@@ -697,11 +749,8 @@ async fn serve(
                             Some(server_envelope::Payload::GroupStateSync(g)) => {
                                 let _ = events.send(NetEvent::GroupStatePushed(g));
                             }
-                            Some(server_envelope::Payload::RevokeSignal(r)) => {
-                                let _ = events.send(NetEvent::RevokePushed(r));
-                            }
-                            Some(server_envelope::Payload::ContactGroups(snapshot)) => {
-                                let _ = events.send(NetEvent::ContactGroupsPushed(snapshot));
+                            Some(server_envelope::Payload::GroupDissolved(d)) => {
+                                let _ = events.send(NetEvent::GroupDissolvedPushed(d));
                             }
                             Some(server_envelope::Payload::ProfileUpdated(profile)) => {
                                 let _ = events.send(NetEvent::ProfileUpdated(profile));

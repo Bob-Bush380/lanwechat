@@ -247,10 +247,119 @@
 - 验证：`/VERYSILENT /DIR=<临时目录>` 安装后 `wechat-ui.exe`、`wechat-core.exe`、Qt 运行库齐全；`unins000.exe /VERYSILENT` 卸载后目录清空。
 - 运行时进程检测生效：客户端或服务端在跑时打包直接中止并提示先关闭。
 
+## 功能补录（2026-12-15，源码逐模块核对）
+
+状态：**已在代码中确认存在**；以下条目此前未写入文档，现按实际实现位置补录。
+
+### 品牌与启动
+
+- 应用显示名为「邻犀」（`main.cpp` 窗口名/启动 Splash、`login_window.cpp` 品牌面板、托盘与设置页版本号均为邻犀）；安装包名 `LinXi`，备份文件默认名 `linxi-backup.lanwx`。
+- 启动时显示独立 Splash，核心握手/登录完成后自动关闭。
+
+### 图片灯箱增强（`client-qt/src/ui/overlays.cpp` `ImageCanvas` / `ImageViewer`）
+
+- 编辑模式：画笔、矩形、箭头、马赛克、文字工具，支持撤销与颜色选择；编辑结果可保存、复制或转发。
+- OCR 文字识别：
+  - Windows：调用 `powershell.exe` + WinRT `Windows.Media.Ocr`，语言优先级 `zh-Hans-CN → zh-Hans → zh-CN → zh-Hant-TW`，失败回退用户配置语言/可用语言；
+  - Linux：调用 `tesseract -l chi_sim+eng --psm 3 tsv`；
+  - 识别前会自动缩放、暗底反色与对比度增强；识别结果可全文复制、重试，也可直接在图片上划选文字并复制（`copyOcrSelection`、`parseWinRtTokens`、`parseTesseractTsv`、`preprocessImageForOcr`）。
+- 打印与导出：`PrintPreviewDialog` 支持选择打印机、份数、纸张、方向、自动填充/自动旋转，可导出为 PDF（`PrintSupport`，缺失时降级提示）。
+- 转发图片：`MainWindow::forwardImageToTarget` 可选择任意联系人或群聊发送（含编辑后的图片）。
+- 定位原消息：灯箱内 `onLocate` 回到原会话并定位消息；复制/另存为/用系统程序打开/右键菜单。
+
+### 个人资料与头像（`main_window.cpp` `buildSettingsPage` / `saveProfile` / `refreshProfileCard`、`app_core.rs::update_profile`）
+
+- 设置页「个人资料」卡片：修改昵称、选择分组（可新建分组）、16 款内置预设头像（`client-qt/resources/avatars.qrc` `avatar_01.png`…`avatar_16.png`）、上传本地图片头像、恢复默认、实时预览。
+- 保存后核心先落库并写 `profile_dirty=1`，再调用中继 `POST /api/v1/profile`（Ed25519 签名 + ±5 分钟时间戳窗）；成功后中继向所有在线用户广播 `ProfileUpdated`，客户端更新联系人与会话资料；离线保存会在重连后由 `flush_profile_dirty` 补推。
+
+### 群聊与联系人管理
+
+- 群信息弹窗（`MainWindow::showGroupInfo`）：展示群名、人数、短群 ID（tooltip 全 ID）、群公告、成员列表（头像/角色：群主/管理员/成员）；支持添加成员、修改群公告、修改我的群昵称、移出成员（群主/管理员可见）、退出群聊、解散群聊（仅群主）。
+- 联系人分组菜单（`showManageGroupsMenu` / `showContactGroupMenu`）：新建分组、重命名、删除、设置我的分组、联系人移入/移出分组；分组快照保存后经中继广播给所有在线用户，离线时写入 `contact_groups_dirty` 重连补推。
+- 联系人详情页：在线/离线状态、分组显示、双击或按钮进入单聊；「我」的条目显示编辑资料入口。
+
+### 会话、消息与搜索
+
+- 聊天信息弹窗（`showChatInfo`）：置顶聊天、消息免打扰、查找聊天内容、聊天文件、删除会话。
+- 消息右键菜单（`showMessageMenu`）：复制、回复、查看图片/打开文件、另存为、打开所在文件夹、暂停/继续/取消/重试传输、撤回、删除；撤回时间窗 UI 与核心一致（文本 2 分钟、图片/文件 3 小时，`revoke_window_ms`）。
+- 全局搜索浮层（`main_window.cpp` 内 `SearchOverlay`）：240 ms 防抖，分类页签 全部/联系人/群聊/聊天记录/文件；搜索联系人、群名、FTS5 聊天记录与本地文件名；点击联系人/群/消息跳转并定位，点击文件直接打开；`Esc` 关闭、`Enter` 打开当前项。
+- `@` 提及检测（`MainWindow::sendText`）：群聊发送时按成员昵称匹配 `@昵称` 填充 `mentioned_ids`，`@所有人` 置 `at_all`；核心收到后累计会话 `at_me_count`。
+- 聊天文件页签：全部/文件/图片筛选、搜索文件名、刷新、打开/另存为/定位到聊天记录（`ChatFilesWidget`；单会话弹窗额外支持“当前会话/全部文件”范围切换）。
+
+### 存储与分层细节
+
+- 账号隔离目录：`<data_dir>/<uid>/{chat_data,chat_files}`，`active_account` 记录当前账号；`migrate_legacy_root_layout` 支持从旧根布局迁移（`app_core.rs`、`main.cpp`）。
+- 本地保险库：Windows DPAPI（`vault.rs`）、Linux `0600` 随机密钥文件、可选 `LANWECHAT_VAULT_PASSPHRASE`（PBKDF2-HMAC-SHA256 200,000 轮）。
+- 协议控制载荷（`core-daemon/src/wire.rs` `ContentPayload`）：除文本/引用/附件外，还承载 `sender_key`、`group_state`、`request_sender_key`、`leave_group`、`dissolve_group`、`nickname` 等控制字段；`pending_group_inbox` 暂存缺少 Sender Key 的群密文并在收到分发后重放。（`revoke` 字段仅保留反序列化兼容，当前会被忽略。）
+
+## 界面修复、消息提醒与好友自动发现（2026-12-15 第二轮）
+
+状态：**已实现并通过 Rust 测试与 Qt 编译**
+
+- **设置界面修复**：应用启动/切换主题时调用 `applyAppPalette` 同步 `QPalette`，修复 Windows 深色系统调色板导致的分组下拉框黑底黑字；新增下拉箭头 PNG（主题色生成）与 `QComboBox::down-arrow`/`QComboBoxPrivateContainer` 样式，修复 Windows 不显示下拉图标；勾选框/菜单勾选临时图片路径改为 Qt 可识别的本地绝对路径；禁用态主按钮改为浅底深字并显示“保存中…”，修复“保存个人资料”白字不可见。
+- **弹窗中文化**：新增 `promptText` / `promptMultiLineText` / `confirmDialog`（按钮“确定/取消”），替换新建分组、重命名、群公告、我的群昵称、备份口令、图片文字标注、退出/解散群聊等全部 QInputDialog/QMessageBox 调用。
+- **来消息提醒**：非激活/最小化状态下来新消息时 Windows 使用 `FlashWindowEx(FLASHW_ALL|FLASHW_TIMERNOFG)` 闪烁任务栏图标，托盘图标在红点图标与正常图标间闪烁，并弹出系统通知气泡；窗口激活后停止闪烁，托盘图标保留红点与“N 条未读消息”提示。
+- **全页面断线横幅**：在导航栏右侧内容区顶部增加 `ConnectionBanner`，连接中/断线/连接失败时在所有页面显示，恢复在线自动隐藏；聊天页标题栏的细状态标签同步保留。
+- **好友自动发现与自选分组**：
+  - 中继 `users` 新增 `profile_group` 列，`profile` 签名串加入 `group`，`ProfileUpdated` 广播与 `/directory` 返回 `group`。
+  - 核心启动/重连与每 15 秒定时拉取目录，自动创建并同步本地联系人（无需手动添加）；同时周期性刷新在线状态，仅在状态变化时推送 `ContactChanged`。
+  - 本地 `contacts` 新增 `profile_group`；`contact_groups()` 改为由各联系人自己的分组派生，`save_contact_groups` 只接受本人分组并写回自己的资料广播，忽略对好友分组的修改。
+  - 界面：联系人右键不再提供修改好友分组；分组管理仅保留“新建分组 / 设置我的分组”；设置页“分组”只设置自己的分组；发送消息时自动补建 direct 会话，无需先手动添加联系人。
+- **离线头像置灰**：`ui_common` 新增在线状态表，联系人加载/变更时更新；`renderAvatar` 与 `AvatarWidget` 对离线用户输出灰度头像（联系人列表、会话列表、聊天气泡、群头像成员均生效）。
+- **撤回 UI 清理**：移除残留的 `setReeditText` 接口，前端已无任何“撤回/重新编辑”入口或字符串。
+- **测试**：新增 `auto_discovers_lan_users_and_only_self_chosen_group_applies`（自动发现联系人、仅本人分组生效、不能修改他人分组、无手动添加可直接发消息）；`cargo test --workspace --offline` 全部通过（core lib 5、two_clients 8、crypto 9、relay 6、shared-proto 1）。Qt Release 构建通过。
+
+## 需求调整与群聊修复（2026-12-15）
+
+状态：**已实现并通过编译与测试**
+
+### 1. 安全码对用户透明
+
+- 移除 Qt `SafetyDialog`（60 位数字、QR 码、设备识别码、"标记为已验证"）实现与头文件声明，并从 `client-qt/CMakeLists.txt` 移除并删除 `third_party/qrcodegen`；主界面无任何安全码展示/导出/核验入口。
+- 核心仍保留 `compute_safety_number` 与 `verified` 字段作为内部/协议兼容数据，但不向用户展示。
+
+### 2. 删除消息撤回功能
+
+- UI：移除消息右键菜单"撤回"、已撤回消息的"重新编辑"链接及 `MsgAction::Reedit` / 委托中的撤回与重编辑绘制/命中逻辑；`MessageUpdated` 不再改写撤回预览。
+- 核心：`AppCore::revoke` 保留 IPC 入口但恒返回"消息撤回功能已移除"；直聊/群聊投递遇到 `ContentPayload.revoke` 仅保存会话状态并 ACK，不再修改任何消息；移除 `RevokeSignal` 处理、`purge_revoked_attachment`（撤回时删 relay blob）、撤回时间窗常量与单测。
+- 中继：删除 `RevokeSignal` 协议字段与处理、离线 `revoke_queue` 重放/清理/表创建及相关单测；`relay.proto` 移除 `RevokeSignal`（保留字段号 12 空缺）；`shared_proto::signing::revoke_payload` 删除。
+- 本地数据库保留 `is_revoked` 列与字段兼容旧库；`mark_message_revoked` 改为返回错误占位。
+- 测试：删除两条撤回集成测试，新增 `message_revoke_is_disabled` 断言撤回被拒绝且双方消息保持原样。
+
+### 3. 群聊 Bug 修复
+
+- **解散/群主退群不再复活**：
+  - 新增 `DissolveGroupReq` / `GroupDissolved`（`relay.proto`）与签名规范串 `lanwechat.dissolve-group.v1\n{group_id}\n{timestamp_ms}`；中继校验群主角色与 ±5 分钟时间窗后级联删除 `groups / group_state_history / group_routing_members / group_notice_queue`，向成员推送或离线排队 `GroupDissolved`（`group_dissolve_queue`），并响应发起者请求；客户端校验签名来自当前群主后本地删群。
+  - 群主调用 `leave` 直接报错"群主不能退出群聊，请使用解散群聊"；普通成员退群写本地 tombstone `left_group:<gid>`，在 `sync_groups` / `handle_group_delivery` / `handle_group_state_push` 中跳过，防止中继状态更新前或陈旧状态导致群聊复活。
+- **离线成员补齐群 epoch**：`sync_groups` 每次连接对所有群拉取状态链（跳过已退群），不再只在本地无状态时拉取；`handle_group_delivery` 在 `wire.epoch > local.epoch` 时先 `fetch_and_apply_group_chain` 再重载状态并重试，仍无法匹配才 ACK 丢弃。
+- **离线/在线被移出成员通知**：中继 `GroupStateSync` 保存前后对比新旧成员，向"旧成员 ∪ 新成员"扇出；对离线且被移出成员写入 `group_notice_queue`，登录后补发并在投递成功后出队；客户端应用新状态发现自己不在成员列表时删除本地群与会话。
+- **权限校验**：`group_member_op("remove")` 禁止移除群主，管理员仅能移除普通成员。
+- **控制载荷防伪造**：`ContentPayload.dissolve_group` 仅当发送者是本地群状态中的群主时才生效；旧路径不再由群主主动发送直接载荷。
+- **群消息加解密竞态**：`SenderKeyState` 新增 `initial_chain_key` / `initial_iteration`（serde default 兼容旧数据），收到 `request_sender_key` 时回复 epoch 初始分发而非当前推进后的链状态，使暂存消息可重放解密；`apply_control_payload` 忽略低于当前群 epoch 或低 iteration 的过期分发；群 epoch 切换只清理 `epoch < 新 epoch` 的 peer sender key，避免提前到达的新 epoch 密钥被误删；`delete_group` 同时清理 `pending_group_inbox`。
+- **新增测试**（`crates/core-daemon/tests/two_clients.rs`）：
+  - `offline_member_catches_up_group_epoch_and_receives_messages`：Bob 离线期间群公告更新导致 epoch 推进，重连后自动补齐并解密新 epoch 群消息。
+  - `dissolved_group_is_removed_everywhere_and_stays_gone`：群主不能直接退群；解散后成员本地群被清除，双方重连后群不再复活。
+  - `removed_offline_member_receives_removal_notice_on_login`：成员离线被移出，登录后收到通知并清除本地群，重连后保持消失。
+  - 中继单测：`group_dissolve_clears_group_state_and_membership`、`group_notice_and_dissolve_queues_dedupe`。
+
+### 4. 本轮验证
+
+- `cargo test --workspace --offline`：全部通过（core lib 5、two_clients 7、crypto 9、relay 6、shared-proto 1）。
+- `cmake --build client-qt/build-release --config Release --target wechat-ui`：通过。
+- `large_file_resume`（ignored）未在本轮重跑。
+
+### 5. HTTP 鉴权评估结论（暂不修改）
+
+- 纯内网环境下，Blob `init/chunks/complete/download` 未鉴权可按现状保留：中继需开放给内网任意客户端，随机 UUID 作为能力凭据；主要剩余风险是同网段用户可刷 Blob 占满磁盘或在中途冒写已知 `upload_id` 的上传。
+- `POST /api/v1/register` 对已存在账号可复用公开公钥与签名重提交，理论上可改写显示昵称/头像或追加 OPK；这是与网络位置无关的完整性缺口，若后续要提高内网账号可信度，建议优先仅给该接口补"已存在账号须身份签名"校验。
+
 ## 待办 / 风险
 
 1. 在真实 Linux 桌面（Ubuntu 22.04/24.04）完成双端截图、灯箱与附件人工验收；CI 目前只构建 `.deb`/AppDir。
 2. 修复快速 Ctrl+Home 分页并发复用旧游标。
-3. 服务端向被移出成员推送 GroupState（`RevokeSignal` 广播已完成）。
-4. Windows 未启用 SQLCipher 需在构建机安装 Strawberry Perl + NASM，随后切换 `bundled-sqlcipher-vendored-openssl`。
-5. 安装包已可在本机生成（见「安装包生成」）；换机器打包仍需装 Inno Setup 6 并补 `ChineseSimplified.isl`。
+3. Windows 未启用 SQLCipher 需在构建机安装 Strawberry Perl + NASM，随后切换 `bundled-sqlcipher-vendored-openssl`。
+4. 安装包已可在本机生成（见「安装包生成」）；换机器打包仍需装 Inno Setup 6 并补 `ChineseSimplified.isl`。
+5. `double_ratchet::prune_skipped_keys` 已实现但没有任何调用点，跳过的消息密钥目前不会按文档所述 7 天过期。
+6. Blob HTTP 接口（`init / chunks / complete / download`）未做签名或登录校验，仅依赖不可猜测的 `upload_id` / `blob_id`；只有 `DELETE /api/v1/blobs/{id}` 与 `/api/v1/profile` 验签。纯内网场景已评估暂不修改。
+7. `POST /api/v1/register` 缺少对存量账号的身份证明，存在重放修改资料/注入 OPK 的理论风险（待决定是否修补）。
+8. 联系人备注/屏蔽 UI 经确认不做；群管理 UI 保持现状（仅修复核心权限与协议行为）。

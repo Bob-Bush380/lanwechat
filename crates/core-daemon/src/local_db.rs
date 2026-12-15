@@ -61,6 +61,8 @@ pub struct ContactRecord {
     pub key_changed_unacked: bool,
     pub blocked: bool,
     pub avatar: String,
+    /// Group name chosen by the contact themselves (synced via their profile).
+    pub profile_group: String,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -191,7 +193,8 @@ impl LocalDb {
                 safety_verified INTEGER NOT NULL DEFAULT 0,
                 key_changed_unacked INTEGER NOT NULL DEFAULT 0,
                 blocked INTEGER NOT NULL DEFAULT 0,
-                avatar TEXT NOT NULL DEFAULT ''
+                avatar TEXT NOT NULL DEFAULT '',
+                profile_group TEXT NOT NULL DEFAULT ''
             );
 
             CREATE TABLE IF NOT EXISTS profiles (
@@ -319,6 +322,10 @@ impl LocalDb {
         )?;
         let _ = conn.execute(
             "ALTER TABLE contacts ADD COLUMN avatar TEXT NOT NULL DEFAULT ''",
+            [],
+        );
+        let _ = conn.execute(
+            "ALTER TABLE contacts ADD COLUMN profile_group TEXT NOT NULL DEFAULT ''",
             [],
         );
         let _ = conn.execute(
@@ -512,15 +519,16 @@ impl LocalDb {
     pub fn upsert_contact(&self, c: &ContactRecord) -> anyhow::Result<()> {
         let conn = self.conn.lock().unwrap();
         conn.execute(
-            "INSERT INTO contacts (user_id, remark_name, nickname, ik_sign_pub, ik_dh_pub, safety_verified, key_changed_unacked, blocked, avatar)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+            "INSERT INTO contacts (user_id, remark_name, nickname, ik_sign_pub, ik_dh_pub, safety_verified, key_changed_unacked, blocked, avatar, profile_group)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
              ON CONFLICT(user_id) DO UPDATE SET
                remark_name = CASE WHEN excluded.remark_name != '' THEN excluded.remark_name ELSE contacts.remark_name END,
                nickname = CASE WHEN excluded.nickname != '' THEN excluded.nickname ELSE contacts.nickname END,
-               ik_sign_pub = excluded.ik_sign_pub,
-               ik_dh_pub = excluded.ik_dh_pub,
+               ik_sign_pub = CASE WHEN length(excluded.ik_sign_pub) > 0 THEN excluded.ik_sign_pub ELSE contacts.ik_sign_pub END,
+               ik_dh_pub = CASE WHEN length(excluded.ik_dh_pub) > 0 THEN excluded.ik_dh_pub ELSE contacts.ik_dh_pub END,
                blocked = excluded.blocked,
-               avatar = CASE WHEN excluded.avatar != '' THEN excluded.avatar ELSE contacts.avatar END",
+               avatar = CASE WHEN excluded.avatar != '' THEN excluded.avatar ELSE contacts.avatar END,
+               profile_group = excluded.profile_group",
             params![
                 c.user_id,
                 c.remark_name,
@@ -530,7 +538,8 @@ impl LocalDb {
                 i32::from(c.safety_verified),
                 i32::from(c.key_changed_unacked),
                 i32::from(c.blocked),
-                c.avatar
+                c.avatar,
+                c.profile_group
             ],
         )?;
         Ok(())
@@ -540,7 +549,7 @@ impl LocalDb {
         let conn = self.conn.lock().unwrap();
         let rec = conn
             .query_row(
-                "SELECT user_id, remark_name, nickname, ik_sign_pub, ik_dh_pub, safety_verified, key_changed_unacked, blocked, avatar
+                "SELECT user_id, remark_name, nickname, ik_sign_pub, ik_dh_pub, safety_verified, key_changed_unacked, blocked, avatar, profile_group
                  FROM contacts WHERE user_id = ?1",
                 params![user_id],
                 |r| {
@@ -554,6 +563,7 @@ impl LocalDb {
                         key_changed_unacked: r.get::<_, i32>(6)? != 0,
                         blocked: r.get::<_, i32>(7)? != 0,
                         avatar: r.get(8)?,
+                        profile_group: r.get(9)?,
                     })
                 },
             )
@@ -564,7 +574,7 @@ impl LocalDb {
     pub fn list_contacts(&self) -> anyhow::Result<Vec<ContactRecord>> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(
-            "SELECT user_id, remark_name, nickname, ik_sign_pub, ik_dh_pub, safety_verified, key_changed_unacked, blocked, avatar
+            "SELECT user_id, remark_name, nickname, ik_sign_pub, ik_dh_pub, safety_verified, key_changed_unacked, blocked, avatar, profile_group
              FROM contacts ORDER BY user_id",
         )?;
         let rows = stmt.query_map([], |r| {
@@ -578,6 +588,7 @@ impl LocalDb {
                 key_changed_unacked: r.get::<_, i32>(6)? != 0,
                 blocked: r.get::<_, i32>(7)? != 0,
                 avatar: r.get(8)?,
+                profile_group: r.get(9)?,
             })
         })?;
         let mut out = Vec::new();
@@ -623,11 +634,12 @@ impl LocalDb {
         user_id: &str,
         nickname: &str,
         avatar: &str,
+        profile_group: &str,
     ) -> anyhow::Result<bool> {
         let conn = self.conn.lock().unwrap();
         let n = conn.execute(
-            "UPDATE contacts SET nickname = CASE WHEN ?2 != '' THEN ?2 ELSE nickname END, avatar = ?3 WHERE user_id = ?1",
-            params![user_id, nickname, avatar],
+            "UPDATE contacts SET nickname = CASE WHEN ?2 != '' THEN ?2 ELSE nickname END, avatar = ?3, profile_group = ?4 WHERE user_id = ?1",
+            params![user_id, nickname, avatar, profile_group],
         )?;
         Ok(n > 0)
     }
@@ -1059,13 +1071,8 @@ impl LocalDb {
         Ok(())
     }
 
-    pub fn mark_message_revoked(&self, msg_uuid: &str) -> anyhow::Result<()> {
-        let conn = self.conn.lock().unwrap();
-        conn.execute(
-            "UPDATE messages SET is_revoked = 1, msg_type = 'Revoked' WHERE msg_uuid = ?1",
-            params![msg_uuid],
-        )?;
-        Ok(())
+    pub fn mark_message_revoked(&self, _msg_uuid: &str) -> anyhow::Result<()> {
+        anyhow::bail!("已移除消息撤回功能")
     }
 
     pub fn get_message(&self, msg_uuid: &str) -> anyhow::Result<Option<StoredMessage>> {
@@ -1322,6 +1329,10 @@ impl LocalDb {
         conn.execute("DELETE FROM group_prefs WHERE group_id = ?1", params![group_id])?;
         conn.execute("DELETE FROM my_sender_keys WHERE group_id = ?1", params![group_id])?;
         conn.execute("DELETE FROM peer_sender_keys WHERE group_id = ?1", params![group_id])?;
+        conn.execute(
+            "DELETE FROM pending_group_inbox WHERE group_id = ?1",
+            params![group_id],
+        )?;
         Ok(())
     }
 
@@ -1419,6 +1430,28 @@ impl LocalDb {
         let conn = self.conn.lock().unwrap();
         conn.execute("DELETE FROM peer_sender_keys WHERE group_id = ?1", params![group_id])?;
         Ok(())
+    }
+
+    /// Keeps peer Sender Key records that already belong to the new (or a newer)
+    /// epoch, so a key distribution racing ahead of the GroupState push is not
+    /// wiped and later forced into a re-request.
+    pub fn delete_peer_sender_keys_before(&self, group_id: &str, epoch: u64) -> anyhow::Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "DELETE FROM peer_sender_keys WHERE group_id = ?1 AND epoch < ?2",
+            params![group_id, epoch as i64],
+        )?;
+        Ok(())
+    }
+
+    pub fn mark_group_left(&self, group_id: &str) -> anyhow::Result<()> {
+        self.set_setting(&format!("left_group:{group_id}"), "1")
+    }
+
+    pub fn is_group_left(&self, group_id: &str) -> anyhow::Result<bool> {
+        Ok(self
+            .get_setting(&format!("left_group:{group_id}"))?
+            .is_some())
     }
 
     // ---- attachments ----------------------------------------------------

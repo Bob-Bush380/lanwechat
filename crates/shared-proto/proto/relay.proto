@@ -21,7 +21,7 @@ message ServerEnvelope {
     DeliverCipherMessage deliver_cipher_message = 9;
     DeliveryAck delivery_ack = 10;
     GroupStateSync group_state_sync = 11;
-    RevokeSignal revoke_signal = 12;
+    // field 12 was the removed revoke_signal
     GroupStateFetchReq group_state_fetch_req = 13;
     GroupStateFetchResp group_state_fetch_resp = 14;
     ListGroupsReq list_groups_req = 15;
@@ -30,6 +30,8 @@ message ServerEnvelope {
     PresenceQueryResp presence_query_resp = 18;
     ContactGroupSnapshot contact_groups = 19;
     ProfileUpdated profile_updated = 20;
+    DissolveGroupReq dissolve_group_req = 21;
+    GroupDissolved group_dissolved = 22;
   }
 }
 
@@ -152,19 +154,25 @@ message ContactGroupSnapshot {
   int64 updated_at_ms = 3;
 }
 
-message RevokeSignal {
-  string msg_uuid = 1;
-  TargetType target_type = 2;
-  string target_id = 3;
+/// Owner-signed request to dissolve (delete) a group for every member.
+message DissolveGroupReq {
+  string group_id = 1;
+  int64 timestamp_ms = 2;
+  bytes sender_signature = 3;
+}
+
+/// Broadcast / queued notice that a group was dissolved by its owner.
+/// `sender_id` is filled in by the relay from the authenticated connection.
+message GroupDissolved {
+  string group_id = 1;
+  int64 dissolved_at_ms = 2;
+  string sender_id = 3;
   bytes sender_signature = 4;
-  int64 revoked_at_ms = 5;
-  // Filled in by the relay from the authenticated connection, never trusted
-  // from the client payload. Receivers use it to require author == revoker.
-  string sender_id = 6;
 }
 
 message ProfileUpdated {
   string user_id = 1;
   string display_name = 2;
   string avatar = 3;
+  string group = 4;
 }

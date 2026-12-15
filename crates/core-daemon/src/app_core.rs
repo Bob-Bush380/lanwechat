@@ -8,7 +8,8 @@ use anyhow::Context;
 use crypto_e2ee::chunk_aead::FileCryptoHeader;
 use crypto_e2ee::double_ratchet::DoubleRatchetSession;
 use crypto_e2ee::identity::{
-    compute_safety_number, IdentityKeyPair, OneTimePreKey, PreKeyBundle, SignedPreKey,
+    compute_safety_number, verify_identity_signature, IdentityKeyPair, OneTimePreKey, PreKeyBundle,
+    SignedPreKey,
 };
 use crypto_e2ee::sender_keys::{
     GroupMemberEntry, GroupRole, GroupState, SenderKeyRecord, SenderKeyState,
@@ -21,9 +22,9 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use shared_proto::ipc;
 use shared_proto::relay::{
-    server_envelope, ContactGroupSnapshot, DeliverCipherMessage, DeliveryAck, GroupStateFetchReq,
-    GroupStateSync, ListGroupsReq, PreKeyFetchReq, PreKeyUpload, PresenceQueryReq,
-    PresenceQueryResp, SendCipherMessage, ServerEnvelope, TargetType,
+    server_envelope, DeliverCipherMessage, DeliveryAck, DissolveGroupReq, GroupDissolved,
+    GroupStateFetchReq, GroupStateSync, ListGroupsReq, PreKeyFetchReq, PreKeyUpload,
+    PresenceQueryReq, PresenceQueryResp, SendCipherMessage, ServerEnvelope, TargetType,
 };
 use tokio::sync::{broadcast, Mutex as AsyncMutex};
 use tracing::warn;
@@ -43,17 +44,6 @@ use crate::wire::{
 };
 
 const PAGE_SIZE: usize = 40;
-const REVOKE_WINDOW_MS: i64 = 120_000;
-/// Images and files may take minutes to upload, so they get a much longer
-/// recall window than plain text.
-const ATTACHMENT_REVOKE_WINDOW_MS: i64 = 3 * 60 * 60 * 1000;
-
-fn revoke_window_ms(msg_type: &str) -> i64 {
-    match msg_type {
-        "Image" | "File" => ATTACHMENT_REVOKE_WINDOW_MS,
-        _ => REVOKE_WINDOW_MS,
-    }
-}
 
 #[derive(Clone)]
 pub struct Account {
@@ -440,6 +430,46 @@ impl AppCore {
         Ok(s.server_addr)
     }
 
+    /// Returns a dialable relay address. If the saved address is malformed or
+    /// is a link-local IPv6 literal without a scope id, falls back to a fresh
+    /// mDNS discovery and persists the repaired IPv4 address.
+    async fn resolve_usable_server(&self) -> anyhow::Result<String> {
+        let stored = self.server_addr()?;
+        let normalized = normalize_addr(&stored);
+        if server_addr_problem(&normalized).is_none() {
+            if normalized != stored {
+                let fp = self.settings_data().server_fingerprint;
+                self.set_server(&normalized, &fp)?;
+            }
+            return Ok(normalized);
+        }
+        tracing::warn!(addr = %stored, "saved relay address is unusable; retrying LAN discovery");
+        if let Ok(list) = net_client::discover_lan_servers(Duration::from_millis(1600)).await {
+            for s in list {
+                let addr = net_client::format_host_port(&s.host, s.port);
+                if server_addr_problem(&addr).is_some() {
+                    continue;
+                }
+                let mut fp = s.fp_full;
+                if fp.len() != 64 {
+                    fp = net_client::probe_server_fingerprint(&addr)
+                        .await
+                        .unwrap_or_default();
+                }
+                if fp.len() != 64 {
+                    continue;
+                }
+                self.set_server(&addr, &fp)?;
+                tracing::info!(old = %stored, new = %addr, "repaired saved relay address via LAN discovery");
+                return Ok(addr);
+            }
+        }
+        anyhow::bail!(
+            "服务器地址不可用：{}。请在登录页重新发现或输入局域网 IPv4 服务器地址",
+            server_addr_problem(&normalized).unwrap_or_else(|| "格式无效".into())
+        )
+    }
+
     // ---- server / account ----------------------------------------------
     pub async fn discover_servers(&self, timeout_ms: u32) -> anyhow::Result<Vec<ipc::ServerInfo>> {
         let timeout = Duration::from_millis(u64::from(timeout_ms.clamp(200, 5000)));
@@ -447,7 +477,7 @@ impl AppCore {
         let mut out = Vec::new();
         for s in list {
             let mut fp_full = s.fp_full;
-            let addr = format!("{}:{}", s.host, s.port);
+            let addr = net_client::format_host_port(&s.host, s.port);
             if fp_full.len() != 64 {
                 // Older relays advertise only a 16-char prefix. Probe the
                 // certificate once so the client can still auto-pin safely.
@@ -476,6 +506,9 @@ impl AppCore {
         if normalized.is_empty() {
             anyhow::bail!("服务器地址不能为空");
         }
+        if let Some(problem) = server_addr_problem(&normalized) {
+            anyhow::bail!("服务器地址不可用：{problem}");
+        }
         let fp = if fingerprint.trim().is_empty() {
             net_client::probe_server_fingerprint(&normalized).await?
         } else {
@@ -488,6 +521,9 @@ impl AppCore {
         let normalized = normalize_addr(addr);
         if normalized.is_empty() {
             anyhow::bail!("服务器地址不能为空");
+        }
+        if let Some(problem) = server_addr_problem(&normalized) {
+            anyhow::bail!("服务器地址不可用：{problem}");
         }
         {
             let mut s = self.settings.write().unwrap();
@@ -543,6 +579,9 @@ impl AppCore {
         let normalized_addr = normalize_addr(addr);
         if normalized_addr.is_empty() {
             anyhow::bail!("服务器地址不能为空");
+        }
+        if let Some(problem) = server_addr_problem(&normalized_addr) {
+            anyhow::bail!("服务器地址不可用：{problem}");
         }
         let fp = if fingerprint.trim().is_empty() {
             net_client::probe_server_fingerprint(&normalized_addr).await?
@@ -690,17 +729,20 @@ impl AppCore {
                 anyhow::bail!("密码错误");
             }
         }
-        self.server_addr()?;
-
         if let Some(old) = self.net.lock().await.take() {
             old.shutdown().await;
         }
-        let session = net_client::spawn_net(
-            self.settings_data().server_addr,
-            self.settings_data().server_fingerprint,
-            acc.user_id.clone(),
-            acc.identity.clone(),
-        );
+        // Older builds could store a link-local IPv6 address without the
+        // required brackets/scope, which makes every reconnect fail. Try
+        // to repair it from a fresh LAN discovery before entering the
+        // endless "disconnected/reconnecting" state.
+        let usable_addr = self.resolve_usable_server().await?;
+            let session = net_client::spawn_net(
+                usable_addr,
+                self.settings_data().server_fingerprint,
+                acc.user_id.clone(),
+                acc.identity.clone(),
+            );
         *self.net.lock().await = Some(session.handle);
         self.logged_in.store(true, Ordering::SeqCst);
         *self.connection.write().unwrap() = "connecting".into();
@@ -741,12 +783,21 @@ impl AppCore {
         }
         if let Ok(addr) = self.server_addr() {
             let cfg = self.tls_cfg();
+            let profile_group = self
+                .db
+                .lock()
+                .unwrap()
+                .get_setting("profile_group")
+                .ok()
+                .flatten()
+                .unwrap_or_default();
             if net_client::update_profile_http(
                 &addr,
                 cfg,
                 &acc.user_id,
                 &acc.nickname,
                 &acc.avatar,
+                &profile_group,
                 &acc.identity,
             )
             .await
@@ -773,14 +824,30 @@ impl AppCore {
 
     async fn run_event_loop(self: Arc<Self>, mut rx: broadcast::Receiver<NetEvent>) {
         loop {
-            match rx.recv().await {
+            let ev = match tokio::time::timeout(Duration::from_secs(15), rx.recv()).await {
+                Ok(ev) => ev,
+                Err(_) => {
+                    if self.connection_state() == "online" {
+                        let _ = self.sync_directory_contacts(true).await;
+                        let ids = self
+                            .db
+                            .lock()
+                            .unwrap()
+                            .list_contacts()
+                            .map(|v| v.into_iter().map(|c| c.user_id).collect::<Vec<_>>())
+                            .unwrap_or_default();
+                        if !ids.is_empty() {
+                            self.refresh_presence(ids).await;
+                        }
+                    }
+                    continue;
+                }
+            };
+            match ev {
                 Ok(NetEvent::Connected) => {
                     self.set_connection("online", "已连接");
                     if let Err(e) = self.flush_profile_dirty().await {
                         warn!(error = %e, "flush profile failed");
-                    }
-                    if let Err(e) = self.flush_contact_groups_dirty().await {
-                        warn!(error = %e, "flush contact groups failed");
                     }
                     if let Err(e) = self.flush_outbox().await {
                         warn!(error = %e, "flush outbox failed");
@@ -794,6 +861,7 @@ impl AppCore {
                     if let Err(e) = self.resume_transfers().await {
                         warn!(error = %e, "resume transfers failed");
                     }
+                    let _ = self.sync_directory_contacts(true).await;
                     let contact_ids = self
                         .db
                         .lock()
@@ -829,18 +897,15 @@ impl AppCore {
                         let _ = self.ack(&[]).await;
                     }
                 }
-                Ok(NetEvent::RevokePushed(sig)) => {
-                    if let Err(e) = self.handle_revoke_push(&sig).await {
-                        warn!(error = %e, "revoke push handling failed");
-                    }
-                }
                 Ok(NetEvent::GroupStatePushed(sync)) => {
                     if let Err(e) = self.handle_group_state_push(sync).await {
                         warn!(error = %e, "group state push failed");
                     }
                 }
-                Ok(NetEvent::ContactGroupsPushed(snapshot)) => {
-                    self.handle_contact_groups_push(snapshot).await;
+                Ok(NetEvent::GroupDissolvedPushed(msg)) => {
+                    if let Err(e) = self.handle_group_dissolved(&msg).await {
+                        warn!(error = %e, "group dissolved push handling failed");
+                    }
                 }
                 Ok(NetEvent::ProfileUpdated(profile)) => {
                     self.handle_profile_updated(profile);
@@ -867,35 +932,25 @@ impl AppCore {
         }
         let acc = self.require_account()?;
         let addr = self.server_addr()?;
+        let profile_group = self
+            .db
+            .lock()
+            .unwrap()
+            .get_setting("profile_group")
+            .ok()
+            .flatten()
+            .unwrap_or_default();
         net_client::update_profile_http(
             &addr,
             self.tls_cfg(),
             &acc.user_id,
             &acc.nickname,
             &acc.avatar,
+            &profile_group,
             &acc.identity,
         )
         .await?;
         let _ = self.db.lock().unwrap().set_setting("profile_dirty", "0");
-        Ok(())
-    }
-
-    async fn flush_contact_groups_dirty(&self) -> anyhow::Result<()> {
-        let dirty = self
-            .db
-            .lock()
-            .unwrap()
-            .get_setting("contact_groups_dirty")
-            .ok()
-            .flatten()
-            .as_deref()
-            == Some("1");
-        if !dirty {
-            return Ok(());
-        }
-        let list = self.contact_groups();
-        self.push_contact_groups(&list).await;
-        let _ = self.db.lock().unwrap().set_setting("contact_groups_dirty", "0");
         Ok(())
     }
 
@@ -905,18 +960,28 @@ impl AppCore {
                 return;
             }
         }
-        let (updated_contact, conv_to_emit) = {
+        let (updated_contact, conv_to_emit, groups_changed) = {
             let db = self.db.lock().unwrap();
             let _ = db.upsert_profile(&p.user_id, &p.display_name, Some(&p.avatar));
-            let _ = db.update_contact_profile(&p.user_id, &p.display_name, &p.avatar);
+            let before = db.get_contact(&p.user_id).ok().flatten();
+            let _ = db.update_contact_profile(
+                &p.user_id,
+                &p.display_name,
+                &p.avatar,
+                &p.group,
+            );
             let c = db.get_contact(&p.user_id).ok().flatten();
+            let group_changed = before
+                .as_ref()
+                .map(|b| b.profile_group != p.group)
+                .unwrap_or(false);
             let conv_id = format!("direct:{}", p.user_id);
             if let Some(ref cr) = c {
                 if cr.remark_name.is_empty() && !p.display_name.is_empty() {
                     let _ = db.set_conversation_title(&conv_id, &p.display_name);
                 }
             }
-            (c, conv_id)
+            (c, conv_id, group_changed)
         };
         if let Some(c) = updated_contact {
             let online = self.is_online(&c.user_id);
@@ -932,6 +997,16 @@ impl AppCore {
                     kind: Some(ipc::core_event::Kind::ConversationChanged(
                         ipc::ConversationChangedEvent {
                             conversation: Some(conv_dto),
+                        },
+                    )),
+                });
+            }
+            if groups_changed {
+                let groups = self.contact_groups();
+                self.emit(ipc::CoreEvent {
+                    kind: Some(ipc::core_event::Kind::ContactGroupsChanged(
+                        ipc::ContactGroupsChangedEvent {
+                            groups: Some(groups),
                         },
                     )),
                 });
@@ -1086,6 +1161,7 @@ impl AppCore {
             key_changed_unacked: false,
             blocked: false,
             avatar,
+            profile_group: String::new(),
         };
         {
             let db = self.db.lock().unwrap();
@@ -1152,23 +1228,7 @@ impl AppCore {
     }
 
     pub async fn list_contacts_refreshed(&self) -> anyhow::Result<Vec<ipc::Contact>> {
-        if let Ok(addr) = self.server_addr() {
-            if let Ok(users) = net_client::fetch_directory(&addr, self.tls_cfg(), "").await {
-                let db = self.db.lock().unwrap();
-                for u in &users {
-                    let _ = db.upsert_profile(&u.user_id, &u.display_name, Some(&u.avatar));
-                    if let Ok(Some(c)) = db.get_contact(&u.user_id) {
-                        let _ = db.update_contact_profile(&u.user_id, &u.display_name, &u.avatar);
-                        if c.remark_name.is_empty() && !u.display_name.is_empty() {
-                            let _ = db.set_conversation_title(
-                                &format!("direct:{}", u.user_id),
-                                &u.display_name,
-                            );
-                        }
-                    }
-                }
-            }
-        }
+        let _ = self.sync_directory_contacts(false).await;
         let ids = self
             .db
             .lock()
@@ -1179,6 +1239,105 @@ impl AppCore {
             .collect::<Vec<_>>();
         self.query_presence(&ids).await;
         self.list_contacts()
+    }
+
+    /// Discovers every user on the same relay automatically (no manual add
+    /// needed) and syncs nickname/avatar/self-chosen group into local contacts.
+    async fn sync_directory_contacts(&self, emit_events: bool) -> anyhow::Result<()> {
+        let addr = match self.server_addr() {
+            Ok(a) => a,
+            Err(_) => return Ok(()),
+        };
+        let my_id = self.account_summary().map(|(id, _)| id).unwrap_or_default();
+        let users = match net_client::fetch_directory(&addr, self.tls_cfg(), "").await {
+            Ok(u) => u,
+            Err(e) => {
+                tracing::debug!(error = %e, "directory discovery failed");
+                return Ok(());
+            }
+        };
+        let mut changed: Vec<ContactRecord> = Vec::new();
+        let mut groups_changed = false;
+        {
+            let db = self.db.lock().unwrap();
+            for u in users {
+                if u.user_id.is_empty() || u.user_id == my_id {
+                    continue;
+                }
+                let _ = db.upsert_profile(&u.user_id, &u.display_name, Some(&u.avatar));
+                let existing = db.get_contact(&u.user_id)?;
+                let mut ik_sign_pub = Vec::new();
+                if let Ok(bytes) = hex::decode(&u.ik_sign_pub_hex) {
+                    if bytes.len() == 32 {
+                        ik_sign_pub = bytes;
+                    }
+                }
+                let group = u.group.trim().chars().take(40).collect::<String>();
+                let mut c = existing.clone().unwrap_or_else(|| ContactRecord {
+                    user_id: u.user_id.clone(),
+                    ik_sign_pub: ik_sign_pub.clone(),
+                    ..Default::default()
+                });
+                let is_new = existing.is_none();
+                let previous_group = c.profile_group.clone();
+                if !ik_sign_pub.is_empty() {
+                    c.ik_sign_pub = ik_sign_pub;
+                }
+                if !u.display_name.is_empty() {
+                    c.nickname = u.display_name.clone();
+                }
+                c.avatar = u.avatar.clone();
+                c.profile_group = group;
+                let changed_now = is_new
+                    || previous_group != c.profile_group
+                    || existing
+                        .as_ref()
+                        .map(|e| {
+                            e.nickname != c.nickname
+                                || e.avatar != c.avatar
+                                || e.ik_sign_pub != c.ik_sign_pub
+                        })
+                        .unwrap_or(true);
+                if changed_now {
+                    if previous_group != c.profile_group {
+                        groups_changed = true;
+                    }
+                    db.upsert_contact(&c)?;
+                    changed.push(c);
+                }
+            }
+        }
+        if changed.is_empty() {
+            return Ok(());
+        }
+        if emit_events {
+            let changed_ids: Vec<String> = changed.iter().map(|c| c.user_id.clone()).collect();
+            self.query_presence(&changed_ids).await;
+            let db = self.db.lock().unwrap();
+            for c in &changed {
+                if let Ok(Some(fresh)) = db.get_contact(&c.user_id) {
+                    self.emit(ipc::CoreEvent {
+                        kind: Some(ipc::core_event::Kind::ContactChanged(
+                            ipc::ContactChangedEvent {
+                                contact: Some(contact_proto(&fresh, self.is_online(&fresh.user_id))),
+                            },
+                        )),
+                    });
+                }
+            }
+            drop(db);
+            if groups_changed {
+                let groups = self.contact_groups();
+                self.emit(ipc::CoreEvent {
+                    kind: Some(ipc::core_event::Kind::ContactGroupsChanged(
+                        ipc::ContactGroupsChangedEvent {
+                            groups: Some(groups),
+                        },
+                    )),
+                });
+            }
+        }
+        Ok(())
     }
 
     fn is_online(&self, user_id: &str) -> bool {
@@ -1236,11 +1395,22 @@ impl AppCore {
     }
 
     async fn refresh_presence(&self, ids: Vec<String>) {
+        let before: std::collections::HashMap<String, bool> = {
+            let presence = self.presence.read().unwrap();
+            ids.iter()
+                .map(|id| (id.clone(), presence.get(id).copied().unwrap_or(false)))
+                .collect()
+        };
         let contacts = self.query_presence(&ids).await;
         for c in contacts {
+            let now = self.is_online(&c.user_id);
+            let was = before.get(&c.user_id).copied().unwrap_or(false);
+            if was == now {
+                continue;
+            }
             self.emit(ipc::CoreEvent {
                 kind: Some(ipc::core_event::Kind::ContactChanged(ipc::ContactChangedEvent {
-                    contact: Some(contact_proto(&c, self.is_online(&c.user_id))),
+                    contact: Some(contact_proto(&c, now)),
                 })),
             });
         }
@@ -1257,54 +1427,94 @@ impl AppCore {
         Ok(())
     }
 
+    /// Groups are derived from each user's own profile group: a contact's group
+    /// is chosen by that contact and cannot be edited by anyone else.
     pub fn contact_groups(&self) -> ipc::ContactGroupList {
-        let raw = self
+        let my_id = self
+            .account_summary()
+            .map(|(id, _)| id)
+            .unwrap_or_default();
+        let my_group = self
             .db
             .lock()
             .unwrap()
-            .get_setting("contact_groups_hex")
+            .get_setting("profile_group")
             .ok()
             .flatten()
+            .unwrap_or_default()
+            .trim()
+            .to_string();
+        let contacts = self
+            .db
+            .lock()
+            .unwrap()
+            .list_contacts()
             .unwrap_or_default();
-        let Ok(bytes) = hex::decode(raw) else {
-            return ipc::ContactGroupList::default();
-        };
-        ipc::ContactGroupList::decode(bytes.as_slice()).unwrap_or_default()
+        let mut map: std::collections::BTreeMap<String, Vec<String>> =
+            std::collections::BTreeMap::new();
+        if !my_id.is_empty() && !my_group.is_empty() {
+            map.entry(my_group).or_default().push(my_id.clone());
+        }
+        for c in contacts {
+            if c.user_id == my_id {
+                continue;
+            }
+            let g = c.profile_group.trim();
+            if !g.is_empty() {
+                map.entry(g.to_string()).or_default().push(c.user_id);
+            }
+        }
+        let groups = map
+            .into_iter()
+            .map(|(name, member_ids)| ipc::ContactGroup {
+                group_id: name.clone(),
+                name,
+                member_ids,
+            })
+            .collect();
+        ipc::ContactGroupList { groups }
     }
 
+    /// Only the caller's own membership is accepted; attempts to move other
+    /// users between groups are ignored. The new group is published through the
+    /// signed profile update so every peer sees it.
     pub async fn save_contact_groups(
         self: &Arc<Self>,
         groups: Vec<ipc::ContactGroup>,
     ) -> anyhow::Result<ipc::ContactGroupList> {
-        let mut seen_groups = std::collections::HashSet::new();
-        let mut normalized = Vec::new();
-        for mut group in groups.into_iter().take(50) {
-            group.name = group.name.trim().to_string();
-            if group.name.is_empty() {
-                continue;
+        let acc = self.require_account()?;
+        let mut my_group = String::new();
+        for group in &groups {
+            if group.member_ids.iter().any(|id| id == &acc.user_id) {
+                let name = group.name.trim();
+                if !name.is_empty() {
+                    my_group = name.chars().take(40).collect();
+                }
+                break;
             }
-            if group.name.chars().count() > 40 {
-                group.name = group.name.chars().take(40).collect();
-            }
-            if group.group_id.is_empty() || !seen_groups.insert(group.group_id.clone()) {
-                group.group_id = Uuid::new_v4().to_string();
-                seen_groups.insert(group.group_id.clone());
-            }
-            let mut members = std::collections::HashSet::new();
-            group.member_ids = group
-                .member_ids
-                .into_iter()
-                .filter(|id| !id.is_empty() && members.insert(id.clone()))
-                .take(500)
-                .collect();
-            normalized.push(group);
         }
-        let list = ipc::ContactGroupList { groups: normalized };
         {
             let db = self.db.lock().unwrap();
-            db.set_setting("contact_groups_hex", &hex::encode(list.encode_to_vec()))?;
-            db.set_setting("contact_groups_dirty", "1")?;
+            db.set_setting("profile_group", &my_group)?;
+            db.set_setting("profile_dirty", "1")?;
         }
+        if let Ok(addr) = self.server_addr() {
+            if net_client::update_profile_http(
+                &addr,
+                self.tls_cfg(),
+                &acc.user_id,
+                &acc.nickname,
+                &acc.avatar,
+                &my_group,
+                &acc.identity,
+            )
+            .await
+            .is_ok()
+            {
+                let _ = self.db.lock().unwrap().set_setting("profile_dirty", "0");
+            }
+        }
+        let list = self.contact_groups();
         self.emit(ipc::CoreEvent {
             kind: Some(ipc::core_event::Kind::ContactGroupsChanged(
                 ipc::ContactGroupsChangedEvent {
@@ -1312,61 +1522,7 @@ impl AppCore {
                 },
             )),
         });
-        self.push_contact_groups(&list).await;
         Ok(list)
-    }
-
-    async fn push_contact_groups(&self, list: &ipc::ContactGroupList) {
-        let Some(net) = self.net_handle().await else {
-            return;
-        };
-        let snapshot = ContactGroupSnapshot {
-            groups: list
-                .groups
-                .iter()
-                .map(|g| shared_proto::relay::ContactGroup {
-                    group_id: g.group_id.clone(),
-                    name: g.name.clone(),
-                    member_ids: g.member_ids.clone(),
-                })
-                .collect(),
-            updated_by: String::new(),
-            updated_at_ms: now_ms(),
-        };
-        let _ = net
-            .fire(ServerEnvelope {
-                seq_id: 0,
-                payload: Some(server_envelope::Payload::ContactGroups(snapshot)),
-            })
-            .await;
-    }
-
-    async fn handle_contact_groups_push(&self, snapshot: ContactGroupSnapshot) {
-        let list = ipc::ContactGroupList {
-            groups: snapshot
-                .groups
-                .into_iter()
-                .map(|g| ipc::ContactGroup {
-                    group_id: g.group_id,
-                    name: g.name,
-                    member_ids: g.member_ids,
-                })
-                .collect(),
-        };
-        let db = self.db.lock().unwrap();
-        if db.get_setting("contact_groups_dirty").ok().flatten().as_deref() == Some("1") {
-            return;
-        }
-        let _ = db.set_setting("contact_groups_hex", &hex::encode(list.encode_to_vec()));
-        let _ = db.set_setting("contact_groups_dirty", "0");
-        drop(db);
-        self.emit(ipc::CoreEvent {
-            kind: Some(ipc::core_event::Kind::ContactGroupsChanged(
-                ipc::ContactGroupsChangedEvent {
-                    groups: Some(list),
-                },
-            )),
-        });
     }
 
     pub fn safety_number(&self, peer_id: &str) -> anyhow::Result<ipc::SafetyInfo> {
@@ -1497,10 +1653,7 @@ impl AppCore {
         let acc_id = self.account_summary().map(|(id, _)| id).unwrap_or_default();
         let is_mine = m.sender_id == acc_id;
 
-        let mut text = payload.text.clone();
-        if m.is_revoked && !is_mine {
-            text.clear();
-        }
+        let text = payload.text.clone();
 
         let attachment = if let Some(aid) = &m.attachment_id {
             self.db.lock().unwrap().get_attachment(aid)?.map(|a| attachment_proto(&a))
@@ -1565,17 +1718,34 @@ impl AppCore {
     }
 
     // ---- sending --------------------------------------------------------
+    fn ensure_conversation_for_send(&self, conv_id: &str) -> anyhow::Result<ConversationRecord> {
+        if let Some(c) = self
+            .db
+            .lock()
+            .unwrap()
+            .get_conversation(conv_id)?
+        {
+            return Ok(c);
+        }
+        let Some(peer) = conv_id.strip_prefix("direct:") else {
+            anyhow::bail!("会话不存在");
+        };
+        if peer.is_empty() {
+            anyhow::bail!("会话不存在");
+        }
+        let title = self.display_name(peer);
+        let db = self.db.lock().unwrap();
+        db.ensure_conversation(conv_id, "direct", peer, &title)?;
+        db.get_conversation(conv_id)?
+            .ok_or_else(|| anyhow::anyhow!("会话不存在"))
+    }
+
     pub async fn send_text(
         self: &Arc<Self>,
         req: &ipc::SendText,
     ) -> anyhow::Result<ipc::SendResult> {
         let acc = self.require_account()?;
-        let conv = self
-            .db
-            .lock()
-            .unwrap()
-            .get_conversation(&req.conv_id)?
-            .ok_or_else(|| anyhow::anyhow!("会话不存在"))?;
+        let conv = self.ensure_conversation_for_send(&req.conv_id)?;
         if self
             .db
             .lock()
@@ -2005,23 +2175,16 @@ impl AppCore {
 
         self.apply_control_payload(&acc, &d.sender_id, &payload).await?;
 
-        if payload.sender_key.is_some() || payload.group_state.is_some() || payload.request_sender_key.is_some() {
+        if payload.sender_key.is_some()
+            || payload.group_state.is_some()
+            || payload.request_sender_key.is_some()
+            || payload.revoke.is_some()
+        {
             self.db
                 .lock()
                 .unwrap()
                 .save_ratchet_session(&d.sender_id, &session)?;
             self.ack(&[d.msg_uuid.clone()]).await?;
-            return Ok(());
-        }
-
-        if let Some(target) = &payload.revoke {
-            {
-                let db = self.db.lock().unwrap();
-                db.save_ratchet_session(&d.sender_id, &session)?;
-                db.mark_message_revoked(target)?;
-            }
-            self.ack(&[d.msg_uuid.clone()]).await?;
-            self.emit_message_updated(target);
             return Ok(());
         }
 
@@ -2089,19 +2252,20 @@ impl AppCore {
         let acc = self.require_account()?;
         let wire: GroupWire =
             serde_json::from_slice(&d.ciphertext_payload).context("malformed GroupWire")?;
-        let state = { self.db.lock().unwrap().load_group_state(&wire.group_id)? };
+        if self.db.lock().unwrap().is_group_left(&wire.group_id)? {
+            self.ack(&[d.msg_uuid.clone()]).await?;
+            return Ok(());
+        }
+        let mut state = { self.db.lock().unwrap().load_group_state(&wire.group_id)? };
+        if state.is_none() || state.as_ref().is_some_and(|s| wire.epoch > s.epoch) {
+            self.fetch_and_apply_group_chain(&wire.group_id).await?;
+            state = self.db.lock().unwrap().load_group_state(&wire.group_id)?;
+        }
         let state = match state {
             Some(s) => s,
             None => {
-                self.fetch_and_apply_group_chain(&wire.group_id).await?;
-                let reloaded = { self.db.lock().unwrap().load_group_state(&wire.group_id)? };
-                match reloaded {
-                    Some(s) => s,
-                    None => {
-                        self.ack(&[d.msg_uuid.clone()]).await?;
-                        anyhow::bail!("unknown group {}", wire.group_id);
-                    }
-                }
+                self.ack(&[d.msg_uuid.clone()]).await?;
+                anyhow::bail!("unknown group {}", wire.group_id);
             }
         };
         if wire.epoch < state.epoch {
@@ -2110,7 +2274,11 @@ impl AppCore {
         }
         if wire.epoch > state.epoch {
             self.ack(&[d.msg_uuid.clone()]).await?;
-            anyhow::bail!("group epoch advanced, message dropped");
+            anyhow::bail!(
+                "group epoch {} ahead of local state {}",
+                wire.epoch,
+                state.epoch
+            );
         }
 
         let mut record = self
@@ -2153,22 +2321,16 @@ impl AppCore {
         let payload: ContentPayload = serde_json::from_slice(&plaintext)?;
         self.apply_control_payload(&acc, &wire.sender_id, &payload).await?;
 
-        if payload.sender_key.is_some() || payload.group_state.is_some() || payload.request_sender_key.is_some() {
+        if payload.sender_key.is_some()
+            || payload.group_state.is_some()
+            || payload.request_sender_key.is_some()
+            || payload.revoke.is_some()
+        {
             self.db
                 .lock()
                 .unwrap()
                 .save_peer_sender_key(&record)?;
             self.ack(&[d.msg_uuid.clone()]).await?;
-            return Ok(());
-        }
-        if let Some(target) = &payload.revoke {
-            {
-                let db = self.db.lock().unwrap();
-                db.save_peer_sender_key(&record)?;
-                db.mark_message_revoked(target)?;
-            }
-            self.ack(&[d.msg_uuid.clone()]).await?;
-            self.emit_message_updated(target);
             return Ok(());
         }
 
@@ -2229,25 +2391,51 @@ impl AppCore {
         }
         if let Some(dist) = &payload.sender_key {
             if dist.epoch > 0 {
-                let rec = SenderKeyRecord::from_distribution(sender_id.to_string(), dist.clone());
-                self.db.lock().unwrap().save_peer_sender_key(&rec)?;
+                let (state_epoch, existing) = {
+                    let db = self.db.lock().unwrap();
+                    (
+                        db.load_group_state(&dist.group_id)?
+                            .map(|s| s.epoch)
+                            .unwrap_or(0),
+                        db.load_peer_sender_key(&dist.group_id, sender_id)?,
+                    )
+                };
+                let stale_state = dist.epoch < state_epoch;
+                let stale_record = existing
+                    .as_ref()
+                    .map(|r| {
+                        r.epoch > dist.epoch
+                            || (r.epoch == dist.epoch && r.iteration > dist.iteration)
+                    })
+                    .unwrap_or(false);
+                if stale_state || stale_record {
+                    tracing::debug!(
+                        group = %dist.group_id,
+                        sender = %sender_id,
+                        "ignored stale SenderKey distribution"
+                    );
+                } else {
+                    let rec =
+                        SenderKeyRecord::from_distribution(sender_id.to_string(), dist.clone());
+                    self.db.lock().unwrap().save_peer_sender_key(&rec)?;
 
-                // Replay any ciphertext that arrived before this distribution.
-                let deferred = self
-                    .db
-                    .lock()
-                    .unwrap()
-                    .take_pending_group(&dist.group_id, sender_id)?;
-                for (msg_uuid, blob) in deferred {
-                    match serde_json::from_slice::<PendingGroupDelivery>(&blob) {
-                        Ok(pending) => {
-                            let d = pending.into_delivery();
-                            if let Err(e) = Box::pin(self.handle_group_delivery(d)).await {
-                                warn!(msg_uuid = %msg_uuid, error = %e, "deferred group message replay failed");
+                    // Replay any ciphertext that arrived before this distribution.
+                    let deferred = self
+                        .db
+                        .lock()
+                        .unwrap()
+                        .take_pending_group(&dist.group_id, sender_id)?;
+                    for (msg_uuid, blob) in deferred {
+                        match serde_json::from_slice::<PendingGroupDelivery>(&blob) {
+                            Ok(pending) => {
+                                let d = pending.into_delivery();
+                                if let Err(e) = Box::pin(self.handle_group_delivery(d)).await {
+                                    warn!(msg_uuid = %msg_uuid, error = %e, "deferred group message replay failed");
+                                }
                             }
-                        }
-                        Err(e) => {
-                            warn!(msg_uuid = %msg_uuid, error = %e, "corrupt pending group payload");
+                            Err(e) => {
+                                warn!(msg_uuid = %msg_uuid, error = %e, "corrupt pending group payload");
+                            }
                         }
                     }
                 }
@@ -2257,7 +2445,7 @@ impl AppCore {
             let my_key = { self.db.lock().unwrap().load_my_sender_key(group_id)? };
             if let Some(sk) = my_key {
                 let resp = ContentPayload {
-                    sender_key: Some(sk.distribution_message()),
+                    sender_key: Some(sk.initial_distribution_message()),
                     nickname: Some(acc.nickname.clone()),
                     ..Default::default()
                 };
@@ -2279,7 +2467,27 @@ impl AppCore {
             }
         }
         if let Some(group_id) = &payload.dissolve_group {
-            let _ = self.remove_group_locally(group_id).await;
+            let is_owner = {
+                self.db
+                    .lock()
+                    .unwrap()
+                    .load_group_state(group_id)?
+                    .map(|st| {
+                        st.members.iter().any(|m| {
+                            m.user_id == sender_id && matches!(m.role, GroupRole::Owner)
+                        })
+                    })
+                    .unwrap_or(false)
+            };
+            if is_owner {
+                let _ = self.remove_group_locally(group_id).await;
+            } else {
+                warn!(
+                    group = %group_id,
+                    sender = %sender_id,
+                    "ignored dissolve_group from non-owner"
+                );
+            }
         }
         Ok(())
     }
@@ -2336,187 +2544,10 @@ impl AppCore {
         Ok(())
     }
 
-    pub async fn revoke(self: &Arc<Self>, msg_uuid: &str) -> anyhow::Result<()> {
-        let acc = self.require_account()?;
-        let m = self
-            .db
-            .lock()
-            .unwrap()
-            .get_message(msg_uuid)?
-            .ok_or_else(|| anyhow::anyhow!("消息不存在"))?;
-        if m.sender_id != acc.user_id {
-            anyhow::bail!("只能撤回自己发送的消息");
-        }
-        if now_ms() - m.created_at_ms > revoke_window_ms(&m.msg_type) {
-            if revoke_window_ms(&m.msg_type) > REVOKE_WINDOW_MS {
-                anyhow::bail!("超过 3 小时，无法撤回");
-            }
-            anyhow::bail!("超过 2 分钟，无法撤回");
-        }
-        let conv = self
-            .db
-            .lock()
-            .unwrap()
-            .get_conversation(&m.conv_id)?
-            .ok_or_else(|| anyhow::anyhow!("会话不存在"))?;
-        let payload = ContentPayload {
-            revoke: Some(msg_uuid.to_string()),
-            nickname: Some(acc.nickname.clone()),
-            ..Default::default()
-        };
-        if conv.conv_type == "group" {
-            self.ensure_my_group_key(&conv.peer_id).await?;
-            let _guard = self.crypto_lock.lock().await;
-            let (wire, sk) = self.seal_group(&acc, &conv.peer_id, &payload)?;
-            drop(_guard);
-            let uuid = Uuid::new_v4().to_string();
-            self.transmit(
-                &uuid,
-                &conv.conv_id,
-                TargetType::Group,
-                &conv.peer_id,
-                sk.epoch,
-                &wire,
-            )
-            .await;
-        } else {
-            let _guard = self.crypto_lock.lock().await;
-            let uuid = Uuid::new_v4().to_string();
-            let (wire, session) = self.seal_direct(&acc, &conv.peer_id, &uuid, &payload).await?;
-            self.db
-                .lock()
-                .unwrap()
-                .save_ratchet_session(&conv.peer_id, &session)?;
-            drop(_guard);
-            self.transmit(&uuid, &conv.conv_id, TargetType::Direct, &conv.peer_id, 0, &wire)
-                .await;
-        }
-        self.db.lock().unwrap().mark_message_revoked(msg_uuid)?;
-        self.emit_message_updated(msg_uuid);
-
-        // Server-level revoke broadcast: a light, decryptable-free notification
-        // so peers (and peers that failed to open the ratchet message) still
-        // drop the message. Signed so the relay can prove it came from us.
-        let revoked_at_ms = now_ms();
-        let target_type = if conv.conv_type == "group" {
-            TargetType::Group
-        } else {
-            TargetType::Direct
-        };
-        let canonical =
-            shared_proto::signing::revoke_payload(msg_uuid, &conv.peer_id, revoked_at_ms);
-        let signal = shared_proto::relay::RevokeSignal {
-            msg_uuid: msg_uuid.to_string(),
-            target_type: target_type as i32,
-            target_id: conv.peer_id.clone(),
-            sender_signature: acc.identity.sign(canonical.as_bytes()),
-            revoked_at_ms,
-            sender_id: acc.user_id.clone(),
-        };
-        if let Some(net) = self.net_handle().await {
-            let _ = net
-                .fire(ServerEnvelope {
-                    seq_id: 0,
-                    payload: Some(server_envelope::Payload::RevokeSignal(signal)),
-                })
-                .await;
-        }
-
-        // Revoking an image/file also erases its ciphertext from the relay
-        // instead of waiting for the TTL janitor.
-        self.purge_revoked_attachment(&acc, m.attachment_id.as_deref());
-
-        let c = self.build_conversation(&conv.conv_id)?;
-        self.emit(ipc::CoreEvent {
-            kind: Some(ipc::core_event::Kind::ConversationChanged(
-                ipc::ConversationChangedEvent {
-                    conversation: Some(c),
-                },
-            )),
-        });
-        Ok(())
-    }
-
-    /// Fire-and-forget removal of the ciphertext blobs backing a revoked
-    /// image/file message (main file plus its thumbnail).
-    fn purge_revoked_attachment(&self, acc: &Account, attachment_id: Option<&str>) {
-        let Some(aid) = attachment_id else { return };
-        let rec = {
-            self.db
-                .lock()
-                .unwrap()
-                .get_attachment(aid)
-                .ok()
-                .flatten()
-        };
-        let Some(rec) = rec else { return };
-        let mut blob_ids: Vec<String> = Vec::new();
-        if !rec.blob_id.is_empty() {
-            blob_ids.push(rec.blob_id.clone());
-        }
-        if !rec.thumb_blob_id.is_empty() {
-            blob_ids.push(rec.thumb_blob_id.clone());
-        }
-        if blob_ids.is_empty() {
-            return;
-        }
-        let Ok(addr) = self.server_addr() else { return };
-        let cfg = self.tls_cfg();
-        let uploader = acc.user_id.clone();
-        let identity = acc.identity.clone();
-        tokio::spawn(async move {
-            for blob_id in blob_ids {
-                if let Err(e) =
-                    attachments::delete_blob(&addr, cfg.clone(), &uploader, &identity, &blob_id)
-                        .await
-                {
-                    warn!(blob_id = %blob_id, error = %e, "revoked blob purge failed");
-                }
-            }
-        });
-    }
-
-    /// Applies a relay-broadcast `RevokeSignal`. Idempotent: the same revoke may
-    /// also arrive as an encrypted control message.
-    async fn handle_revoke_push(
-        &self,
-        sig: &shared_proto::relay::RevokeSignal,
-    ) -> anyhow::Result<()> {
-        let stored = {
-            self.db
-                .lock()
-                .unwrap()
-                .get_message(&sig.msg_uuid)
-                .ok()
-                .flatten()
-        };
-        let Some(m) = stored else { return Ok(()) };
-        if m.is_revoked {
-            return Ok(());
-        }
-        // Only the author may revoke, so a peer cannot hide someone else's
-        // message by replaying a revoke with a guessed uuid.
-        if !sig.sender_id.is_empty() && m.sender_id != sig.sender_id {
-            warn!(
-                msg_uuid = %sig.msg_uuid,
-                claimed = %sig.sender_id,
-                author = %m.sender_id,
-                "ignored revoke from a non-author"
-            );
-            return Ok(());
-        }
-        self.db.lock().unwrap().mark_message_revoked(&sig.msg_uuid)?;
-        self.emit_message_updated(&sig.msg_uuid);
-        if let Ok(c) = self.build_conversation(&m.conv_id) {
-            self.emit(ipc::CoreEvent {
-                kind: Some(ipc::core_event::Kind::ConversationChanged(
-                    ipc::ConversationChangedEvent {
-                        conversation: Some(c),
-                    },
-                )),
-            });
-        }
-        Ok(())
+    /// Message recall/revoke has been removed; the IPC entry point is kept so
+    /// older clients get a clear error instead of silently succeeding.
+    pub async fn revoke(self: &Arc<Self>, _msg_uuid: &str) -> anyhow::Result<()> {
+        anyhow::bail!("消息撤回功能已移除")
     }
 
     pub fn delete_messages(&self, conv_id: &str, uuids: &[String]) -> anyhow::Result<()> {
@@ -2801,7 +2832,7 @@ impl AppCore {
             {
                 let db = self.db.lock().unwrap();
                 db.delete_my_sender_key(&state.group_id)?;
-                db.delete_peer_sender_keys(&state.group_id)?;
+                db.delete_peer_sender_keys_before(&state.group_id, state.epoch)?;
             }
             if !state.members.iter().any(|m| m.user_id == me) {
                 let db = self.db.lock().unwrap();
@@ -2955,6 +2986,21 @@ impl AppCore {
                 if member_ids.iter().any(|u| u == &acc.user_id) {
                     anyhow::bail!("不能移除自己，请使用退群");
                 }
+                let targets: Vec<&GroupMemberEntry> = state
+                    .members
+                    .iter()
+                    .filter(|m| member_ids.contains(&m.user_id))
+                    .collect();
+                if targets.iter().any(|m| matches!(m.role, GroupRole::Owner)) {
+                    anyhow::bail!("不能移出群主");
+                }
+                if my_role == GroupRole::Admin
+                    && targets
+                        .iter()
+                        .any(|m| !matches!(m.role, GroupRole::Member))
+                {
+                    anyhow::bail!("管理员只能移出普通成员");
+                }
                 let members: Vec<GroupMemberEntry> = state
                     .members
                     .iter()
@@ -2968,42 +3014,109 @@ impl AppCore {
                 self.apply_group_side_effects(&new_state, Some(&state), None).await?;
             }
             "leave" => {
+                if my_role == GroupRole::Owner {
+                    anyhow::bail!("群主不能退出群聊，请使用解散群聊");
+                }
+                let snapshot = self.group_proto(&state)?;
                 let owner = state
                     .members
                     .iter()
                     .find(|m| m.role == GroupRole::Owner)
                     .map(|m| m.user_id.clone())
                     .unwrap_or_default();
+                self.db
+                    .lock()
+                    .unwrap()
+                    .mark_group_left(group_id)?;
                 if !owner.is_empty() && owner != acc.user_id {
                     let payload = ContentPayload {
                         leave_group: Some(group_id.to_string()),
                         nickname: Some(acc.nickname.clone()),
                         ..Default::default()
                     };
-                    let _ = self.send_direct_payload(&owner, &payload).await;
+                    if let Err(e) = self.send_direct_payload(&owner, &payload).await {
+                        warn!(peer = %owner, error = %e, "failed to send leave_group notice");
+                    }
                 }
                 self.remove_group_locally(group_id).await?;
+                return Ok(snapshot);
             }
             "dissolve" => {
                 if my_role != GroupRole::Owner {
                     anyhow::bail!("只有群主可以解散群聊");
                 }
-                for m in state.members.iter().filter(|m| m.user_id != acc.user_id) {
-                    let payload = ContentPayload {
-                        dissolve_group: Some(group_id.to_string()),
-                        nickname: Some(acc.nickname.clone()),
-                        ..Default::default()
-                    };
-                    let _ = self.send_direct_payload(&m.user_id, &payload).await;
+                let snapshot = self.group_proto(&state)?;
+                let Some(net) = self.net_handle().await else {
+                    anyhow::bail!("网络未连接，无法解散群聊");
+                };
+                let timestamp_ms = now_ms();
+                let canonical =
+                    shared_proto::signing::dissolve_group_payload(group_id, timestamp_ms);
+                let req = DissolveGroupReq {
+                    group_id: group_id.to_string(),
+                    timestamp_ms,
+                    sender_signature: acc.identity.sign(canonical.as_bytes()),
+                };
+                let resp = net
+                    .request(
+                        ServerEnvelope {
+                            seq_id: 0,
+                            payload: Some(server_envelope::Payload::DissolveGroupReq(req)),
+                        },
+                        Duration::from_secs(15),
+                    )
+                    .await?;
+                match resp.payload {
+                    Some(server_envelope::Payload::GroupDissolved(d))
+                        if d.group_id == group_id =>
+                    {
+                        self.remove_group_locally(group_id).await?;
+                        return Ok(snapshot);
+                    }
+                    _ => anyhow::bail!("服务器未确认解散群聊"),
                 }
-                self.remove_group_locally(group_id).await?;
             }
             other => anyhow::bail!("未知的群成员操作: {other}"),
         }
-        if op == "leave" || op == "dissolve" {
-            anyhow::bail!("群聊已退出");
-        }
         self.group_detail(group_id)
+    }
+
+    async fn handle_group_dissolved(&self, msg: &GroupDissolved) -> anyhow::Result<()> {
+        let state = {
+            self.db
+                .lock()
+                .unwrap()
+                .load_group_state(&msg.group_id)?
+        };
+        let Some(state) = state else { return Ok(()) };
+        let owner = state
+            .members
+            .iter()
+            .find(|m| {
+                m.user_id == msg.sender_id && matches!(m.role, GroupRole::Owner)
+            });
+        let Some(owner) = owner else {
+            warn!(
+                group = %msg.group_id,
+                sender = %msg.sender_id,
+                "ignored GroupDissolved from non-owner"
+            );
+            return Ok(());
+        };
+        let canonical =
+            shared_proto::signing::dissolve_group_payload(&msg.group_id, msg.dissolved_at_ms);
+        if verify_identity_signature(
+            &owner.ik_sign_pub,
+            canonical.as_bytes(),
+            &msg.sender_signature,
+        )
+        .is_err()
+        {
+            warn!(group = %msg.group_id, "ignored GroupDissolved with invalid signature");
+            return Ok(());
+        }
+        self.remove_group_locally(&msg.group_id).await?;
+        Ok(())
     }
 
     async fn member_sign_key(&self, user_id: &str) -> anyhow::Result<[u8; 32]> {
@@ -3054,6 +3167,9 @@ impl AppCore {
     }
 
     async fn handle_group_state_push(self: &Arc<Self>, sync: GroupStateSync) -> anyhow::Result<()> {
+        if self.db.lock().unwrap().is_group_left(&sync.group_id)? {
+            return Ok(());
+        }
         let local_epoch = self
             .db
             .lock()
@@ -3171,10 +3287,11 @@ impl AppCore {
             _ => return Ok(()),
         };
         for gid in ids {
-            let local = self.db.lock().unwrap().load_group_state(&gid)?;
-            let local_epoch = local.as_ref().map(|s| s.epoch).unwrap_or(0);
-            if local.is_none() || local_epoch == 0 {
-                let _ = self.fetch_and_apply_group_chain(&gid).await;
+            if self.db.lock().unwrap().is_group_left(&gid)? {
+                continue;
+            }
+            if let Err(e) = self.fetch_and_apply_group_chain(&gid).await {
+                warn!(group = %gid, error = %e, "group state sync failed");
             }
         }
         Ok(())
@@ -3194,12 +3311,7 @@ impl AppCore {
         if meta.len() == 0 {
             anyhow::bail!("不能发送空文件");
         }
-        let conv = self
-            .db
-            .lock()
-            .unwrap()
-            .get_conversation(&req.conv_id)?
-            .ok_or_else(|| anyhow::anyhow!("会话不存在"))?;
+        let conv = self.ensure_conversation_for_send(&req.conv_id)?;
         let file_name = path
             .file_name()
             .map(|s| s.to_string_lossy().to_string())
@@ -4241,12 +4353,63 @@ fn display_addr(addr: &str) -> String {
 }
 
 fn normalize_addr(addr: &str) -> String {
-    addr.trim()
+    let trimmed = addr
+        .trim()
         .trim_start_matches("wss://")
         .trim_start_matches("https://")
         .trim_start_matches("http://")
-        .trim_end_matches('/')
-        .to_string()
+        .trim_end_matches('/');
+    if trimmed.starts_with('[') {
+        return trimmed.to_string();
+    }
+    // Repair legacy "<ipv6>:<port>" values saved without brackets, e.g.
+    // "fe80::e4b5:882b:9b10:9eb6:8443" -> "[fe80::e4b5:882b:9b10:9eb6]:8443".
+    if trimmed.matches(':').count() > 1 {
+        if let Some((host, port)) = trimmed.rsplit_once(':') {
+            if port.parse::<u16>().is_ok()
+                && host.parse::<std::net::Ipv6Addr>().is_ok()
+            {
+                return format!("[{host}]:{port}");
+            }
+        }
+    }
+    trimmed.to_string()
+}
+
+fn split_server_addr(addr: &str) -> Option<(&str, u16)> {
+    if let Some(rest) = addr.strip_prefix('[') {
+        let (host, port) = rest.split_once("]:")?;
+        if host.is_empty() {
+            return None;
+        }
+        Some((host, port.parse().ok()?))
+    } else {
+        let (host, port) = addr.rsplit_once(':')?;
+        if host.is_empty() || host.contains(':') {
+            return None;
+        }
+        Some((host, port.parse().ok()?))
+    }
+}
+
+fn server_addr_problem(addr: &str) -> Option<String> {
+    let Some((host, port)) = split_server_addr(addr) else {
+        return Some("地址格式应为 host:port（IPv6 需写作 [地址]:端口）".into());
+    };
+    if port == 0 {
+        return Some("端口号无效".into());
+    }
+    if let Ok(v6) = host.parse::<std::net::Ipv6Addr>() {
+        if (v6.segments()[0] & 0xffc0) == 0xfe80 {
+            // Link-local IPv6 needs a scope/interface id, which is not stored
+            // with the address and cannot be guessed reliably.
+            return Some("不支持链路本地 IPv6 地址，请使用局域网 IPv4 地址".into());
+        }
+        if v6.is_unspecified() {
+            return Some("服务器地址无效".into());
+        }
+    }
+    None
 }
 
 fn now_ms() -> i64 {
@@ -4398,23 +4561,4 @@ fn verify_login_password(salt_hex: &str, expected_hash: &str, password: &str) ->
         .zip(expected_hash.bytes())
         .fold(0u8, |acc, (a, b)| acc | (a ^ b))
         == 0
-}
-
-#[cfg(test)]
-mod revoke_window_tests {
-    use super::{revoke_window_ms, ATTACHMENT_REVOKE_WINDOW_MS, REVOKE_WINDOW_MS};
-
-    #[test]
-    fn text_keeps_two_minutes() {
-        assert_eq!(revoke_window_ms("Text"), REVOKE_WINDOW_MS);
-        assert_eq!(revoke_window_ms("System"), REVOKE_WINDOW_MS);
-        assert_eq!(REVOKE_WINDOW_MS, 120_000);
-    }
-
-    #[test]
-    fn images_and_files_get_three_hours() {
-        assert_eq!(revoke_window_ms("Image"), ATTACHMENT_REVOKE_WINDOW_MS);
-        assert_eq!(revoke_window_ms("File"), ATTACHMENT_REVOKE_WINDOW_MS);
-        assert_eq!(ATTACHMENT_REVOKE_WINDOW_MS, 3 * 60 * 60 * 1000);
-    }
 }

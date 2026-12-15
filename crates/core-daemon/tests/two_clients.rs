@@ -311,104 +311,11 @@ async fn chunked_attachment_roundtrip_and_relay_blindness() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn revoke_file_purges_relay_blob_and_notifies_peer() {
+async fn message_revoke_is_disabled() {
     let tmp = tempfile::tempdir().unwrap();
-    let (relay, alice, bob) = setup_pair(tmp.path()).await;
+    let (_relay, alice, bob) = setup_pair(tmp.path()).await;
 
-    let src = tmp.path().join("revoke-me.bin");
-    let mut data = vec![0u8; 300_000];
-    rand::RngCore::fill_bytes(&mut rand::rngs::OsRng, &mut data);
-    std::fs::write(&src, &data).unwrap();
-
-    alice
-        .send_attachment(&ipc::SendAttachment {
-            conv_id: "direct:bob".into(),
-            path: src.to_string_lossy().into_owned(),
-            kind: "file".into(),
-            caption: String::new(),
-            thumb_path: String::new(),
-            width: 0,
-            height: 0,
-        })
-        .await
-        .expect("send attachment");
-
-    let started = Instant::now();
-    let mut target: Option<(String, String)> = None;
-    while started.elapsed() < Duration::from_secs(30) {
-        let (msgs, _) = alice.list_messages("direct:bob", 0, 50).unwrap();
-        if let Some(m) = msgs.iter().find(|m| m.attachment.is_some()) {
-            if let Some(a) = m.attachment.as_ref() {
-                if a.transfer_state == "Completed" && !a.blob_id.is_empty() {
-                    target = Some((m.msg_uuid.clone(), a.blob_id.clone()));
-                    break;
-                }
-            }
-        }
-        tokio::time::sleep(Duration::from_millis(200)).await;
-    }
-    let (msg_uuid, blob_id) = target.expect("upload did not complete");
-
-    let blob_dir = relay.data_dir.join("blobs");
-    assert!(
-        blob_dir.join(&blob_id).is_dir(),
-        "relay should hold the uploaded ciphertext"
-    );
-
-    // Bob must have fetched it before the revoke, otherwise the test proves nothing.
-    let started = Instant::now();
-    let mut bob_downloaded = false;
-    while started.elapsed() < Duration::from_secs(30) {
-        let (msgs, _) = bob.list_messages("direct:alice", 0, 50).unwrap();
-        if let Some(m) = msgs.iter().find(|m| m.msg_uuid == msg_uuid) {
-            if let Some(a) = m.attachment.as_ref() {
-                if a.transfer_state == "Completed" {
-                    bob_downloaded = true;
-                    break;
-                }
-            }
-        }
-        tokio::time::sleep(Duration::from_millis(200)).await;
-    }
-    assert!(bob_downloaded, "bob should have downloaded the file");
-
-    alice.revoke(&msg_uuid).await.expect("revoke");
-
-    let started = Instant::now();
-    let mut purged = false;
-    while started.elapsed() < Duration::from_secs(10) {
-        if !blob_dir.join(&blob_id).exists() {
-            purged = true;
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(150)).await;
-    }
-    assert!(
-        purged,
-        "revoking a file must delete its ciphertext from the relay"
-    );
-
-    let started = Instant::now();
-    let mut bob_revoked = false;
-    while started.elapsed() < Duration::from_secs(10) {
-        let (msgs, _) = bob.list_messages("direct:alice", 0, 50).unwrap();
-        if let Some(m) = msgs.iter().find(|m| m.msg_uuid == msg_uuid) {
-            if m.is_revoked {
-                bob_revoked = true;
-                break;
-            }
-        }
-        tokio::time::sleep(Duration::from_millis(150)).await;
-    }
-    assert!(bob_revoked, "peer must observe the revoke");
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn revoke_signal_is_queued_for_offline_peer() {
-    let tmp = tempfile::tempdir().unwrap();
-    let (relay, alice, bob) = setup_pair(tmp.path()).await;
-
-    let marker = "IT-REVOKE-OFFLINE 7b1d 离线撤回";
+    let marker = "IT-NO-REVOKE 9f2a 不撤回";
     alice
         .send_text(&send_text("direct:bob", marker))
         .await
@@ -417,60 +324,297 @@ async fn revoke_signal_is_queued_for_offline_peer() {
         .await
         .expect("bob receives message");
 
-    bob.logout().await;
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    let err = alice
+        .revoke(&msg.msg_uuid)
+        .await
+        .expect_err("revoke must be rejected");
+    assert!(err.to_string().contains("撤回"), "unexpected error: {err}");
 
-    alice.revoke(&msg.msg_uuid).await.expect("revoke");
+    // Both sides keep the original message intact.
+    let alice_seen = alice
+        .list_messages("direct:bob", 0, 50)
+        .unwrap()
+        .0
+        .into_iter()
+        .find(|m| m.msg_uuid == msg.msg_uuid)
+        .expect("alice still has message");
+    assert!(!alice_seen.is_revoked);
+    assert_eq!(alice_seen.text, marker);
+    let bob_seen = bob
+        .list_messages("direct:alice", 0, 50)
+        .unwrap()
+        .0
+        .into_iter()
+        .find(|m| m.msg_uuid == msg.msg_uuid)
+        .expect("bob still has message");
+    assert!(!bob_seen.is_revoked);
+    assert_eq!(bob_seen.text, marker);
+}
 
-    // The relay has to keep the RevokeSignal until bob reconnects.
-    let relay_db = relay_server::db::RelayDb::open(&relay.data_dir.join("relay.db")).unwrap();
+async fn wait_for_group(core: &Arc<AppCore>, group_id: &str, timeout: Duration) -> bool {
     let started = Instant::now();
-    let mut queued = false;
-    while started.elapsed() < Duration::from_secs(5) {
-        if relay_db
-            .fetch_revokes("bob")
-            .map(|rows| !rows.is_empty())
-            .unwrap_or(false)
+    while started.elapsed() < timeout {
+        if core
+            .list_groups()
+            .unwrap()
+            .iter()
+            .any(|g| g.group_id == group_id)
         {
-            queued = true;
+            return true;
+        }
+        tokio::time::sleep(Duration::from_millis(120)).await;
+    }
+    false
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn auto_discovers_lan_users_and_only_self_chosen_group_applies() {
+    let tmp = tempfile::tempdir().unwrap();
+    let relay = boot_relay(tmp.path()).await;
+    let alice = new_core(&tmp.path().join("alice"));
+    let bob = new_core(&tmp.path().join("bob"));
+    alice
+        .register_account("alice", "Alice", &relay.addr, &relay.fingerprint, "alice-pass")
+        .await
+        .expect("register alice");
+    bob.register_account("bob", "Bob", &relay.addr, &relay.fingerprint, "bob-pass")
+        .await
+        .expect("register bob");
+    wait_online(&alice, Duration::from_secs(10)).await;
+    wait_online(&bob, Duration::from_secs(10)).await;
+
+    // No manual add_contact: directory discovery populates contacts on both sides.
+    let alice_contacts = alice.list_contacts_refreshed().await.expect("alice contacts");
+    assert!(alice_contacts.iter().any(|c| c.user_id == "bob"), "bob auto-discovered by alice");
+    let bob_contacts = bob.list_contacts_refreshed().await.expect("bob contacts");
+    assert!(bob_contacts.iter().any(|c| c.user_id == "alice"), "alice auto-discovered by bob");
+
+    // Alice assigns herself to a group; Bob sees Alice's self-chosen group.
+    alice
+        .save_contact_groups(vec![ipc::ContactGroup {
+            group_id: "研发组".into(),
+            name: "研发组".into(),
+            member_ids: vec!["alice".into()],
+        }])
+        .await
+        .expect("alice sets own group");
+    let started = Instant::now();
+    let mut bob_sees_group = false;
+    while started.elapsed() < Duration::from_secs(8) {
+        let groups = bob.contact_groups();
+        if groups.groups.iter().any(|g| {
+            g.name == "研发组" && g.member_ids.iter().any(|m| m == "alice")
+        }) {
+            bob_sees_group = true;
             break;
         }
-        tokio::time::sleep(Duration::from_millis(100)).await;
+        tokio::time::sleep(Duration::from_millis(150)).await;
     }
-    assert!(queued, "relay should queue the revoke for an offline peer");
+    assert!(bob_sees_group, "bob should see alice's self-chosen group");
+
+    // Bob tries to move Alice into another group: the core must ignore it.
+    let _ = bob
+        .save_contact_groups(vec![ipc::ContactGroup {
+            group_id: "篡改组".into(),
+            name: "篡改组".into(),
+            member_ids: vec!["alice".into()],
+        }])
+        .await;
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    let alice_groups = alice.contact_groups();
+    assert!(
+        alice_groups
+            .groups
+            .iter()
+            .any(|g| g.name == "研发组" && g.member_ids.iter().any(|m| m == "alice")),
+        "alice's group must stay unchanged"
+    );
+    assert!(
+        alice_groups.groups.iter().all(|g| g.name != "篡改组"),
+        "others must not be able to change alice's group"
+    );
+
+    // Direct messaging works without any manual contact add beforehand.
+    let marker = "AUTO-DISCOVERY 1a2b 直接发送";
+    alice
+        .send_text(&send_text("direct:bob", marker))
+        .await
+        .expect("send without manual add_contact");
+    wait_for_text(&bob, "direct:alice", marker, Duration::from_secs(10))
+        .await
+        .expect("bob receives message from auto-discovered contact");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn offline_member_catches_up_group_epoch_and_receives_messages() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (_relay, alice, bob) = setup_pair(tmp.path()).await;
+
+    let group = alice
+        .create_group("离线同步群", &["bob".to_string()])
+        .await
+        .expect("create group");
+    let gid = group.group_id.clone();
+    let conv = format!("group:{gid}");
+    assert!(
+        wait_for_group(&bob, &gid, Duration::from_secs(8)).await,
+        "bob should learn the new group"
+    );
+
+    bob.logout().await;
+    tokio::time::sleep(Duration::from_millis(400)).await;
+
+    // Epoch advances while bob is offline.
+    let updated = alice
+        .update_group(&gid, None, Some("离线期间的新公告"), None)
+        .await
+        .expect("update group announcement");
+    assert_eq!(updated.epoch, 2);
+    tokio::time::sleep(Duration::from_millis(400)).await;
 
     bob.login("bob", "bob-pass").await.expect("bob relogin");
     wait_online(&bob, Duration::from_secs(10)).await;
 
     let started = Instant::now();
-    let mut revoked = false;
+    let mut synced = false;
     while started.elapsed() < Duration::from_secs(10) {
-        let (msgs, _) = bob.list_messages("direct:alice", 0, 200).unwrap();
-        if let Some(m) = msgs.iter().find(|m| m.msg_uuid == msg.msg_uuid) {
-            if m.is_revoked {
-                revoked = true;
+        if let Some(g) = bob
+            .list_groups()
+            .unwrap()
+            .into_iter()
+            .find(|g| g.group_id == gid)
+        {
+            if g.epoch == 2 && g.announcement == "离线期间的新公告" {
+                synced = true;
                 break;
             }
         }
         tokio::time::sleep(Duration::from_millis(150)).await;
     }
+    assert!(synced, "bob did not catch up to the newer group epoch");
+
+    let marker = "GROUP-OFFLINE-SYNC 离线同步后消息";
+    alice
+        .send_text(&send_text(&conv, marker))
+        .await
+        .expect("send group message after epoch change");
+    wait_for_text(&bob, &conv, marker, Duration::from_secs(10))
+        .await
+        .expect("bob must decrypt new-epoch group message after catching up");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn dissolved_group_is_removed_everywhere_and_stays_gone() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (_relay, alice, bob) = setup_pair(tmp.path()).await;
+
+    let group = alice
+        .create_group("待解散群", &["bob".to_string()])
+        .await
+        .expect("create group");
+    let gid = group.group_id.clone();
     assert!(
-        revoked,
-        "offline peer must learn about the revoke after reconnecting"
+        wait_for_group(&bob, &gid, Duration::from_secs(8)).await,
+        "bob should learn the new group"
+    );
+
+    let err = alice
+        .group_member_op(&gid, "leave", &[])
+        .await
+        .expect_err("owner leaving must be rejected");
+    assert!(err.to_string().contains("解散"), "unexpected error: {err}");
+
+    alice
+        .group_member_op(&gid, "dissolve", &[])
+        .await
+        .expect("dissolve group");
+    assert!(
+        alice.list_groups().unwrap().is_empty(),
+        "owner should no longer list the dissolved group"
     );
 
     let started = Instant::now();
-    let mut drained = false;
-    while started.elapsed() < Duration::from_secs(5) {
-        if relay_db
-            .fetch_revokes("bob")
-            .map(|rows| rows.is_empty())
-            .unwrap_or(false)
-        {
-            drained = true;
+    let mut bob_removed = false;
+    while started.elapsed() < Duration::from_secs(10) {
+        if bob.list_groups().unwrap().is_empty() {
+            bob_removed = true;
             break;
         }
-        tokio::time::sleep(Duration::from_millis(100)).await;
+        tokio::time::sleep(Duration::from_millis(150)).await;
     }
-    assert!(drained, "replayed revoke should be removed from the queue");
+    assert!(bob_removed, "member should learn about group dissolution");
+
+    bob.logout().await;
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    bob.login("bob", "bob-pass").await.expect("bob relogin");
+    wait_online(&bob, Duration::from_secs(10)).await;
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    assert!(
+        bob.list_groups().unwrap().is_empty(),
+        "dissolved group must not resurrect after reconnect"
+    );
+
+    alice.logout().await;
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    alice
+        .login("alice", "alice-pass")
+        .await
+        .expect("alice relogin");
+    wait_online(&alice, Duration::from_secs(10)).await;
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    assert!(
+        alice.list_groups().unwrap().is_empty(),
+        "dissolved group must not resurrect for the owner"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn removed_offline_member_receives_removal_notice_on_login() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (_relay, alice, bob) = setup_pair(tmp.path()).await;
+
+    let group = alice
+        .create_group("离线踢人群", &["bob".to_string()])
+        .await
+        .expect("create group");
+    let gid = group.group_id.clone();
+    assert!(
+        wait_for_group(&bob, &gid, Duration::from_secs(8)).await,
+        "bob should learn the new group"
+    );
+
+    bob.logout().await;
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    alice
+        .group_member_op(&gid, "remove", &["bob".to_string()])
+        .await
+        .expect("remove bob while offline");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+
+    bob.login("bob", "bob-pass").await.expect("bob relogin");
+    wait_online(&bob, Duration::from_secs(10)).await;
+
+    let started = Instant::now();
+    let mut removed = false;
+    while started.elapsed() < Duration::from_secs(10) {
+        if bob.list_groups().unwrap().is_empty() {
+            removed = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(150)).await;
+    }
+    assert!(
+        removed,
+        "offline removed member should learn about the removal after login"
+    );
+
+    bob.logout().await;
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    bob.login("bob", "bob-pass").await.expect("bob relogin");
+    wait_online(&bob, Duration::from_secs(10)).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(
+        bob.list_groups().unwrap().is_empty(),
+        "removal must persist across reconnects"
+    );
 }

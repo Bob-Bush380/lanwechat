@@ -468,7 +468,7 @@ MessageItemDelegate::Layout MessageItemDelegate::layoutFor(const Message& msg,
         l.showTime = true;
     }
     l.system = msg.msg_type == "system" || msg.msg_type == "System" ||
-               msg.sender_id == "system" || msg.is_revoked;
+               msg.sender_id == "system";
 
     int y = 6;
     if (l.showTime) y += 26;
@@ -608,9 +608,6 @@ MessageItemDelegate::Layout MessageItemDelegate::layoutFor(const Message& msg,
         l.retry = QRect(sideX + bubbleW - 16, bottom + 2, 15, 15);
         const QString st = QString::fromStdString(msg.send_status);
         if (st == "sending" || st == "failed") bottom += 17;
-    }
-    if (msg.is_revoked && msg.is_mine) {
-        l.reedit = QRect(sideX + bubbleW + 8, bubbleTop + 6, 60, 18);
     }
     l.height = bottom + 10;
     return l;
@@ -839,10 +836,7 @@ void MessageItemDelegate::paint(QPainter* p, const QStyleOptionViewItem& opt,
         QFont f = opt.font;
         f.setPixelSize(11);
         p->setFont(f);
-        QString text = QString::fromStdString(msg.text);
-        if (msg.is_revoked) {
-            text = msg.is_mine ? QStringLiteral("你撤回了一条消息") : QStringLiteral("对方撤回了一条消息");
-        }
+        const QString text = QString::fromStdString(msg.text);
         const QFontMetrics fm(f);
         const int tw = fm.horizontalAdvance(text) + 16;
         const QRect pill((opt.rect.width() - tw) / 2, 6 + (l.showTime ? 26 : 0), tw, 22);
@@ -851,12 +845,6 @@ void MessageItemDelegate::paint(QPainter* p, const QStyleOptionViewItem& opt,
         p->drawRoundedRect(pill, 4, 4);
         p->setPen(t.muted);
         p->drawText(pill, Qt::AlignCenter, text);
-        if (msg.is_revoked && msg.is_mine) {
-            const QString link = QStringLiteral("重新编辑");
-            p->setPen(t.accent);
-            p->drawText(QRect(pill.right() + 6, pill.top(), 60, 22), Qt::AlignLeft | Qt::AlignVCenter,
-                        link);
-        }
         p->restore();
         return;
     }
@@ -993,14 +981,6 @@ bool MessageItemDelegate::editorEvent(QEvent* event, QAbstractItemModel*, const 
     if (!l.retry.isNull() && l.retry.contains(pos)) {
         onAction(msg, MsgAction::Retry);
         return true;
-    }
-    if (msg.is_revoked && msg.is_mine) {
-        const int pillY = 6 + (l.showTime ? 26 : 0);
-        if (QRect(opt.rect.width() / 2 - 80, pillY, 200, 24).contains(pos)) {
-            onAction(msg, MsgAction::Reedit);
-            return true;
-        }
-        return false;
     }
     if (!l.attachment.isNull() && l.attachment.contains(pos)) {
         const QString st = QString::fromStdString(msg.attachment.transfer_state).toLower();

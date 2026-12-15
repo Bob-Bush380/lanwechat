@@ -1,7 +1,6 @@
 #include "overlays.hpp"
 #include "ui_common.hpp"
 #include "models.hpp"
-#include "third_party/qrcodegen/qrcodegen.hpp"
 
 #include <QApplication>
 #include <QAbstractButton>
@@ -574,9 +573,9 @@ protected:
             const QPointF pt = widgetToImage(e->position());
             if (editTool_ == EditTool::Text) {
                 bool ok = false;
-                const QString txt = QInputDialog::getText(
+                const QString txt = promptText(
                     this, QStringLiteral("添加文字"), QStringLiteral("输入标注文字："),
-                    QLineEdit::Normal, QString(), &ok);
+                    QString(), &ok);
                 if (ok && !txt.trimmed().isEmpty()) {
                     EditMark m;
                     m.tool = EditTool::Text;
@@ -3202,123 +3201,6 @@ void ScreenCapture::keyPressEvent(QKeyEvent* e) {
     } else if (e->key() == Qt::Key_Z && (e->modifiers() & Qt::ControlModifier)) {
         perform(Action::Undo);
     }
-}
-
-// ---------- SafetyDialog ----------
-
-static QPixmap makeQrPixmap(const QString& payload, int size) {
-    QPixmap pm(size, size);
-    pm.fill(Qt::white);
-    if (payload.isEmpty()) return pm;
-    try {
-        const qrcodegen::QrCode qr =
-            qrcodegen::QrCode::encodeText(payload.toUtf8().constData(),
-                                          qrcodegen::QrCode::Ecc::MEDIUM);
-        const int modules = qr.getSize();
-        const int quiet = 4;
-        const int total = modules + quiet * 2;
-        const int cell = qMax(1, size / total);
-        const int offset = (size - cell * total) / 2;
-        QPainter p(&pm);
-        p.setRenderHint(QPainter::Antialiasing, false);
-        p.setPen(Qt::NoPen);
-        p.setBrush(Qt::black);
-        for (int y = 0; y < modules; ++y) {
-            for (int x = 0; x < modules; ++x) {
-                if (qr.getModule(x, y))
-                    p.fillRect(QRect(offset + (x + quiet) * cell,
-                                     offset + (y + quiet) * cell, cell, cell),
-                               Qt::black);
-            }
-        }
-    } catch (...) {
-        // Payload too large for a QR symbol: leave the white placeholder.
-    }
-    return pm;
-}
-
-SafetyDialog::SafetyDialog(const ipc::SafetyInfo& info, QWidget* parent) : QDialog(parent) {
-    setWindowTitle(QStringLiteral("好友核验"));
-    setFixedSize(420, 700);
-    setStyleSheet(QStringLiteral("QDialog { background: palette(window); }"));
-    auto* root = new QVBoxLayout(this);
-    root->setContentsMargins(28, 24, 28, 20);
-    root->setSpacing(12);
-
-    auto* title = new QLabel(QStringLiteral("好友核验"), this);
-    title->setStyleSheet(QStringLiteral("font-size:20px; font-weight:600;"));
-    root->addWidget(title);
-    auto* sub = new QLabel(
-        QStringLiteral("与 %1 当面核对以下 60 位核验编号以确认身份一致。")
-            .arg(QString::fromStdString(info.peer_id)),
-        this);
-    sub->setObjectName(QStringLiteral("Sub"));
-    sub->setWordWrap(true);
-    root->addWidget(sub);
-
-    auto* qr = new QLabel(this);
-    qr->setPixmap(makeQrPixmap(QString::fromStdString(info.qr_payload), 148));
-    qr->setAlignment(Qt::AlignCenter);
-    qr->setStyleSheet(QStringLiteral(
-        "background:#FFFFFF; border:1px solid rgba(0,0,0,0.08); border-radius:10px; padding:8px;"));
-    qr->setFixedSize(166, 166);
-    root->addWidget(qr, 0, Qt::AlignHCenter);
-
-    auto* digits = new QLabel(this);
-    QString formatted;
-    const QString raw = QString::fromStdString(info.digits);
-    QString clean;
-    for (const QChar ch : raw) {
-        if (ch.isDigit()) clean += ch;
-    }
-    for (int i = 0; i < clean.size(); ++i) {
-        formatted += clean.at(i);
-        if ((i + 1) % 5 == 0 && i + 1 < clean.size()) {
-            if ((i + 1) % 20 == 0)
-                formatted += QLatin1Char('\n');
-            else
-                formatted += QStringLiteral("  ");
-        }
-    }
-    digits->setText(formatted);
-    digits->setAlignment(Qt::AlignCenter);
-    digits->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    digits->setStyleSheet(QStringLiteral(
-        "font-family: 'Cascadia Mono','Consolas',monospace; font-size:14px;"
-        "background: rgba(127,127,127,0.10); border-radius:8px; padding:14px;"));
-    root->addWidget(digits);
-
-    QString dh;
-    const QJsonDocument doc = QJsonDocument::fromJson(QByteArray::fromStdString(info.qr_payload));
-    if (doc.isObject()) dh = doc.object().value(QStringLiteral("dh")).toString();
-    if (!dh.isEmpty()) {
-        auto* fpTitle = new QLabel(QStringLiteral("设备识别码"), this);
-        fpTitle->setObjectName(QStringLiteral("SectionTitle"));
-        root->addWidget(fpTitle);
-        QString pretty;
-        for (int i = 0; i < dh.size(); i += 4) {
-            if (i > 0) pretty += (i % 32 == 0) ? QLatin1Char('\n') : QLatin1Char(' ');
-            pretty += dh.mid(i, 4);
-        }
-        auto* fp = new QLabel(pretty, this);
-        fp->setWordWrap(true);
-        fp->setTextInteractionFlags(Qt::TextSelectableByMouse);
-        fp->setStyleSheet(
-            QStringLiteral("font-family:'Cascadia Mono','Consolas',monospace; font-size:10px;"));
-        fp->setObjectName(QStringLiteral("Sub"));
-        root->addWidget(fp);
-    }
-    root->addStretch(1);
-
-    verified_ = new QCheckBox(QStringLiteral("我已核对，标记为已验证"), this);
-    verified_->setChecked(info.verified);
-    root->addWidget(verified_);
-    connect(verified_, &QCheckBox::toggled, this, &SafetyDialog::verifiedChanged);
-
-    auto* closeBtn = new QPushButton(QStringLiteral("关闭"), this);
-    closeBtn->setObjectName(QStringLiteral("Ghost"));
-    connect(closeBtn, &QPushButton::clicked, this, &QDialog::accept);
-    root->addWidget(closeBtn, 0, Qt::AlignRight);
 }
 
 // ---------- GroupCreateDialog ----------

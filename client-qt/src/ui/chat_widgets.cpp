@@ -1414,7 +1414,6 @@ void ChatPanel::setReplyTarget(const ipc::Message& msg) {
     input_->setReply(QString::fromStdString(msg.msg_uuid), name, preview);
 }
 
-void ChatPanel::setReeditText(const QString& text) { input_->setText(text); }
 
 void ChatPanel::setDraft(const QString& text) { input_->setDraft(text); }
 

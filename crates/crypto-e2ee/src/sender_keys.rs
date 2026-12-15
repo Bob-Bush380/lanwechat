@@ -167,6 +167,14 @@ pub struct SenderKeyState {
     pub chain_key: [u8; 32],
     pub signing_secret: [u8; 32],
     pub signing_pub: [u8; 32],
+    /// Initial chain state for this epoch so a receiver that missed the
+    /// distribution can be re-sent the epoch root and still decrypt earlier
+    /// (stashed/replayed) messages. `[0; 32]` means legacy state: fall back to
+    /// the current chain key.
+    #[serde(default)]
+    initial_chain_key: [u8; 32],
+    #[serde(default)]
+    initial_iteration: u32,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -251,6 +259,8 @@ impl SenderKeyState {
             chain_key,
             signing_secret: sk.to_bytes(),
             signing_pub,
+            initial_chain_key: chain_key,
+            initial_iteration: 0,
         }
     }
 
@@ -261,6 +271,29 @@ impl SenderKeyState {
             chain_id: self.chain_id,
             iteration: self.iteration,
             chain_key: self.chain_key,
+            signing_pub: self.signing_pub,
+        }
+    }
+
+    /// Distribution rooted at the very start of this epoch's Sender Key chain.
+    /// Used when a peer requests the key again: sending the current (advanced)
+    /// chain key would make earlier in-flight messages undecryptable.
+    pub fn initial_distribution_message(&self) -> SenderKeyDistributionMessage {
+        let has_initial = self.initial_chain_key != [0u8; 32];
+        SenderKeyDistributionMessage {
+            group_id: self.group_id.clone(),
+            epoch: self.epoch,
+            chain_id: self.chain_id,
+            iteration: if has_initial {
+                self.initial_iteration
+            } else {
+                self.iteration
+            },
+            chain_key: if has_initial {
+                self.initial_chain_key
+            } else {
+                self.chain_key
+            },
             signing_pub: self.signing_pub,
         }
     }
@@ -452,5 +485,21 @@ mod tests {
         let secret_msg = alice_epoch2.encrypt(b"post-kick secret").unwrap();
         assert_eq!(bob_rec2.decrypt(&secret_msg).unwrap(), b"post-kick secret");
         assert!(eve_rec1.decrypt(&secret_msg).is_err());
+    }
+
+    #[test]
+    fn initial_distribution_resend_can_decrypt_earlier_messages() {
+        let mut alice = SenderKeyState::generate("g1".into(), 1);
+        let msg0 = alice.encrypt(b"first").unwrap();
+        let _msg1 = alice.encrypt(b"second").unwrap();
+        assert_eq!(alice.iteration, 2);
+
+        // Sender advanced; a late-joining peer requests the key and must still
+        // be able to decrypt the stashed first message from the epoch root.
+        let initial = alice.initial_distribution_message();
+        assert_eq!(initial.iteration, 0);
+        let mut late = SenderKeyRecord::from_distribution("alice".into(), initial);
+        assert_eq!(late.decrypt(&msg0).unwrap(), b"first");
+        assert_eq!(late.decrypt(&_msg1).unwrap(), b"second");
     }
 }
