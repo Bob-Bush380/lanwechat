@@ -76,7 +76,7 @@ public:
 
     struct EditMark {
         EditTool tool = EditTool::Pen;
-        QColor color = QColor("#FA5151");
+        QColor color = QColor("#D70015");
         double stroke = 4.0;
         QVector<QPointF> pts;
         QString text;
@@ -463,9 +463,9 @@ protected:
 
     void paintEvent(QPaintEvent*) override {
         QPainter p(this);
-        p.fillRect(rect(), darkTheme_ ? QColor("#0E0E10") : QColor("#F0F1F4"));
+        p.fillRect(rect(), darkTheme_ ? QColor("#000000") : QColor("#F5F5F7"));
         if (image_.isNull()) {
-            p.setPen(darkTheme_ ? QColor("#8E8E93") : QColor("#7F7F87"));
+            p.setPen(darkTheme_ ? QColor("#7A7A7A") : QColor("#7A7A7A"));
             QFont f = p.font();
             f.setPixelSize(13);
             p.setFont(f);
@@ -686,7 +686,7 @@ private:
     bool drawing_ = false;
     bool bakedDirty_ = false;
     EditTool editTool_ = EditTool::Pen;
-    QColor editColor_ = QColor("#FA5151");
+    QColor editColor_ = QColor("#D70015");
     QVector<EditMark> marks_;
     QVector<OcrToken> ocrTokens_;
     bool ocrSelectMode_ = false;
@@ -830,7 +830,7 @@ void ImageViewer::initUi(const QString& title, QWidget* parent) {
     addTool(QStringLiteral("文字"), QStringLiteral("点击图片添加文字"), ImageCanvas::EditTool::Text);
 
     el->addSpacing(8);
-    const QList<QColor> palette = {QColor("#FA5151"), QColor("#07C160"), QColor("#10AEFF"),
+    const QList<QColor> palette = {QColor("#D70015"), QColor("#0066CC"), QColor("#2997FF"),
                                    QColor("#FFBE00"), QColor("#FFFFFF")};
     for (const auto& c : palette) {
         auto* cb = new QToolButton(editBar_);
@@ -1061,14 +1061,14 @@ void ImageViewer::updateWindowChromeState() {
         outerLayout_->setContentsMargins(max ? 0 : 10, max ? 0 : 10, max ? 0 : 10, max ? 0 : 10);
     }
     if (frame_) {
-        const QString bg = dark ? QStringLiteral("#111113") : QStringLiteral("#FFFFFF");
-        const QString border = dark ? QStringLiteral("#2C2C30") : QStringLiteral("#DCDCE0");
+        const QString bg = dark ? QStringLiteral("#000000") : QStringLiteral("#FFFFFF");
+        const QString border = dark ? QStringLiteral("#3A3A3C") : QStringLiteral("#D2D2D7");
         frame_->setStyleSheet(max
             ? QStringLiteral("#ViewerFrame { background:%1; border:none; border-radius:0px; }").arg(bg)
-            : QStringLiteral("#ViewerFrame { background:%1; border:1px solid %2; border-radius:14px; }")
+            : QStringLiteral("#ViewerFrame { background:%1; border:1px solid %2; border-radius:18px; }")
                   .arg(bg, border));
     }
-    const QColor iconCol = dark ? QColor("#D1D1D6") : QColor("#3A3A42");
+    const QColor iconCol = dark ? QColor("#CCCCCC") : QColor("#1D1D1F");
     if (maxBtn_) {
         maxBtn_->setIcon(makeIcon(max ? Icon::Restore : Icon::Maximize, iconCol, 13));
     }
@@ -1079,36 +1079,36 @@ void ImageViewer::applyTheme() {
     updateWindowChromeState();
     if (canvas_) canvas_->setDarkTheme(dark);
 
-    const QString titleBarBg = dark ? QStringLiteral("#151518") : QStringLiteral("#F8F8FA");
-    const QString divCol = dark ? QStringLiteral("#26262A") : QStringLiteral("#EAEAEF");
+    const QString titleBarBg = dark ? QStringLiteral("#1D1D1F") : QStringLiteral("#FAFAFC");
+    const QString divCol = dark ? QStringLiteral("#252527") : QStringLiteral("#E0E0E0");
     if (titleBar_) {
         titleBar_->setStyleSheet(QStringLiteral(
             "#ViewerTitleBar { background:%1; border-bottom:1px solid %2; "
-            "border-top-left-radius:13px; border-top-right-radius:13px; }")
+            "border-top-left-radius:17px; border-top-right-radius:17px; }")
                                      .arg(titleBarBg, divCol));
     }
     if (titleLabel_) {
         titleLabel_->setStyleSheet(
             QStringLiteral("color:%1; font-size:13px; font-weight:600; background:transparent;")
-                .arg(dark ? QStringLiteral("#F2F2F7") : QStringLiteral("#1A1A1E")));
+                .arg(dark ? QStringLiteral("#F5F5F7") : QStringLiteral("#1D1D1F")));
     }
     if (counterLabel_) {
         counterLabel_->setStyleSheet(
             QStringLiteral("color:%1; font-size:11px; padding-left:4px; background:transparent;")
-                .arg(dark ? QStringLiteral("#8E8E93") : QStringLiteral("#7F7F87")));
+                .arg(dark ? QStringLiteral("#7A7A7A") : QStringLiteral("#7A7A7A")));
     }
 
-    const QString btnFg = dark ? QStringLiteral("#D1D1D6") : QStringLiteral("#2C2C32");
-    const QString btnHover = dark ? QStringLiteral("#2A2A2E") : QStringLiteral("#EAEAEF");
-    const QString btnHoverFg = dark ? QStringLiteral("#FFFFFF") : QStringLiteral("#111114");
-    const QString btnPress = dark ? QStringLiteral("#3A3A3E") : QStringLiteral("#DFDFE6");
+    const QString btnFg = dark ? QStringLiteral("#CCCCCC") : QStringLiteral("#1D1D1F");
+    const QString btnHover = dark ? QStringLiteral("#2A2A2C") : QStringLiteral("#E0E0E0");
+    const QString btnHoverFg = dark ? QStringLiteral("#FFFFFF") : QStringLiteral("#1D1D1F");
+    const QString btnPress = dark ? QStringLiteral("#3A3A3C") : QStringLiteral("#E0E0E0");
     for (auto* b : topBarBtns_) {
         if (!b) continue;
         const bool textMode = b->property("textMode").toBool();
         b->setStyleSheet(QStringLiteral(
             "QToolButton { color:%1; background:transparent; border:0; border-radius:7px; padding:0 8px; font-size:%2px; font-weight:%3; }"
             "QToolButton:hover { background:%4; color:%5; }"
-            "QToolButton:checked { background:#07C160; color:#FFFFFF; }"
+            "QToolButton:checked { background:#0066CC; color:#FFFFFF; }"
             "QToolButton:pressed { background:%6; }")
                              .arg(btnFg)
                              .arg(textMode ? 12 : 14)
@@ -1116,7 +1116,7 @@ void ImageViewer::applyTheme() {
                              .arg(btnHover, btnHoverFg, btnPress));
     }
 
-    const QColor winIconCol = dark ? QColor("#D1D1D6") : QColor("#3A3A42");
+    const QColor winIconCol = dark ? QColor("#CCCCCC") : QColor("#1D1D1F");
     if (maxBtn_) {
         maxBtn_->setStyleSheet(
             QStringLiteral("QToolButton { border:0; border-radius:7px; background:transparent; }"
@@ -1128,25 +1128,25 @@ void ImageViewer::applyTheme() {
         closeBtn_->setIcon(makeIcon(Icon::Close, winIconCol, 13));
         closeBtn_->setStyleSheet(QStringLiteral(
             "QToolButton { border:0; border-radius:7px; background:transparent; }"
-            "QToolButton:hover { background:#FA5151; }"));
+            "QToolButton:hover { background:#D70015; }"));
     }
 
     if (editBar_) {
         editBar_->setStyleSheet(QStringLiteral(
             "#ViewerEditBar { background:%1; border-bottom:1px solid %2; }")
-                                    .arg(dark ? QStringLiteral("#18181B") : QStringLiteral("#F4F4F7"),
-                                         dark ? QStringLiteral("#2C2C30") : QStringLiteral("#E5E5EA")));
+                                    .arg(dark ? QStringLiteral("#1D1D1F") : QStringLiteral("#F5F5F7"),
+                                         dark ? QStringLiteral("#3A3A3C") : QStringLiteral("#E0E0E0")));
     }
     for (auto* b : toolBtns_) {
         if (!b) continue;
         b->setStyleSheet(QStringLiteral(
-            "QToolButton { color:%1; border:1px solid transparent; border-radius:6px; padding:0 10px; font-size:12px; background:transparent; }"
+            "QToolButton { color:%1; border:1px solid transparent; border-radius:11px; padding:0 10px; font-size:12px; background:transparent; }"
             "QToolButton:hover { background:%2; color:%3; }"
-            "QToolButton:checked { background:#07C160; color:#FFFFFF; }")
+            "QToolButton:checked { background:#0066CC; color:#FFFFFF; }")
                              .arg(btnFg, btnHover, btnHoverFg));
     }
-    const QString swatchRing = dark ? QStringLiteral("#3A3A3E") : QStringLiteral("#CFCFD6");
-    const QString swatchActive = dark ? QStringLiteral("#FFFFFF") : QStringLiteral("#111114");
+    const QString swatchRing = dark ? QStringLiteral("#3A3A3C") : QStringLiteral("#D2D2D7");
+    const QString swatchActive = dark ? QStringLiteral("#FFFFFF") : QStringLiteral("#1D1D1F");
     for (auto* cb : colorBtns_) {
         if (!cb) continue;
         const QString col = cb->property("swatchColor").toString();
@@ -1156,84 +1156,84 @@ void ImageViewer::applyTheme() {
                               .arg(col, swatchRing, swatchActive));
     }
     const QString actCss = dark
-        ? QStringLiteral("QToolButton { color:#D1D1D6; background:#26262A; border:0; border-radius:6px; padding:0 12px; font-size:12px; }"
-                         "QToolButton:hover { background:#323238; color:#FFFFFF; }")
-        : QStringLiteral("QToolButton { color:#2C2C32; background:#FFFFFF; border:1px solid #DCDCE2; border-radius:6px; padding:0 12px; font-size:12px; }"
-                         "QToolButton:hover { background:#EFEFF4; color:#111114; }");
+        ? QStringLiteral("QToolButton { color:#CCCCCC; background:#252527; border:0; border-radius:11px; padding:0 12px; font-size:12px; }"
+                         "QToolButton:hover { background:#272729; color:#FFFFFF; }")
+        : QStringLiteral("QToolButton { color:#1D1D1F; background:#FFFFFF; border:1px solid #D2D2D7; border-radius:11px; padding:0 12px; font-size:12px; }"
+                         "QToolButton:hover { background:#F5F5F7; color:#1D1D1F; }");
     for (auto* b : editActionBtns_) {
         if (b) b->setStyleSheet(actCss);
     }
     if (editDoneBtn_) {
         editDoneBtn_->setStyleSheet(QStringLiteral(
-            "QToolButton { color:#FFFFFF; background:#07C160; border:0; border-radius:6px; padding:0 14px; font-size:12px; font-weight:600; }"
-            "QToolButton:hover { background:#06AD56; }"));
+            "QToolButton { color:#FFFFFF; background:#0066CC; border:0; border-radius:11px; padding:0 14px; font-size:12px; font-weight:600; }"
+            "QToolButton:hover { background:#0071E3; }"));
     }
 
     if (ocrPanel_) {
         ocrPanel_->setStyleSheet(QStringLiteral(
             "#ViewerOcrPanel { background:%1; border-left:1px solid %2; }")
-                                     .arg(dark ? QStringLiteral("#18181B") : QStringLiteral("#FFFFFF"),
-                                          dark ? QStringLiteral("#2C2C30") : QStringLiteral("#E5E5EA")));
+                                     .arg(dark ? QStringLiteral("#1D1D1F") : QStringLiteral("#FFFFFF"),
+                                          dark ? QStringLiteral("#3A3A3C") : QStringLiteral("#E0E0E0")));
     }
     if (ocrTitleLabel_) {
         ocrTitleLabel_->setStyleSheet(
             QStringLiteral("color:%1; font-size:14px; font-weight:600; background:transparent;")
-                .arg(dark ? QStringLiteral("#F2F2F7") : QStringLiteral("#1A1A1E")));
+                .arg(dark ? QStringLiteral("#F5F5F7") : QStringLiteral("#1D1D1F")));
     }
     if (ocrStatusLabel_) {
         ocrStatusLabel_->setStyleSheet(
             QStringLiteral("color:%1; font-size:11px; background:transparent;")
-                .arg(dark ? QStringLiteral("#8E8E93") : QStringLiteral("#7F7F87")));
+                .arg(dark ? QStringLiteral("#7A7A7A") : QStringLiteral("#7A7A7A")));
     }
     if (ocrCloseBtn_) {
-        ocrCloseBtn_->setIcon(makeIcon(Icon::Close, dark ? QColor("#A0A0A6") : QColor("#6E6E76"), 11));
+        ocrCloseBtn_->setIcon(makeIcon(Icon::Close, dark ? QColor("#7A7A7A") : QColor("#7A7A7A"), 11));
         ocrCloseBtn_->setStyleSheet(QStringLiteral(
-            "QToolButton { border:0; border-radius:6px; background:transparent; }"
+            "QToolButton { border:0; border-radius:11px; background:transparent; }"
             "QToolButton:hover { background:%1; }")
                                         .arg(btnHover));
     }
     if (ocrEdit_) {
         ocrEdit_->setStyleSheet(dark
-            ? QStringLiteral("QPlainTextEdit { background:#111113; color:#F2F2F7; border:1px solid #2C2C30; "
-                             "border-radius:8px; padding:10px; font-size:13px; selection-background-color:#07C160; }")
-            : QStringLiteral("QPlainTextEdit { background:#F7F7FA; color:#1A1A1E; border:1px solid #E2E2E8; "
-                             "border-radius:8px; padding:10px; font-size:13px; selection-background-color:#07C160; selection-color:#FFFFFF; }"));
+            ? QStringLiteral("QPlainTextEdit { background:#000000; color:#F5F5F7; border:1px solid #3A3A3C; "
+                             "border-radius:11px; padding:10px; font-size:13px; selection-background-color:#0066CC; }")
+            : QStringLiteral("QPlainTextEdit { background:#FAFAFC; color:#1D1D1F; border:1px solid #E0E0E0; "
+                             "border-radius:11px; padding:10px; font-size:13px; selection-background-color:#0066CC; selection-color:#FFFFFF; }"));
     }
     const QString secBtnCss = dark
-        ? QStringLiteral("QPushButton { background:#26262A; color:#E5E5EA; border:1px solid #35353A; "
-                         "border-radius:6px; padding:0 12px; font-size:12px; }"
-                         "QPushButton:hover { background:#323238; }"
-                         "QPushButton:disabled { color:#6E6E73; border-color:#2A2A2E; }")
-        : QStringLiteral("QPushButton { background:#FFFFFF; color:#222226; border:1px solid #DCDCE2; "
-                         "border-radius:6px; padding:0 12px; font-size:12px; }"
-                         "QPushButton:hover { background:#F2F2F6; }"
-                         "QPushButton:disabled { color:#AEAEB4; border-color:#EBEBF0; }");
+        ? QStringLiteral("QPushButton { background:#252527; color:#E0E0E0; border:1px solid #3A3A3C; "
+                         "border-radius:11px; padding:0 12px; font-size:12px; }"
+                         "QPushButton:hover { background:#272729; }"
+                         "QPushButton:disabled { color:#7A7A7A; border-color:#2A2A2C; }")
+        : QStringLiteral("QPushButton { background:#FFFFFF; color:#1D1D1F; border:1px solid #D2D2D7; "
+                         "border-radius:11px; padding:0 12px; font-size:12px; }"
+                         "QPushButton:hover { background:#F5F5F7; }"
+                         "QPushButton:disabled { color:#7A7A7A; border-color:#E0E0E0; }");
     if (ocrRetryBtn_) ocrRetryBtn_->setStyleSheet(secBtnCss);
     if (ocrCopySelBtn_) ocrCopySelBtn_->setStyleSheet(secBtnCss);
     if (ocrCopyBtn_) {
         ocrCopyBtn_->setStyleSheet(dark
-            ? QStringLiteral("QPushButton { background:#07C160; color:#FFFFFF; border:0; border-radius:6px; "
+            ? QStringLiteral("QPushButton { background:#0066CC; color:#FFFFFF; border:0; border-radius:11px; "
                              "padding:0 14px; font-size:12px; font-weight:600; }"
-                             "QPushButton:hover { background:#06AD56; }"
-                             "QPushButton:disabled { background:#27533B; color:#8E8E93; }")
-            : QStringLiteral("QPushButton { background:#07C160; color:#FFFFFF; border:0; border-radius:6px; "
+                             "QPushButton:hover { background:#0071E3; }"
+                             "QPushButton:disabled { background:#1B3A5C; color:#7A7A7A; }")
+            : QStringLiteral("QPushButton { background:#0066CC; color:#FFFFFF; border:0; border-radius:11px; "
                              "padding:0 14px; font-size:12px; font-weight:600; }"
-                             "QPushButton:hover { background:#06AD56; }"
-                             "QPushButton:disabled { background:#A5DFBF; color:#FFFFFF; }"));
+                             "QPushButton:hover { background:#0071E3; }"
+                             "QPushButton:disabled { background:#A8C7E8; color:#FFFFFF; }"));
     }
 
     if (hintLabel_) {
         hintLabel_->setStyleSheet(dark
-            ? QStringLiteral("#ViewerHintBar { color:#7C7C80; font-size:11px; background:transparent; }")
-            : QStringLiteral("#ViewerHintBar { color:#7A7A82; font-size:11px; background:#F8F8FA; "
-                             "border-top:1px solid #EAEAEF; border-bottom-left-radius:13px; border-bottom-right-radius:13px; }"));
+            ? QStringLiteral("#ViewerHintBar { color:#7A7A7A; font-size:11px; background:transparent; }")
+            : QStringLiteral("#ViewerHintBar { color:#7A7A7A; font-size:11px; background:#FAFAFC; "
+                             "border-top:1px solid #E0E0E0; border-bottom-left-radius:17px; border-bottom-right-radius:17px; }"));
     }
 
     const QString navCss = dark
         ? QStringLiteral("QToolButton { color:#FFFFFF; background:rgba(28,28,30,0.72); border:1px solid "
                          "rgba(255,255,255,0.12); border-radius:20px; font-size:22px; }"
                          "QToolButton:hover { background:rgba(58,58,60,0.92); }")
-        : QStringLiteral("QToolButton { color:#222226; background:rgba(255,255,255,0.90); border:1px solid "
+        : QStringLiteral("QToolButton { color:#1D1D1F; background:rgba(255,255,255,0.90); border:1px solid "
                          "rgba(0,0,0,0.10); border-radius:20px; font-size:22px; }"
                          "QToolButton:hover { background:#FFFFFF; }");
     if (prevBtn_) prevBtn_->setStyleSheet(navCss);
@@ -1825,17 +1825,17 @@ void ImageViewer::showContextMenu(const QPoint& globalPos) {
     const bool dark = ThemeManager::instance().theme().dark;
     menu.setStyleSheet(dark
         ? QStringLiteral(
-              "QMenu { background:#252528; color:#F2F2F7; border:1px solid #3A3A3E; border-radius:8px; padding:6px; min-width:176px; }"
-              "QMenu::item { color:#F2F2F7; padding:8px 18px; border-radius:6px; font-size:13px; background:transparent; }"
-              "QMenu::item:selected { background:#07C160; color:#FFFFFF; }"
-              "QMenu::item:disabled { color:#6E6E73; background:transparent; }"
-              "QMenu::separator { height:1px; background:#38383D; margin:5px 8px; }")
+              "QMenu { background:#252527; color:#F5F5F7; border:1px solid #3A3A3C; border-radius:11px; padding:6px; min-width:176px; }"
+              "QMenu::item { color:#F5F5F7; padding:8px 18px; border-radius:11px; font-size:13px; background:transparent; }"
+              "QMenu::item:selected { background:#0066CC; color:#FFFFFF; }"
+              "QMenu::item:disabled { color:#7A7A7A; background:transparent; }"
+              "QMenu::separator { height:1px; background:#3A3A3C; margin:5px 8px; }")
         : QStringLiteral(
-              "QMenu { background:#FFFFFF; color:#191919; border:1px solid #DCDCE0; border-radius:8px; padding:6px; min-width:176px; }"
-              "QMenu::item { color:#191919; padding:8px 18px; border-radius:6px; font-size:13px; background:transparent; }"
-              "QMenu::item:selected { background:#07C160; color:#FFFFFF; }"
-              "QMenu::item:disabled { color:#A0A0A8; background:transparent; }"
-              "QMenu::separator { height:1px; background:#ECECF0; margin:5px 8px; }"));
+              "QMenu { background:#FFFFFF; color:#1D1D1F; border:1px solid #D2D2D7; border-radius:11px; padding:6px; min-width:176px; }"
+              "QMenu::item { color:#1D1D1F; padding:8px 18px; border-radius:11px; font-size:13px; background:transparent; }"
+              "QMenu::item:selected { background:#0066CC; color:#FFFFFF; }"
+              "QMenu::item:disabled { color:#7A7A7A; background:transparent; }"
+              "QMenu::separator { height:1px; background:#E0E0E0; margin:5px 8px; }"));
 
     QAction* actCopySel = nullptr;
     if (canvas_ && canvas_->hasOcrSelection()) {
@@ -2049,8 +2049,8 @@ protected:
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing, true);
         p.setPen(Qt::NoPen);
-        const QColor offCol = darkTheme_ ? QColor("#4A4A4F") : QColor("#D1D1D6");
-        p.setBrush(isChecked() ? QColor("#07C160") : offCol);
+        const QColor offCol = darkTheme_ ? QColor("#4A4A4D") : QColor("#CCCCCC");
+        p.setBrush(isChecked() ? QColor("#0066CC") : offCol);
         p.drawRoundedRect(QRectF(0, 0, width(), height()), height() / 2.0, height() / 2.0);
         const qreal d = height() - 6.0;
         const qreal x = isChecked() ? (width() - d - 3.0) : 3.0;
@@ -2081,33 +2081,33 @@ public:
         darkTheme_ = dark;
         setStyleSheet(dark
             ? QStringLiteral(
-                  "QComboBox { combobox-popup: 0; background:#2D2D32; color:#F2F2F7; border:1px solid #3C3C42; "
-                  "border-radius:6px; padding:4px 32px 4px 10px; font-size:13px; }"
-                  "QComboBox:hover { border-color:#505058; }"
-                  "QComboBox:focus { border-color:#07C160; }"
+                  "QComboBox { combobox-popup: 0; background:#272729; color:#F5F5F7; border:1px solid #3A3A3C; "
+                  "border-radius:11px; padding:4px 32px 4px 10px; font-size:13px; }"
+                  "QComboBox:hover { border-color:#5C5C5E; }"
+                  "QComboBox:focus { border-color:#0066CC; }"
                   "QComboBox::drop-down { border:none; width:26px; background:transparent; }"
                   "QComboBox::down-arrow { image:none; width:0px; height:0px; }"
-                  "QComboBox QAbstractItemView { background:#262629; color:#F2F2F7; border:1px solid #3E3E44; "
-                  "border-radius:8px; padding:4px; selection-background-color:#38383E; selection-color:#FFFFFF; outline:none; }"
-                  "QComboBox QAbstractItemView::item { color:#F2F2F7; padding:7px 10px; border-radius:5px; min-height:22px; }"
-                  "QComboBox QAbstractItemView::item:hover { background:#35353B; }"
-                  "QComboBox QAbstractItemView::item:selected { background:#07C160; color:#FFFFFF; }"
+                  "QComboBox QAbstractItemView { background:#252527; color:#F5F5F7; border:1px solid #3A3A3C; "
+                  "border-radius:11px; padding:4px; selection-background-color:#3A3A3C; selection-color:#FFFFFF; outline:none; }"
+                  "QComboBox QAbstractItemView::item { color:#F5F5F7; padding:7px 10px; border-radius:5px; min-height:22px; }"
+                  "QComboBox QAbstractItemView::item:hover { background:#3A3A3C; }"
+                  "QComboBox QAbstractItemView::item:selected { background:#0066CC; color:#FFFFFF; }"
                   "QComboBox QAbstractItemView QScrollBar:vertical { background:transparent; width:6px; margin:4px 1px; }"
-                  "QComboBox QAbstractItemView QScrollBar::handle:vertical { background:#4E4E56; border-radius:3px; min-height:24px; }"
+                  "QComboBox QAbstractItemView QScrollBar::handle:vertical { background:#5C5C5E; border-radius:3px; min-height:24px; }"
                   "QComboBox QAbstractItemView QScrollBar::add-line:vertical, "
                   "QComboBox QAbstractItemView QScrollBar::sub-line:vertical { height:0; }")
             : QStringLiteral(
-                  "QComboBox { combobox-popup: 0; background:#F7F7FA; color:#1A1A1E; border:1px solid #DCDCE2; "
-                  "border-radius:6px; padding:4px 32px 4px 10px; font-size:13px; }"
-                  "QComboBox:hover { border-color:#C2C2CC; }"
-                  "QComboBox:focus { border-color:#07C160; }"
+                  "QComboBox { combobox-popup: 0; background:#FAFAFC; color:#1D1D1F; border:1px solid #D2D2D7; "
+                  "border-radius:11px; padding:4px 32px 4px 10px; font-size:13px; }"
+                  "QComboBox:hover { border-color:#D2D2D7; }"
+                  "QComboBox:focus { border-color:#0066CC; }"
                   "QComboBox::drop-down { border:none; width:26px; background:transparent; }"
                   "QComboBox::down-arrow { image:none; width:0px; height:0px; }"
-                  "QComboBox QAbstractItemView { background:#FFFFFF; color:#1A1A1E; border:1px solid #DCDCE2; "
-                  "border-radius:8px; padding:4px; selection-background-color:#E6F7EE; selection-color:#07C160; outline:none; }"
-                  "QComboBox QAbstractItemView::item { color:#1A1A1E; padding:7px 10px; border-radius:5px; min-height:22px; }"
-                  "QComboBox QAbstractItemView::item:hover { background:#F2F2F6; }"
-                  "QComboBox QAbstractItemView::item:selected { background:#07C160; color:#FFFFFF; }"
+                  "QComboBox QAbstractItemView { background:#FFFFFF; color:#1D1D1F; border:1px solid #D2D2D7; "
+                  "border-radius:11px; padding:4px; selection-background-color:#E9F2FC; selection-color:#0066CC; outline:none; }"
+                  "QComboBox QAbstractItemView::item { color:#1D1D1F; padding:7px 10px; border-radius:5px; min-height:22px; }"
+                  "QComboBox QAbstractItemView::item:hover { background:#F5F5F7; }"
+                  "QComboBox QAbstractItemView::item:selected { background:#0066CC; color:#FFFFFF; }"
                   "QComboBox QAbstractItemView QScrollBar:vertical { background:transparent; width:6px; margin:4px 1px; }"
                   "QComboBox QAbstractItemView QScrollBar::handle:vertical { background:#CCCCCC; border-radius:3px; min-height:24px; }"
                   "QComboBox QAbstractItemView QScrollBar::add-line:vertical, "
@@ -2131,7 +2131,7 @@ protected:
         p.setRenderHint(QPainter::Antialiasing, true);
         const QRect badge(width() - 24, (height() - 18) / 2, 18, 18);
         p.setPen(Qt::NoPen);
-        p.setBrush(QColor("#07C160"));
+        p.setBrush(QColor("#0066CC"));
         p.drawRoundedRect(badge, 4, 4);
 
         QPen pen(QColor("#FFFFFF"), 1.35, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
@@ -2160,17 +2160,17 @@ public:
         darkTheme_ = dark;
         setStyleSheet(dark
             ? QStringLiteral(
-                  "QSpinBox { background:#2D2D32; color:#F2F2F7; border:1px solid #3C3C42; border-radius:6px; "
+                  "QSpinBox { background:#272729; color:#F5F5F7; border:1px solid #3A3A3C; border-radius:11px; "
                   "padding:4px 28px 4px 10px; font-size:13px; }"
-                  "QSpinBox:hover { border-color:#505058; }"
-                  "QSpinBox:focus { border-color:#07C160; }"
+                  "QSpinBox:hover { border-color:#5C5C5E; }"
+                  "QSpinBox:focus { border-color:#0066CC; }"
                   "QSpinBox::up-button, QSpinBox::down-button { width:24px; border:none; background:transparent; }"
                   "QSpinBox::up-arrow, QSpinBox::down-arrow { image:none; width:0px; height:0px; }")
             : QStringLiteral(
-                  "QSpinBox { background:#F7F7FA; color:#1A1A1E; border:1px solid #DCDCE2; border-radius:6px; "
+                  "QSpinBox { background:#FAFAFC; color:#1D1D1F; border:1px solid #D2D2D7; border-radius:11px; "
                   "padding:4px 28px 4px 10px; font-size:13px; }"
-                  "QSpinBox:hover { border-color:#C2C2CC; }"
-                  "QSpinBox:focus { border-color:#07C160; }"
+                  "QSpinBox:hover { border-color:#D2D2D7; }"
+                  "QSpinBox:focus { border-color:#0066CC; }"
                   "QSpinBox::up-button, QSpinBox::down-button { width:24px; border:none; background:transparent; }"
                   "QSpinBox::up-arrow, QSpinBox::down-arrow { image:none; width:0px; height:0px; }"));
         update();
@@ -2202,10 +2202,10 @@ protected:
         p.setRenderHint(QPainter::Antialiasing, true);
 
         const QRectF cap(width() - 25.5, 4.5, 20.0, height() - 9.0);
-        const QColor capBg = darkTheme_ ? QColor("#35353B") : QColor("#ECECF2");
-        const QColor capBorder = darkTheme_ ? QColor("#4A4A52") : QColor("#D5D5DF");
-        const QColor hoverFill = darkTheme_ ? QColor("#45454E") : QColor("#DFDFE8");
-        const QColor arrowCol = darkTheme_ ? QColor("#D1D1D6") : QColor("#4A4A52");
+        const QColor capBg = darkTheme_ ? QColor("#3A3A3C") : QColor("#E0E0E0");
+        const QColor capBorder = darkTheme_ ? QColor("#333333") : QColor("#D2D2D7");
+        const QColor hoverFill = darkTheme_ ? QColor("#4A4A4D") : QColor("#E0E0E0");
+        const QColor arrowCol = darkTheme_ ? QColor("#CCCCCC") : QColor("#333333");
 
         p.setPen(QPen(capBorder, 1.0));
         p.setBrush(capBg);
@@ -2276,8 +2276,8 @@ protected:
     void paintEvent(QPaintEvent*) override {
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing, true);
-        p.setPen(QPen(darkTheme_ ? QColor("#2A2A2E") : QColor("#DCDCE2"), 1));
-        p.setBrush(darkTheme_ ? QColor("#171719") : QColor("#E9EAEE"));
+        p.setPen(QPen(darkTheme_ ? QColor("#2A2A2C") : QColor("#D2D2D7"), 1));
+        p.setBrush(darkTheme_ ? QColor("#1D1D1F") : QColor("#E0E0E0"));
         p.drawRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), 10, 10);
 
         QSizeF sheetMm = paperMm_;
@@ -2521,10 +2521,10 @@ PrintPreviewDialog::PrintPreviewDialog(const QImage& image, const QString& title
     okBtn_->setFixedSize(94, 34);
     okBtn_->setCursor(Qt::PointingHandCursor);
     okBtn_->setStyleSheet(QStringLiteral(
-        "QPushButton { background:#07C160; color:#FFFFFF; border:none; border-radius:6px; "
+        "QPushButton { background:#0066CC; color:#FFFFFF; border:none; border-radius:11px; "
         "font-size:13px; font-weight:600; }"
-        "QPushButton:hover { background:#06AD56; }"
-        "QPushButton:pressed { background:#059B4C; }"));
+        "QPushButton:hover { background:#0071E3; }"
+        "QPushButton:pressed { background:#0055B3; }"));
     connect(okBtn_, &QPushButton::clicked, this, &PrintPreviewDialog::executePrint);
     btnRow->addWidget(okBtn_);
     rightCol->addLayout(btnRow);
@@ -2645,14 +2645,14 @@ void PrintPreviewDialog::updateWindowChromeState() {
         outerLayout_->setContentsMargins(max ? 0 : 10, max ? 0 : 10, max ? 0 : 10, max ? 0 : 10);
     }
     if (frame_) {
-        const QString bg = dark ? QStringLiteral("#1C1C1E") : QStringLiteral("#F5F5F7");
-        const QString border = dark ? QStringLiteral("#303034") : QStringLiteral("#DCDCE0");
+        const QString bg = dark ? QStringLiteral("#1D1D1F") : QStringLiteral("#F5F5F7");
+        const QString border = dark ? QStringLiteral("#272729") : QStringLiteral("#D2D2D7");
         frame_->setStyleSheet(max
             ? QStringLiteral("#PrintDialogFrame { background:%1; border:none; border-radius:0px; }").arg(bg)
             : QStringLiteral("#PrintDialogFrame { background:%1; border:1px solid %2; border-radius:12px; }")
                   .arg(bg, border));
     }
-    const QColor iconCol = dark ? QColor("#D1D1D6") : QColor("#3A3A42");
+    const QColor iconCol = dark ? QColor("#CCCCCC") : QColor("#1D1D1F");
     if (maxBtn_) {
         maxBtn_->setIcon(makeIcon(max ? Icon::Restore : Icon::Maximize, iconCol, 12));
     }
@@ -2664,43 +2664,43 @@ void PrintPreviewDialog::applyTheme() {
 
     if (hdrTitle_) {
         hdrTitle_->setStyleSheet(
-            QStringLiteral("color:%1; font-size:12px; font-weight:500; background:transparent;")
-                .arg(dark ? QStringLiteral("#B8B8BE") : QStringLiteral("#3A3A40")));
+            QStringLiteral("color:%1; font-size:12px; font-weight:600; background:transparent;")
+                .arg(dark ? QStringLiteral("#D2D2D7") : QStringLiteral("#3A3A3C")));
     }
-    const QColor winIconCol = dark ? QColor("#D1D1D6") : QColor("#3A3A42");
-    const QString winHover = dark ? QStringLiteral("#2D2D32") : QStringLiteral("#E6E6EC");
+    const QColor winIconCol = dark ? QColor("#CCCCCC") : QColor("#1D1D1F");
+    const QString winHover = dark ? QStringLiteral("#272729") : QStringLiteral("#E0E0E0");
     if (minBtn_) {
         minBtn_->setIcon(makeIcon(Icon::Minus, winIconCol, 12));
-        minBtn_->setStyleSheet(QStringLiteral("QToolButton { border:0; border-radius:6px; background:transparent; } QToolButton:hover { background:%1; }").arg(winHover));
+        minBtn_->setStyleSheet(QStringLiteral("QToolButton { border:0; border-radius:11px; background:transparent; } QToolButton:hover { background:%1; }").arg(winHover));
     }
     if (maxBtn_) {
         maxBtn_->setIcon(makeIcon(isMaximized() ? Icon::Restore : Icon::Maximize, winIconCol, 12));
-        maxBtn_->setStyleSheet(QStringLiteral("QToolButton { border:0; border-radius:6px; background:transparent; } QToolButton:hover { background:%1; }").arg(winHover));
+        maxBtn_->setStyleSheet(QStringLiteral("QToolButton { border:0; border-radius:11px; background:transparent; } QToolButton:hover { background:%1; }").arg(winHover));
     }
     if (closeBtn_) {
         closeBtn_->setIcon(makeIcon(Icon::Close, winIconCol, 12));
-        closeBtn_->setStyleSheet(QStringLiteral("QToolButton { border:0; border-radius:6px; background:transparent; } QToolButton:hover { background:#FA5151; }"));
+        closeBtn_->setStyleSheet(QStringLiteral("QToolButton { border:0; border-radius:11px; background:transparent; } QToolButton:hover { background:#D70015; }"));
     }
 
     if (auto* preview = static_cast<PrintSheetPreview*>(previewWidget_)) preview->setDarkTheme(dark);
 
     const QString cardCss = dark
-        ? QStringLiteral("#PrintCard { background:#252528; border:1px solid #303035; border-radius:10px; }")
-        : QStringLiteral("#PrintCard { background:#FFFFFF; border:1px solid #E5E5EA; border-radius:10px; }");
+        ? QStringLiteral("#PrintCard { background:#252527; border:1px solid #272729; border-radius:10px; }")
+        : QStringLiteral("#PrintCard { background:#FFFFFF; border:1px solid #E0E0E0; border-radius:10px; }");
     for (auto* c : cards_) {
         if (c) c->setStyleSheet(cardCss);
     }
 
     const QString lblCss =
-        QStringLiteral("color:%1; font-size:14px; font-weight:500; background:transparent;")
-            .arg(dark ? QStringLiteral("#E5E5EA") : QStringLiteral("#1A1A1E"));
+        QStringLiteral("color:%1; font-size:14px; font-weight:600; background:transparent;")
+            .arg(dark ? QStringLiteral("#E0E0E0") : QStringLiteral("#1D1D1F"));
     for (auto* lbl : fieldLabels_) {
         if (lbl) lbl->setStyleSheet(lblCss);
     }
 
     const QString divCss =
         QStringLiteral("background:%1; border:none;")
-            .arg(dark ? QStringLiteral("#343439") : QStringLiteral("#ECECF0"));
+            .arg(dark ? QStringLiteral("#272729") : QStringLiteral("#E0E0E0"));
     for (auto* d : dividers_) {
         if (d) d->setStyleSheet(divCss);
     }
@@ -2714,12 +2714,12 @@ void PrintPreviewDialog::applyTheme() {
 
     if (cancelBtn_) {
         cancelBtn_->setStyleSheet(dark
-            ? QStringLiteral("QPushButton { background:#2D2D31; color:#E5E5EA; border:1px solid #3C3C42; "
-                             "border-radius:6px; font-size:13px; }"
-                             "QPushButton:hover { background:#38383E; }")
-            : QStringLiteral("QPushButton { background:#FFFFFF; color:#1A1A1E; border:1px solid #D5D5DC; "
-                             "border-radius:6px; font-size:13px; }"
-                             "QPushButton:hover { background:#EFEFF4; }"));
+            ? QStringLiteral("QPushButton { background:#272729; color:#E0E0E0; border:1px solid #3A3A3C; "
+                             "border-radius:11px; font-size:13px; }"
+                             "QPushButton:hover { background:#3A3A3C; }")
+            : QStringLiteral("QPushButton { background:#FFFFFF; color:#1D1D1F; border:1px solid #D2D2D7; "
+                             "border-radius:11px; font-size:13px; }"
+                             "QPushButton:hover { background:#F5F5F7; }"));
     }
 }
 
@@ -2821,12 +2821,12 @@ void ScreenCapture::buildToolbar() {
     toolbar_->setStyleSheet(QStringLiteral(
         "#CaptureToolbar { background: rgba(28,28,30,238); border: 1px solid rgba(255,255,255,38);"
         " border-radius: 14px; }"
-        "#CaptureToolbar QToolButton { color: #E5E5EA; background: transparent; border: none;"
-        " border-radius: 8px; font-size: 12px; font-weight: 500; }"
+        "#CaptureToolbar QToolButton { color: #E0E0E0; background: transparent; border: none;"
+        " border-radius: 8px; font-size: 12px; font-weight: 600; }"
         "#CaptureToolbar QToolButton:hover { background: rgba(255,255,255,22); }"
-        "#CaptureToolbar QToolButton:checked { background: #07C160; color: white; }"
-        "#CaptureToolbar QToolButton#CaptureDone { background: #07C160; color: white; }"
-        "#CaptureToolbar QToolButton#CaptureCancel { color: #C7C7CC; }"));
+        "#CaptureToolbar QToolButton:checked { background: #0066CC; color: white; }"
+        "#CaptureToolbar QToolButton#CaptureDone { background: #0066CC; color: white; }"
+        "#CaptureToolbar QToolButton#CaptureCancel { color: #D2D2D7; }"));
     auto* row = new QHBoxLayout(toolbar_);
     row->setContentsMargins(8, 8, 8, 8);
     row->setSpacing(6);
@@ -2930,7 +2930,7 @@ void ScreenCapture::drawToolbar(QPainter& p) const {
     p.drawRoundedRect(bar, 14, 14);
     QFont f = p.font();
     f.setPixelSize(12);
-    f.setWeight(QFont::Medium);
+    f.setWeight(QFont::DemiBold);
     p.setFont(f);
     for (const auto& b : toolbarButtons()) {
         const bool active =
@@ -2938,13 +2938,13 @@ void ScreenCapture::drawToolbar(QPainter& p) const {
             (b.second == Action::Pen && tool_ == Tool::Pen) ||
             (b.second == Action::Mosaic && tool_ == Tool::Mosaic) ||
             (b.second == Action::Arrow && tool_ == Tool::Arrow);
-        QColor fill = active ? QColor("#07C160") : QColor(255, 255, 255, 14);
-        if (b.second == Action::Done) fill = QColor("#07C160");
+        QColor fill = active ? QColor("#0066CC") : QColor(255, 255, 255, 14);
+        if (b.second == Action::Done) fill = QColor("#0066CC");
         if (b.second == Action::Cancel) fill = QColor(255, 255, 255, 10);
         p.setPen(Qt::NoPen);
         p.setBrush(fill);
         p.drawRoundedRect(b.first, 8, 8);
-        p.setPen(active || b.second == Action::Done ? Qt::white : QColor("#E5E5EA"));
+        p.setPen(active || b.second == Action::Done ? Qt::white : QColor("#E0E0E0"));
         QString label;
         switch (b.second) {
         case Action::Rect: label = QStringLiteral("矩形"); break;
@@ -2966,7 +2966,7 @@ void ScreenCapture::drawMarks(QPainter& p, const QRect& clip) const {
     p.setRenderHint(QPainter::Antialiasing, true);
     for (const auto& m : marks_) {
         if (m.points.isEmpty()) continue;
-        QPen pen(QColor("#FF3B30"), 3, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
+        QPen pen(QColor("#D70015"), 3, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
         p.setPen(pen);
         p.setBrush(Qt::NoBrush);
         switch (m.tool) {
@@ -3047,7 +3047,7 @@ void ScreenCapture::paintEvent(QPaintEvent*) {
     p.drawPixmap(live, screen_,
                  QRect(qRound(live.left() * dpr), qRound(live.top() * dpr),
                        qRound(live.width() * dpr), qRound(live.height() * dpr)));
-    p.setPen(QPen(QColor("#07C160"), 2));
+    p.setPen(QPen(QColor("#0066CC"), 2));
     p.setBrush(Qt::NoBrush);
     p.drawRect(live.adjusted(0, 0, -1, -1));
 
@@ -3310,14 +3310,14 @@ ChatFilesWidget::ChatFilesWidget(QWidget* parent) : QWidget(parent) {
     search_->setObjectName(QStringLiteral("SearchBox"));
     search_->setPlaceholderText(QStringLiteral("搜索文件名"));
     search_->setClearButtonEnabled(true);
-    search_->setFixedHeight(32);
+    search_->setFixedHeight(34);
     search_->addAction(makeIcon(Icon::Search, ThemeManager::instance().theme().muted, 15),
                        QLineEdit::LeadingPosition);
     topRow->addWidget(search_, 1);
 
     refreshBtn_ = new QPushButton(QStringLiteral("刷新"), this);
     refreshBtn_->setObjectName(QStringLiteral("Ghost"));
-    refreshBtn_->setFixedHeight(32);
+    refreshBtn_->setFixedHeight(34);
     topRow->addWidget(refreshBtn_);
     root->addLayout(topRow);
 
@@ -3477,7 +3477,7 @@ void ChatFilesWidget::rebuildList() {
                 thumb->setPixmap(pm);
             } else {
                 thumb->setStyleSheet(
-                    QStringLiteral("background:%1; border-radius:6px;").arg(t.accentSoft.name()));
+                    QStringLiteral("background:%1; border-radius:11px;").arg(t.accentSoft.name()));
                 thumb->setPixmap(iconPixmap(Icon::Image, t.accent, 22));
             }
         } else {
@@ -3492,7 +3492,7 @@ void ChatFilesWidget::rebuildList() {
         nameLbl->setWordWrap(true);
         nameLbl->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
         nameLbl->setStyleSheet(
-            QStringLiteral("font-size:13px; font-weight:500; color:%1;").arg(t.text.name()));
+            QStringLiteral("font-size:13px; font-weight:600; color:%1;").arg(t.text.name()));
         col->addWidget(nameLbl);
 
         const QString rawState = QString::fromStdString(a.transfer_state).toLower();
@@ -3655,12 +3655,12 @@ void Toast::paintEvent(QPaintEvent*) {
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing, true);
     p.setPen(Qt::NoPen);
-    p.setBrush(QColor(28, 28, 28, 235));
-    p.drawRoundedRect(rect(), 8, 8);
-    const QColor iconColor = level_ > 0 ? QColor("#FA5151") : QColor("#07C160");
+    p.setBrush(QColor(29, 29, 31, 242));
+    p.drawRoundedRect(rect(), 11, 11);
+    const QColor iconColor = level_ > 0 ? QColor("#D70015") : QColor("#0066CC");
     p.drawPixmap(14, (height() - 18) / 2,
                  iconPixmap(level_ > 0 ? Icon::Info : Icon::Check, iconColor, 18));
-    p.setPen(QColor("#F2F2F2"));
+    p.setPen(QColor("#FFFFFF"));
     p.drawText(rect().adjusted(40, 0, -14, 0), Qt::AlignLeft | Qt::AlignVCenter, text_);
 }
 

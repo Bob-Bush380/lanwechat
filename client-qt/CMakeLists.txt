@@ -29,6 +29,7 @@ add_executable(wechat-ui WIN32
     src/ui/main_window.hpp
     src/ui/main_window.cpp
     resources/avatars.qrc
+    resources/fonts.qrc
 )
 
 target_include_directories(wechat-ui PRIVATE

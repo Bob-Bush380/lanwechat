@@ -31,6 +31,8 @@ pub struct RegisterReq {
     pub opks: Vec<OpkItem>,
     #[serde(default)]
     pub avatar: String,
+    #[serde(default)]
+    pub group: String,
 }
 
 #[derive(Deserialize)]
@@ -164,8 +166,9 @@ async fn register_user(
         opks.push((o.opk_id, p.to_vec()));
     }
 
-    if req.avatar.len() > 131_072 {
-        return Err(bad_request("avatar payload too large"));
+    let profile_group = req.group.trim().to_string();
+    if req.avatar.len() > 131_072 || profile_group.chars().count() > 40 {
+        return Err(bad_request("invalid profile payload"));
     }
 
     st.db
@@ -182,6 +185,33 @@ async fn register_user(
             &opks,
         )
         .map_err(|e| (StatusCode::CONFLICT, e.to_string()))?;
+
+    if !profile_group.is_empty() {
+        let _ = st.db.update_user_profile(
+            &req.user_id,
+            &req.display_name,
+            &req.avatar,
+            &profile_group,
+        );
+    }
+
+    let env = shared_proto::relay::ServerEnvelope {
+        seq_id: 0,
+        payload: Some(shared_proto::relay::server_envelope::Payload::ProfileUpdated(
+            shared_proto::relay::ProfileUpdated {
+                user_id: req.user_id.clone(),
+                display_name: req.display_name.clone(),
+                avatar: req.avatar.clone(),
+                group: profile_group,
+            },
+        )),
+    };
+    let online = st.online.read().await;
+    for (uid, tx) in online.iter() {
+        if uid != &req.user_id {
+            let _ = tx.send(env.clone()).await;
+        }
+    }
 
     Ok(Json(RegisterResp {
         ok: true,
@@ -269,10 +299,11 @@ async fn get_directory(
     let needle = q.q.unwrap_or_default().to_lowercase();
     let entries = rows
         .into_iter()
-        .filter(|(user_id, display_name, _, _, _)| {
+        .filter(|(user_id, display_name, _, _, group)| {
             needle.is_empty()
                 || user_id.to_lowercase().contains(&needle)
                 || display_name.to_lowercase().contains(&needle)
+                || group.to_lowercase().contains(&needle)
         })
         .map(|(user_id, display_name, avatar, ik_sign, group)| DirectoryEntry {
             user_id,

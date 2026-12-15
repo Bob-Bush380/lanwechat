@@ -55,7 +55,7 @@ QPixmap makeStageThumb(const QImage& img, const QString& path, int size) {
     QPainter p(&out);
     p.setRenderHint(QPainter::Antialiasing, true);
     QPainterPath clip;
-    clip.addRoundedRect(QRectF(0, 0, size, size), 6, 6);
+    clip.addRoundedRect(QRectF(0, 0, size, size), 11, 11);
     p.setClipPath(clip);
     p.drawPixmap(0, 0, scaled.copy(crop));
     return out;
@@ -67,75 +67,76 @@ QPixmap makeStageThumb(const QImage& img, const QString& path, int size) {
 
 ChatTitleBar::ChatTitleBar(QWidget* parent) : QWidget(parent) {
     setObjectName(QStringLiteral("ChatTitleBar"));
-    setFixedHeight(60);
+    setFixedHeight(58);
 
     auto* root = new QHBoxLayout(this);
-    root->setContentsMargins(18, 0, 10, 0);
-    root->setSpacing(8);
+    root->setContentsMargins(24, 16, 16, 10);
+    root->setSpacing(10);
 
     back_ = new QToolButton(this);
     back_->setIcon(makeIcon(Icon::Back, ThemeManager::instance().theme().text, 18));
-    back_->setFixedSize(28, 28);
+    back_->setFixedSize(34, 34);
+    back_->setCursor(Qt::PointingHandCursor);
     back_->hide();
     connect(back_, &QToolButton::clicked, this, &ChatTitleBar::backClicked);
     root->addWidget(back_, 0, Qt::AlignVCenter);
 
     auto* textWrap = new QWidget(this);
     auto* tv = new QVBoxLayout(textWrap);
-    tv->setContentsMargins(0, 6, 0, 4);
+    tv->setContentsMargins(0, 0, 0, 0);
     tv->setSpacing(1);
 
     auto* titleRow = new QHBoxLayout();
     titleRow->setContentsMargins(0, 0, 0, 0);
     titleRow->setSpacing(6);
     title_ = new QLabel(textWrap);
-    title_->setStyleSheet(QStringLiteral("font-size:15px; font-weight:500;"));
+    title_->setStyleSheet(
+        QStringLiteral("font-size:21px; font-weight:600; letter-spacing:0.2px; color:%1;")
+            .arg(ThemeManager::instance().theme().text.name()));
     titleRow->addWidget(title_);
     titleRow->addStretch(1);
     tv->addLayout(titleRow);
 
     subtitle_ = new QLabel(textWrap);
-    subtitle_->setObjectName(QStringLiteral("Sub"));
-    subtitle_->setStyleSheet(QStringLiteral("font-size:11px;"));
+    subtitle_->setObjectName(QStringLiteral("Hint"));
+    subtitle_->setStyleSheet(QStringLiteral("font-size:12px;"));
     subtitle_->hide();
     tv->addWidget(subtitle_);
 
     root->addWidget(textWrap, 1, Qt::AlignVCenter);
 
-    // Right side reserves top 24px for MainWindow's top-right window controls
-    // and places search + more buttons cleanly below them, matching WeChat 4.0.
-    auto* rightCol = new QVBoxLayout();
-    rightCol->setContentsMargins(0, 26, 0, 2);
-    rightCol->setSpacing(0);
     auto* actions = new QHBoxLayout();
     actions->setContentsMargins(0, 0, 0, 0);
-    actions->setSpacing(2);
+    actions->setSpacing(4);
 
     search_ = new QToolButton(this);
-    search_->setIcon(makeIcon(Icon::Search, ThemeManager::instance().theme().subText, 16));
-    search_->setFixedSize(28, 28);
+    search_->setIcon(makeIcon(Icon::Search, ThemeManager::instance().theme().subText, 17));
+    search_->setFixedSize(34, 34);
+    search_->setCursor(Qt::PointingHandCursor);
     search_->setToolTip(QStringLiteral("查找聊天内容 (Ctrl+F)"));
     search_->setAccessibleName(QStringLiteral("查找聊天内容"));
     actions->addWidget(search_);
 
     more_ = new QToolButton(this);
     more_->setIcon(makeIcon(Icon::More, ThemeManager::instance().theme().subText, 18));
-    more_->setFixedSize(28, 28);
+    more_->setFixedSize(34, 34);
+    more_->setCursor(Qt::PointingHandCursor);
     more_->setToolTip(QStringLiteral("聊天详情"));
     more_->setAccessibleName(QStringLiteral("聊天详情"));
     actions->addWidget(more_);
-    more_->hide();
 
-    rightCol->addLayout(actions);
-    root->addLayout(rightCol);
+    root->addLayout(actions);
 
     connect(search_, &QToolButton::clicked, this, &ChatTitleBar::searchClicked);
     connect(more_, &QToolButton::clicked, this, &ChatTitleBar::moreClicked);
     connect(&ThemeManager::instance(), &ThemeManager::themeChanged, this, [this]() {
         const auto& t = ThemeManager::instance().theme();
         back_->setIcon(makeIcon(Icon::Back, t.text, 18));
-        search_->setIcon(makeIcon(Icon::Search, t.subText, 16));
+        search_->setIcon(makeIcon(Icon::Search, t.subText, 17));
         more_->setIcon(makeIcon(Icon::More, t.subText, 18));
+        title_->setStyleSheet(
+            QStringLiteral("font-size:21px; font-weight:600; letter-spacing:0.2px; color:%1;")
+                .arg(t.text.name()));
     });
 
     textWrap->setAttribute(Qt::WA_TransparentForMouseEvents, true);
@@ -174,7 +175,7 @@ QStringList EmojiPanel::recentEmojis_ = {
 
 EmojiPanel::EmojiPanel(QWidget* parent) : QFrame(parent, Qt::Popup | Qt::FramelessWindowHint) {
     setObjectName(QStringLiteral("EmojiPanel"));
-    setFixedSize(432, 384);
+    setFixedSize(432, 388);
     setAttribute(Qt::WA_TranslucentBackground, true);
 
     auto* outer = new QVBoxLayout(this);
@@ -348,7 +349,7 @@ void EmojiPanel::rebuildRecent() {
     const QString pressBg =
         t.dark ? QStringLiteral("rgba(255,255,255,0.16)") : QStringLiteral("rgba(0,0,0,0.11)");
     const QString btnCss = QStringLiteral(
-                               "QToolButton { border:none; border-radius:6px; background:transparent; padding:0px; }"
+                               "QToolButton { border:none; border-radius:11px; background:transparent; padding:0px; }"
                                "QToolButton:hover { background:%1; }"
                                "QToolButton:pressed { background:%2; }")
                                .arg(hoverBg, pressBg);
@@ -382,29 +383,31 @@ void EmojiPanel::applyTheme() {
         scroll_->viewport()->setAutoFillBackground(false);
         scroll_->viewport()->setStyleSheet(QStringLiteral("background: transparent;"));
     }
-    if (content_) content_->setStyleSheet(QStringLiteral("background: transparent;"));
+    if (content_) {
+        content_->setObjectName(QStringLiteral("EmojiContent"));
+        content_->setStyleSheet(QStringLiteral("QWidget#EmojiContent { background: transparent; }"));
+    }
     if (bottomBar_) {
         bottomBar_->setStyleSheet(
-            QStringLiteral("background: %1; border-top: 1px solid %2; border-bottom-left-radius: 10px; "
-                           "border-bottom-right-radius: 10px;")
-                .arg(t.dark ? QStringLiteral("#202020") : QStringLiteral("#F7F7F7"),
-                     t.divider.name()));
+            QStringLiteral("background: %1; border-top: 1px solid %2; border-bottom-left-radius: 18px; "
+                           "border-bottom-right-radius: 18px;")
+                .arg(t.cardBg.name(), t.divider.name()));
     }
     const QString hoverBg =
         t.dark ? QStringLiteral("rgba(255,255,255,0.10)") : QStringLiteral("rgba(0,0,0,0.06)");
     const QString pressBg =
         t.dark ? QStringLiteral("rgba(255,255,255,0.16)") : QStringLiteral("rgba(0,0,0,0.11)");
     const QString btnCss = QStringLiteral(
-                               "QToolButton { border:none; border-radius:6px; background:transparent; padding:0px; }"
+                               "QToolButton { border:none; border-radius:11px; background:transparent; padding:0px; }"
                                "QToolButton:hover { background:%1; }"
                                "QToolButton:pressed { background:%2; }")
                                .arg(hoverBg, pressBg);
     for (auto* b : emojiButtons_) b->setStyleSheet(btnCss);
     const QString tabCss = QStringLiteral(
-                               "QToolButton { border:none; border-radius:6px; background:transparent; padding:0px; }"
+                               "QToolButton { border:none; border-radius:11px; background:transparent; padding:0px; }"
                                "QToolButton:hover { background:%1; }"
-                               "QToolButton:checked { background:%2; }")
-                               .arg(hoverBg, t.selectedBg.name());
+                               "QToolButton:checked { background:%2; color:%3; }")
+                               .arg(hoverBg, t.accentSoft.name(), t.accent.name());
     for (auto* tb : categoryTabs_) tb->setStyleSheet(tabCss);
     rebuildRecent();
     update();
@@ -430,7 +433,7 @@ void EmojiPanel::paintEvent(QPaintEvent*) {
     const auto& t = ThemeManager::instance().theme();
     p.setPen(QPen(t.border, 1));
     p.setBrush(t.cardBg);
-    p.drawRoundedRect(rect().adjusted(0, 0, -1, -1), 10, 10);
+    p.drawRoundedRect(rect().adjusted(0, 0, -1, -1), 18, 18);
 }
 
 // ---------- ChatInputEdit ----------
@@ -524,7 +527,7 @@ void ChatInputEdit::resizeEvent(QResizeEvent* e) { QTextEdit::resizeEvent(e); }
 ChatInputPanel::ChatInputPanel(QWidget* parent) : QWidget(parent) {
     setObjectName(QStringLiteral("InputPanel"));
     auto* outer = new QVBoxLayout(this);
-    outer->setContentsMargins(14, 10, 14, 12);
+    outer->setContentsMargins(18, 2, 18, 14);
     outer->setSpacing(0);
 
     composerBox_ = new QFrame(this);
@@ -532,7 +535,7 @@ ChatInputPanel::ChatInputPanel(QWidget* parent) : QWidget(parent) {
     outer->addWidget(composerBox_, 1);
 
     auto* root = new QVBoxLayout(composerBox_);
-    root->setContentsMargins(12, 10, 12, 10);
+    root->setContentsMargins(16, 10, 16, 12);
     root->setSpacing(6);
 
     replyBanner_ = new QWidget(composerBox_);
@@ -560,7 +563,8 @@ ChatInputPanel::ChatInputPanel(QWidget* parent) : QWidget(parent) {
     stagedScroll_->setFixedHeight(86);
     stagedScroll_->setStyleSheet(QStringLiteral("QScrollArea { background: transparent; border: none; }"));
     stagedContainer_ = new QWidget(stagedScroll_);
-    stagedContainer_->setStyleSheet(QStringLiteral("background: transparent;"));
+    stagedContainer_->setObjectName(QStringLiteral("StagedContainer"));
+    stagedContainer_->setStyleSheet(QStringLiteral("QWidget#StagedContainer { background: transparent; }"));
     stagedLayout_ = new QHBoxLayout(stagedContainer_);
     stagedLayout_->setContentsMargins(0, 2, 0, 4);
     stagedLayout_->setSpacing(8);
@@ -569,19 +573,20 @@ ChatInputPanel::ChatInputPanel(QWidget* parent) : QWidget(parent) {
     root->addWidget(stagedScroll_);
 
     edit_ = new ChatInputEdit(composerBox_);
-    edit_->setMinimumHeight(52);
+    edit_->setMinimumHeight(58);
     root->addWidget(edit_, 1);
-    setMinimumHeight(134);
+    setMinimumHeight(142);
     setMaximumHeight(460);
 
     auto* bottom = new QHBoxLayout();
-    bottom->setContentsMargins(0, 2, 0, 0);
-    bottom->setSpacing(6);
+    bottom->setContentsMargins(2, 4, 2, 0);
+    bottom->setSpacing(4);
 
     auto makeToolBtn = [this](Icon icon, const QString& tip) {
         auto* b = new QToolButton(composerBox_);
-        b->setIcon(makeIcon(icon, ThemeManager::instance().theme().subText, 19));
-        b->setFixedSize(28, 28);
+        b->setIcon(makeIcon(icon, ThemeManager::instance().theme().subText, 20));
+        b->setFixedSize(34, 34);
+        b->setIconSize(QSize(20, 20));
         b->setToolTip(tip);
         b->setAccessibleName(tip);
         b->setCursor(Qt::PointingHandCursor);
@@ -611,8 +616,8 @@ ChatInputPanel::ChatInputPanel(QWidget* parent) : QWidget(parent) {
     clearStagedBtn_->setToolTip(QStringLiteral("清空待发送图片和文件"));
     clearStagedBtn_->setCursor(Qt::PointingHandCursor);
     clearStagedBtn_->setStyleSheet(QStringLiteral(
-        "QToolButton { border:none; background:transparent; color:#8E8E93; font-size:11px; padding:2px 6px; }"
-        "QToolButton:hover { color:#FA5151; }"));
+        "QToolButton { border:none; border-radius:13px; background:transparent; color:#7A7A7A; font-size:12px; font-weight:600; padding:4px 10px; }"
+        "QToolButton:hover { background:#FCEBEC; color:#D70015; }"));
     clearStagedBtn_->hide();
     bottom->addWidget(clearStagedBtn_);
 
@@ -621,7 +626,7 @@ ChatInputPanel::ChatInputPanel(QWidget* parent) : QWidget(parent) {
     sendBtn_ = new QPushButton(QStringLiteral("发送"), composerBox_);
     sendBtn_->setObjectName(QStringLiteral("SendBtn"));
     sendBtn_->setProperty("ready", false);
-    sendBtn_->setFixedSize(88, 30);
+    sendBtn_->setFixedSize(88, 34);
     sendBtn_->setToolTip(QStringLiteral("Enter 发送，Shift+Enter 换行"));
     sendBtn_->setCursor(Qt::PointingHandCursor);
     bottom->addWidget(sendBtn_);
@@ -650,11 +655,11 @@ ChatInputPanel::ChatInputPanel(QWidget* parent) : QWidget(parent) {
 
     auto refresh = [this]() {
         const auto& t = ThemeManager::instance().theme();
-        emojiBtn_->setIcon(makeIcon(Icon::Emoji, t.subText, 19));
-        imageBtn_->setIcon(makeIcon(Icon::Image, t.subText, 19));
-        fileBtn_->setIcon(makeIcon(Icon::File, t.subText, 19));
-        shotBtn_->setIcon(makeIcon(Icon::Scissors, t.subText, 19));
-        historyBtn_->setIcon(makeIcon(Icon::Folder, t.subText, 19));
+        emojiBtn_->setIcon(makeIcon(Icon::Emoji, t.subText, 20));
+        imageBtn_->setIcon(makeIcon(Icon::Image, t.subText, 20));
+        fileBtn_->setIcon(makeIcon(Icon::File, t.subText, 20));
+        shotBtn_->setIcon(makeIcon(Icon::Scissors, t.subText, 20));
+        historyBtn_->setIcon(makeIcon(Icon::Folder, t.subText, 20));
         replyClose_->setIcon(makeIcon(Icon::Close, t.subText, 12));
         rebuildStagedTray();
     };
@@ -796,20 +801,20 @@ void ChatInputPanel::rebuildStagedTray() {
 
         if (item.isImage) {
             auto* card = new QWidget(stagedContainer_);
-            card->setFixedSize(76, 76);
+            card->setFixedSize(80, 80);
 
             auto* thumbBtn = new QToolButton(card);
-            thumbBtn->setGeometry(0, 6, 70, 70);
+            thumbBtn->setGeometry(0, 6, 74, 74);
             thumbBtn->setCursor(Qt::PointingHandCursor);
             thumbBtn->setToolTip(QStringLiteral("%1（点击查看大图）").arg(item.name));
             thumbBtn->setStyleSheet(QStringLiteral(
-                "QToolButton { border:1px solid %1; border-radius:6px; padding:0; background:%2; }"
+                "QToolButton { border:1px solid %1; border-radius:11px; padding:0; background:%2; }"
                 "QToolButton:hover { border-color:%3; }")
                                         .arg(t.border.name(), t.cardBg.name(), t.accent.name()));
-            const QPixmap pm = makeStageThumb(item.image, item.path, 68);
+            const QPixmap pm = makeStageThumb(item.image, item.path, 72);
             if (!pm.isNull()) {
                 thumbBtn->setIcon(QIcon(pm));
-                thumbBtn->setIconSize(QSize(68, 68));
+                thumbBtn->setIconSize(QSize(72, 72));
             } else {
                 thumbBtn->setIcon(makeIcon(Icon::Image, t.muted, 24));
                 thumbBtn->setIconSize(QSize(24, 24));
@@ -823,14 +828,14 @@ void ChatInputPanel::rebuildStagedTray() {
             });
 
             auto* removeBtn = new QToolButton(card);
-            removeBtn->setGeometry(58, 0, 18, 18);
+            removeBtn->setGeometry(62, 0, 18, 18);
             removeBtn->setText(QStringLiteral("✕"));
             removeBtn->setToolTip(QStringLiteral("移出待发送列表"));
             removeBtn->setCursor(Qt::PointingHandCursor);
             removeBtn->setStyleSheet(QStringLiteral(
-                "QToolButton { border:none; border-radius:9px; background:rgba(0,0,0,0.68);"
+                "QToolButton { border:none; border-radius:9px; background:rgba(29,29,31,0.78);"
                 " color:#FFFFFF; font-size:10px; font-weight:600; padding:0; }"
-                "QToolButton:hover { background:#FA5151; }"));
+                "QToolButton:hover { background:#D70015; }"));
             connect(removeBtn, &QToolButton::clicked, this, [this, i]() {
                 if (i >= 0 && i < stagedItems_.size()) {
                     stagedItems_.removeAt(i);
@@ -844,7 +849,7 @@ void ChatInputPanel::rebuildStagedTray() {
         } else {
             auto* card = new QWidget(stagedContainer_);
             card->setObjectName(QStringLiteral("StagedFileCard"));
-            card->setFixedSize(184, 66);
+            card->setFixedSize(196, 70);
             card->setToolTip(item.path.isEmpty() ? item.name : item.path);
 
             auto* h = new QHBoxLayout(card);
@@ -880,7 +885,7 @@ void ChatInputPanel::rebuildStagedTray() {
             removeBtn->setStyleSheet(QStringLiteral(
                 "QToolButton { border:none; border-radius:9px; background:transparent;"
                 " color:%1; font-size:11px; padding:0; }"
-                "QToolButton:hover { background:#FFE8E8; color:#FA5151; }")
+                "QToolButton:hover { background:#FCEBEC; color:#D70015; }")
                                          .arg(t.muted.name()));
             connect(removeBtn, &QToolButton::clicked, this, [this, i]() {
                 if (i >= 0 && i < stagedItems_.size()) {
@@ -959,9 +964,9 @@ void ChatInputPanel::submit() {
 
 void ChatInputPanel::updateHeight() {
     const bool hasStaged = stagedScroll_ && stagedScroll_->isVisible();
-    const int minEditH = 52;
-    int minPanelH = 22 + 20 + minEditH + 6 + 34;
-    if (replyBanner_->isVisible()) minPanelH += 30 + 6;
+    const int minEditH = 58;
+    int minPanelH = 16 + 26 + minEditH + 8 + 38;
+    if (replyBanner_->isVisible()) minPanelH += 28 + 6;
     if (hasStaged) minPanelH += stagedScroll_->height() + 6;
     setMinimumHeight(minPanelH);
     if (auto* sp = qobject_cast<QSplitter*>(parentWidget())) {
@@ -999,11 +1004,16 @@ MessageListView::MessageListView(QWidget* parent) : QListView(parent) {
     scrollBtn_->setObjectName(QStringLiteral("ScrollBottom"));
     scrollBtn_->setFixedSize(34, 34);
     scrollBtn_->setCursor(Qt::PointingHandCursor);
-    scrollBtn_->setStyleSheet(
-        QStringLiteral("QToolButton { background: rgba(255,255,255,0.95); border: 1px solid "
-                       "#DDDDDD; border-radius: 17px; }"
-                       "QToolButton:hover { background: #FFFFFF; }"));
-    scrollBtn_->setIcon(makeIcon(Icon::ArrowDown, QColor("#555555"), 18));
+    auto refreshScrollBtn = [this]() {
+        const auto& t = ThemeManager::instance().theme();
+        scrollBtn_->setStyleSheet(
+            QStringLiteral("QToolButton { background: %1; border: 1px solid %2; border-radius: 17px; }"
+                           "QToolButton:hover { background: %3; }")
+                .arg(t.cardBg.name(), t.border.name(), t.hoverBg.name()));
+        scrollBtn_->setIcon(makeIcon(Icon::ArrowDown, t.subText, 18));
+    };
+    refreshScrollBtn();
+    connect(&ThemeManager::instance(), &ThemeManager::themeChanged, this, refreshScrollBtn);
     scrollBtn_->hide();
     connect(scrollBtn_, &QToolButton::clicked, this, [this]() { scrollToBottom(true); });
 
@@ -1189,14 +1199,15 @@ ChatPanel::ChatPanel(QWidget* parent) : QWidget(parent) {
     emptyPm.fill(Qt::transparent);
     {
         QPainter lp(&emptyPm);
-        lp.setOpacity(0.55);
+        lp.setOpacity(0.9);
         lp.drawPixmap(0, 0, appLogoPixmap(72, 2.0));
     }
     logo->setPixmap(emptyPm);
     logo->setAlignment(Qt::AlignCenter);
     ev->addWidget(logo);
+    ev->addSpacing(6);
     auto* name = new QLabel(QStringLiteral("邻犀"), emptyPage_);
-    name->setStyleSheet(QStringLiteral("font-size:17px; font-weight:600; letter-spacing:2px; color:#9A9AA0;"));
+    name->setObjectName(QStringLiteral("EmptyTitle"));
     name->setAlignment(Qt::AlignCenter);
     ev->addWidget(name);
     auto* actionHint = new QLabel(QStringLiteral("选择一个会话开始聊天，或按 Ctrl+F 查找内容"), emptyPage_);
@@ -1212,7 +1223,7 @@ ChatPanel::ChatPanel(QWidget* parent) : QWidget(parent) {
     title_ = new ChatTitleBar(chatPage_);
     splitter_ = new QSplitter(Qt::Vertical, chatPage_);
     splitter_->setObjectName(QStringLiteral("ChatSplitter"));
-    splitter_->setHandleWidth(4);
+    splitter_->setHandleWidth(2);
     splitter_->setChildrenCollapsible(false);
     list_ = new MessageListView(splitter_);
     list_->setMinimumHeight(140);
@@ -1221,7 +1232,7 @@ ChatPanel::ChatPanel(QWidget* parent) : QWidget(parent) {
     splitter_->addWidget(input_);
     splitter_->setStretchFactor(0, 1);
     splitter_->setStretchFactor(1, 0);
-    splitter_->setSizes({1000, 178});
+    splitter_->setSizes({1000, 188});
     if (auto* h = splitter_->handle(1)) h->setCursor(Qt::SplitVCursor);
     cv->addWidget(title_);
     cv->addWidget(splitter_, 1);
@@ -1231,6 +1242,9 @@ ChatPanel::ChatPanel(QWidget* parent) : QWidget(parent) {
     stack_->setCurrentWidget(emptyPage_);
 
     connect(title_, &ChatTitleBar::searchClicked, this, &ChatPanel::searchRequested);
+    connect(title_, &ChatTitleBar::moreClicked, this, [this]() {
+        if (!convId_.isEmpty()) emit infoRequested(convId_, group_);
+    });
 
     connect(input_, &ChatInputPanel::sendText, this, [this](const QString& text, const QString& reply) {
         if (!convId_.isEmpty()) emit sendText(convId_, text, reply);

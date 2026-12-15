@@ -8,11 +8,11 @@
 #include <QMainWindow>
 #include <QSystemTrayIcon>
 #include <QVector>
+#include <functional>
 
 class QAction;
 class QCheckBox;
 class QButtonGroup;
-class QComboBox;
 class QFrame;
 class QLabel;
 class QLineEdit;
@@ -29,6 +29,7 @@ class SearchOverlay;
 class NavBar;
 class AvatarWidget;
 class ChatFilesWidget;
+class StyledComboBox;
 struct ImageViewerItem;
 
 class MainWindow : public QMainWindow {
@@ -79,7 +80,8 @@ private:
     void assignContactToGroup(const QString& contactId, const QString& groupId);
     QString contactGroupFor(const QString& userId) const;
     QString contactGroupNameFor(const QString& userId) const;
-    void persistContactGroups();
+    void persistContactGroups(const QString& preferredGroup = {},
+                              std::function<void(bool)> onDone = {});
 
     void selectConversation(const QString& convId, const QString& scrollToUuid = {});
     void fetchOlderAndLocate(const QString& convId, const QString& msgUuid, qint64 beforeId,
@@ -124,6 +126,7 @@ private:
     void applyTheme(const QString& name);
     void persistSettings();
     void refreshProfileCard();
+    void refreshProfileGroupOptions(const QString& preferredGroup = {});
     void saveProfile();
     void pickProfileAvatar();
 
@@ -131,7 +134,9 @@ private:
     NavBar* nav_ = nullptr;
     QWidget* winControls_ = nullptr;
     QStackedWidget* pages_ = nullptr;
+    QToolButton* pinBtn_ = nullptr;
     QToolButton* maxBtn_ = nullptr;
+    bool alwaysOnTop_ = false;
 
     // chats
     SessionListModel* sessionModel_ = nullptr;
@@ -166,7 +171,7 @@ private:
     AvatarWidget* profileAvatarPreview_ = nullptr;
     QLabel* profileIdLabel_ = nullptr;
     QLineEdit* profileNickEdit_ = nullptr;
-    QComboBox* profileGroupCombo_ = nullptr;
+    StyledComboBox* profileGroupCombo_ = nullptr;
     QButtonGroup* profileAvatarGroup_ = nullptr;
     QVector<QToolButton*> profilePresetBtns_;
     QPushButton* profileSaveBtn_ = nullptr;
@@ -209,6 +214,7 @@ private:
     QTimer* trayBlinkTimer_ = nullptr;
     bool trayBlinkOn_ = false;
     bool taskbarFlashing_ = false;
+    QString lastNotifyConvId_;
     QString connBannerState_;
     QString connBannerDetail_;
 };

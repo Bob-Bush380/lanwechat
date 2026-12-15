@@ -430,9 +430,8 @@ impl AppCore {
         Ok(s.server_addr)
     }
 
-    /// Returns a dialable relay address. If the saved address is malformed or
-    /// is a link-local IPv6 literal without a scope id, falls back to a fresh
-    /// mDNS discovery and persists the repaired IPv4 address.
+    /// Returns a dialable IPv4 relay address. If the saved address is malformed
+    /// or non-IPv4, falls back to fresh LAN mDNS discovery and persists it.
     async fn resolve_usable_server(&self) -> anyhow::Result<String> {
         let stored = self.server_addr()?;
         let normalized = normalize_addr(&stored);
@@ -732,10 +731,8 @@ impl AppCore {
         if let Some(old) = self.net.lock().await.take() {
             old.shutdown().await;
         }
-        // Older builds could store a link-local IPv6 address without the
-        // required brackets/scope, which makes every reconnect fail. Try
-        // to repair it from a fresh LAN discovery before entering the
-        // endless "disconnected/reconnecting" state.
+        // If a previously saved address is invalid or non-IPv4, repair it from
+        // fresh IPv4 LAN discovery before spawning the reconnect loop.
         let usable_addr = self.resolve_usable_server().await?;
             let session = net_client::spawn_net(
                 usable_addr,
@@ -823,10 +820,12 @@ impl AppCore {
     }
 
     async fn run_event_loop(self: Arc<Self>, mut rx: broadcast::Receiver<NetEvent>) {
+        let mut sync_tick = tokio::time::interval(Duration::from_secs(15));
+        sync_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        sync_tick.tick().await;
         loop {
-            let ev = match tokio::time::timeout(Duration::from_secs(15), rx.recv()).await {
-                Ok(ev) => ev,
-                Err(_) => {
+            tokio::select! {
+                _ = sync_tick.tick() => {
                     if self.connection_state() == "online" {
                         let _ = self.sync_directory_contacts(true).await;
                         let ids = self
@@ -842,77 +841,96 @@ impl AppCore {
                     }
                     continue;
                 }
-            };
-            match ev {
-                Ok(NetEvent::Connected) => {
-                    self.set_connection("online", "已连接");
-                    if let Err(e) = self.flush_profile_dirty().await {
-                        warn!(error = %e, "flush profile failed");
+                ev = rx.recv() => {
+                    match ev {
+                        Ok(NetEvent::Connected) => {
+                            self.set_connection("online", "已连接");
+                            if let Err(e) = self.flush_profile_dirty().await {
+                                warn!(error = %e, "flush profile failed");
+                            }
+                            if let Err(e) = self.flush_outbox().await {
+                                warn!(error = %e, "flush outbox failed");
+                            }
+                            if let Err(e) = self.sync_groups().await {
+                                warn!(error = %e, "sync groups failed");
+                            }
+                            if let Err(e) = self.replenish_opks().await {
+                                warn!(error = %e, "replenish opks failed");
+                            }
+                            if let Err(e) = self.resume_transfers().await {
+                                warn!(error = %e, "resume transfers failed");
+                            }
+                            let _ = self.sync_directory_contacts(true).await;
+                            let contact_ids = self
+                                .db
+                                .lock()
+                                .unwrap()
+                                .list_contacts()
+                                .map(|v| v.into_iter().map(|c| c.user_id).collect::<Vec<_>>())
+                                .unwrap_or_default();
+                            self.refresh_presence(contact_ids).await;
+                            self.emit(ipc::CoreEvent {
+                                kind: Some(ipc::core_event::Kind::Connection(ipc::ConnectionStateEvent {
+                                    state: "online".into(),
+                                    detail: "已连接".into(),
+                                })),
+                            });
+                        }
+                        Ok(NetEvent::Disconnected(detail)) => {
+                            self.set_connection("offline", &detail);
+                        }
+                        Ok(NetEvent::AuthFailed(detail)) => {
+                            self.set_connection("error", &detail);
+                        }
+                        Ok(NetEvent::Kicked(reason)) => {
+                            self.logged_in.store(false, Ordering::SeqCst);
+                            self.set_connection("offline", &reason);
+                            self.emit(ipc::CoreEvent {
+                                kind: Some(ipc::core_event::Kind::LoggedOut(ipc::LoggedOutEvent { reason })),
+                            });
+                            break;
+                        }
+                        Ok(NetEvent::Delivered(deliver)) => {
+                            if let Err(e) = self.handle_delivery(deliver).await {
+                                warn!(error = %e, "incoming delivery handling failed");
+                                let _ = self.ack(&[]).await;
+                            }
+                        }
+                        Ok(NetEvent::GroupStatePushed(sync)) => {
+                            if let Err(e) = self.handle_group_state_push(sync).await {
+                                warn!(error = %e, "group state push failed");
+                            }
+                        }
+                        Ok(NetEvent::GroupDissolvedPushed(msg)) => {
+                            if let Err(e) = self.handle_group_dissolved(&msg).await {
+                                warn!(error = %e, "group dissolved push handling failed");
+                            }
+                        }
+                        Ok(NetEvent::ProfileUpdated(profile)) => {
+                            let is_self = self
+                                .account_summary()
+                                .map(|(id, _)| id == profile.user_id)
+                                .unwrap_or(false);
+                            let needs_dir_sync = !is_self
+                                && self
+                                    .db
+                                    .lock()
+                                    .unwrap()
+                                    .get_contact(&profile.user_id)
+                                    .ok()
+                                    .flatten()
+                                    .map(|c| c.ik_sign_pub.is_empty())
+                                    .unwrap_or(true);
+                            self.handle_profile_updated(profile);
+                            if needs_dir_sync {
+                                let _ = self.sync_directory_contacts(true).await;
+                            }
+                        }
+                        Ok(NetEvent::Toast(t)) => self.toast(t, 1),
+                        Err(broadcast::error::RecvError::Closed) => break,
+                        Err(broadcast::error::RecvError::Lagged(_)) => continue,
                     }
-                    if let Err(e) = self.flush_outbox().await {
-                        warn!(error = %e, "flush outbox failed");
-                    }
-                    if let Err(e) = self.sync_groups().await {
-                        warn!(error = %e, "sync groups failed");
-                    }
-                    if let Err(e) = self.replenish_opks().await {
-                        warn!(error = %e, "replenish opks failed");
-                    }
-                    if let Err(e) = self.resume_transfers().await {
-                        warn!(error = %e, "resume transfers failed");
-                    }
-                    let _ = self.sync_directory_contacts(true).await;
-                    let contact_ids = self
-                        .db
-                        .lock()
-                        .unwrap()
-                        .list_contacts()
-                        .map(|v| v.into_iter().map(|c| c.user_id).collect::<Vec<_>>())
-                        .unwrap_or_default();
-                    self.refresh_presence(contact_ids).await;
-                    self.emit(ipc::CoreEvent {
-                        kind: Some(ipc::core_event::Kind::Connection(ipc::ConnectionStateEvent {
-                            state: "online".into(),
-                            detail: "已连接".into(),
-                        })),
-                    });
                 }
-                Ok(NetEvent::Disconnected(detail)) => {
-                    self.set_connection("offline", &detail);
-                }
-                Ok(NetEvent::AuthFailed(detail)) => {
-                    self.set_connection("error", &detail);
-                }
-                Ok(NetEvent::Kicked(reason)) => {
-                    self.logged_in.store(false, Ordering::SeqCst);
-                    self.set_connection("offline", &reason);
-                    self.emit(ipc::CoreEvent {
-                        kind: Some(ipc::core_event::Kind::LoggedOut(ipc::LoggedOutEvent { reason })),
-                    });
-                    break;
-                }
-                Ok(NetEvent::Delivered(deliver)) => {
-                    if let Err(e) = self.handle_delivery(deliver).await {
-                        warn!(error = %e, "incoming delivery handling failed");
-                        let _ = self.ack(&[]).await;
-                    }
-                }
-                Ok(NetEvent::GroupStatePushed(sync)) => {
-                    if let Err(e) = self.handle_group_state_push(sync).await {
-                        warn!(error = %e, "group state push failed");
-                    }
-                }
-                Ok(NetEvent::GroupDissolvedPushed(msg)) => {
-                    if let Err(e) = self.handle_group_dissolved(&msg).await {
-                        warn!(error = %e, "group dissolved push handling failed");
-                    }
-                }
-                Ok(NetEvent::ProfileUpdated(profile)) => {
-                    self.handle_profile_updated(profile);
-                }
-                Ok(NetEvent::Toast(t)) => self.toast(t, 1),
-                Err(broadcast::error::RecvError::Closed) => break,
-                Err(broadcast::error::RecvError::Lagged(_)) => continue,
             }
         }
     }
@@ -4353,60 +4371,46 @@ fn display_addr(addr: &str) -> String {
 }
 
 fn normalize_addr(addr: &str) -> String {
-    let trimmed = addr
-        .trim()
+    addr.trim()
         .trim_start_matches("wss://")
         .trim_start_matches("https://")
         .trim_start_matches("http://")
-        .trim_end_matches('/');
-    if trimmed.starts_with('[') {
-        return trimmed.to_string();
-    }
-    // Repair legacy "<ipv6>:<port>" values saved without brackets, e.g.
-    // "fe80::e4b5:882b:9b10:9eb6:8443" -> "[fe80::e4b5:882b:9b10:9eb6]:8443".
-    if trimmed.matches(':').count() > 1 {
-        if let Some((host, port)) = trimmed.rsplit_once(':') {
-            if port.parse::<u16>().is_ok()
-                && host.parse::<std::net::Ipv6Addr>().is_ok()
-            {
-                return format!("[{host}]:{port}");
-            }
-        }
-    }
-    trimmed.to_string()
+        .trim_end_matches('/')
+        .to_string()
 }
 
 fn split_server_addr(addr: &str) -> Option<(&str, u16)> {
-    if let Some(rest) = addr.strip_prefix('[') {
-        let (host, port) = rest.split_once("]:")?;
-        if host.is_empty() {
-            return None;
-        }
-        Some((host, port.parse().ok()?))
-    } else {
-        let (host, port) = addr.rsplit_once(':')?;
-        if host.is_empty() || host.contains(':') {
-            return None;
-        }
-        Some((host, port.parse().ok()?))
+    if addr.contains('[') || addr.contains(']') || addr.matches(':').count() != 1 {
+        return None;
     }
+    let (host, port) = addr.rsplit_once(':')?;
+    let host = host.trim();
+    if host.is_empty() {
+        return None;
+    }
+    Some((host, port.trim().parse().ok()?))
 }
 
 fn server_addr_problem(addr: &str) -> Option<String> {
+    if addr.contains('[') || addr.contains(']') || addr.matches(':').count() > 1 {
+        return Some("仅支持 IPv4 地址，不支持 IPv6（格式例如 192.168.1.10:8443）".into());
+    }
     let Some((host, port)) = split_server_addr(addr) else {
-        return Some("地址格式应为 host:port（IPv6 需写作 [地址]:端口）".into());
+        return Some("地址格式应为 IPv4:端口（例如 192.168.1.10:8443）".into());
     };
     if port == 0 {
         return Some("端口号无效".into());
     }
-    if let Ok(v6) = host.parse::<std::net::Ipv6Addr>() {
-        if (v6.segments()[0] & 0xffc0) == 0xfe80 {
-            // Link-local IPv6 needs a scope/interface id, which is not stored
-            // with the address and cannot be guessed reliably.
-            return Some("不支持链路本地 IPv6 地址，请使用局域网 IPv4 地址".into());
-        }
-        if v6.is_unspecified() {
-            return Some("服务器地址无效".into());
+    if host.parse::<std::net::Ipv6Addr>().is_ok() {
+        return Some("仅支持 IPv4 地址，不支持 IPv6".into());
+    }
+    if let Ok(v4) = host.parse::<std::net::Ipv4Addr>() {
+        if v4.is_unspecified()
+            || v4.is_multicast()
+            || v4.is_broadcast()
+            || (v4.octets()[0] == 169 && v4.octets()[1] == 254)
+        {
+            return Some("请使用有效的局域网 IPv4 地址（不支持 0.0.0.0、组播或 169.254.x.x）".into());
         }
     }
     None

@@ -28,7 +28,6 @@
 #include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QImageReader>
-#include <QInputDialog>
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
@@ -36,7 +35,6 @@
 #include <QListView>
 #include <QListWidget>
 #include <QMenu>
-#include <QMessageBox>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
@@ -87,32 +85,32 @@ public:
     explicit NavBar(QWidget* parent = nullptr) : QWidget(parent) {
         setObjectName(QStringLiteral("NavBar"));
         setProperty("dragWindow", true);
-        setFixedWidth(56);
+        setFixedWidth(76);
         auto* lay = new QVBoxLayout(this);
-        lay->setContentsMargins(6, 18, 6, 10);
-        lay->setSpacing(8);
+        lay->setContentsMargins(10, 16, 10, 12);
+        lay->setSpacing(10);
 
         avatar_ = new AvatarWidget(this);
-        avatar_->setSize(36);
+        avatar_->setSize(40);
         avatar_->setClickable(true);
         auto* avWrap = new QHBoxLayout();
-        avWrap->setContentsMargins(0, 0, 0, 6);
+        avWrap->setContentsMargins(0, 0, 0, 8);
         avWrap->addWidget(avatar_, 0, Qt::AlignHCenter);
         lay->addLayout(avWrap);
         QObject::connect(avatar_, &AvatarWidget::clicked, this, [this]() {
             if (onAvatar) onAvatar();
         });
 
-        addButton(lay, Icon::Chat, QStringLiteral("聊天"), 0);
-        addButton(lay, Icon::Contacts, QStringLiteral("通讯录"), 1);
-        addButton(lay, Icon::Folder, QStringLiteral("聊天文件"), 2);
+        addButton(lay, Icon::Chat, Icon::ChatFilled, QStringLiteral("聊天"), 0);
+        addButton(lay, Icon::Contacts, Icon::ContactsFilled, QStringLiteral("通讯录"), 1);
+        addButton(lay, Icon::Folder, Icon::FolderFilled, QStringLiteral("聊天文件"), 2);
         lay->addStretch(1);
-        addButton(lay, Icon::Settings, QStringLiteral("设置"), 3);
+        addButton(lay, Icon::Settings, Icon::SettingsFilled, QStringLiteral("设置"), 3);
 
         dot_ = new QLabel(QStringLiteral("●"), this);
         dot_->setAlignment(Qt::AlignCenter);
-        dot_->setFixedHeight(16);
-        dot_->setStyleSheet(QStringLiteral("color:#8E8E93; font-size:10px;"));
+        dot_->setFixedHeight(14);
+        dot_->setStyleSheet(QStringLiteral("color:#7a7a7a; font-size:9px;"));
         dot_->setToolTip(QStringLiteral("未连接"));
         lay->addWidget(dot_, 0, Qt::AlignHCenter);
     }
@@ -125,8 +123,8 @@ public:
 
     void setConnected(bool ok) {
         connected_ = ok;
-        dot_->setStyleSheet(ok ? QStringLiteral("color:#07C160; font-size:10px;")
-                               : QStringLiteral("color:#8E8E93; font-size:10px;"));
+        dot_->setStyleSheet(ok ? QStringLiteral("color:#0066cc; font-size:9px;")
+                               : QStringLiteral("color:#7a7a7a; font-size:9px;"));
         dot_->setToolTip(ok ? QStringLiteral("已连接") : QStringLiteral("未连接"));
     }
 
@@ -146,24 +144,25 @@ private:
     struct Item {
         QToolButton* btn;
         Icon icon;
+        Icon activeIcon;
         UnreadBadge* badge;
     };
 
-    void addButton(QVBoxLayout* lay, Icon icon, const QString& tip, int index) {
+    void addButton(QVBoxLayout* lay, Icon icon, Icon activeIcon, const QString& tip, int index) {
         auto* btn = new QToolButton(this);
         btn->setObjectName(QStringLiteral("NavButton"));
         btn->setCheckable(true);
         btn->setAutoExclusive(true);
-        btn->setFixedSize(40, 40);
+        btn->setFixedSize(44, 44);
         btn->setIconSize(QSize(22, 22));
         btn->setToolTip(tip);
         btn->setAccessibleName(tip);
         btn->setCursor(Qt::PointingHandCursor);
         auto* badge = new UnreadBadge(btn);
-        badge->move(22, 2);
+        badge->move(26, 4);
         badge->raise();
         lay->addWidget(btn, 0, Qt::AlignHCenter);
-        items_.push_back({btn, icon, badge});
+        items_.push_back({btn, icon, activeIcon, badge});
         QObject::connect(btn, &QToolButton::clicked, this, [this, index]() {
             setPage(index);
             if (onPage) onPage(index);
@@ -177,9 +176,9 @@ private:
 
     void updateIcon(Item& it) {
         const auto& t = ThemeManager::instance().theme();
-        const QColor inactive = t.dark ? QColor("#8E8E93") : QColor("#5B5B5B");
-        const QColor c = it.btn->isChecked() ? t.accent : inactive;
-        it.btn->setIcon(makeIcon(it.icon, c, 22));
+        const bool active = it.btn->isChecked();
+        const QColor c = active ? t.accent : t.muted;
+        it.btn->setIcon(makeIcon(active ? it.activeIcon : it.icon, c, 22));
     }
 
     QVector<Item> items_;
@@ -187,8 +186,6 @@ private:
     QLabel* dot_ = nullptr;
     bool connected_ = false;
 };
-
-// ---------------- SearchOverlay ----------------
 
 class SearchOverlay : public QWidget {
 public:
@@ -198,17 +195,17 @@ public:
         panel_ = new QFrame(this);
         panel_->setObjectName(QStringLiteral("SearchPanel"));
         auto* lay = new QVBoxLayout(panel_);
-        lay->setContentsMargins(18, 16, 18, 14);
+        lay->setContentsMargins(22, 20, 22, 16);
         lay->setSpacing(10);
 
         auto* topRow = new QHBoxLayout();
         auto* title = new QLabel(QStringLiteral("搜索"), panel_);
-        title->setStyleSheet(QStringLiteral("font-size:17px; font-weight:600;"));
+        title->setStyleSheet(QStringLiteral("font-size:21px; font-weight:600; letter-spacing:0.2px;"));
         topRow->addWidget(title);
         topRow->addStretch(1);
         auto* closeBtn = new QToolButton(panel_);
         closeBtn->setIcon(makeIcon(Icon::Close, ThemeManager::instance().theme().subText, 13));
-        closeBtn->setFixedSize(26, 26);
+        closeBtn->setFixedSize(32, 32);
         connect(closeBtn, &QToolButton::clicked, this, &QWidget::hide);
         topRow->addWidget(closeBtn);
         lay->addLayout(topRow);
@@ -217,7 +214,7 @@ public:
         edit_->setObjectName(QStringLiteral("SearchBox"));
         edit_->setPlaceholderText(QStringLiteral("搜索联系人、群聊、聊天记录、文件"));
         edit_->setClearButtonEnabled(true);
-        edit_->setMinimumHeight(36);
+        edit_->setMinimumHeight(44);
         edit_->addAction(makeIcon(Icon::Search, ThemeManager::instance().theme().muted, 15),
                          QLineEdit::LeadingPosition);
         lay->addWidget(edit_);
@@ -250,7 +247,7 @@ public:
         list_ = new QListWidget(panel_);
         list_->setStyleSheet(QStringLiteral(
             "QListWidget { background: transparent; border: none; }"
-            "QListWidget::item { padding: 6px 8px; border-radius: 6px; }"
+            "QListWidget::item { padding: 7px 10px; border-radius: 8px; }"
             "QListWidget::item:selected { background: rgba(7,193,96,0.14); }"));
         lay->addWidget(list_, 1);
         auto* hint = new QLabel(QStringLiteral("Esc 关闭 · 点击打开对应聊天或文件"), panel_);
@@ -309,9 +306,9 @@ protected:
     }
     void resizeEvent(QResizeEvent* e) override {
         QWidget::resizeEvent(e);
-        const int w = qMin(680, width() - 80);
-        const int h = qMin(560, height() - 100);
-        panel_->setGeometry((width() - w) / 2, 52, w, h);
+        const int w = qMin(720, width() - 120);
+        const int h = qMin(600, height() - 140);
+        panel_->setGeometry((width() - w) / 2, 72, w, h);
     }
     void mousePressEvent(QMouseEvent* e) override {
         if (!panel_->geometry().contains(e->pos())) hide();
@@ -340,11 +337,11 @@ private:
         const auto& t = ThemeManager::instance().theme();
         panel_->setStyleSheet(QStringLiteral(
                                   "QFrame#SearchPanel { background:%1; border:1px solid %2; "
-                                  "border-radius:10px; }")
+                                  "border-radius:18px; }")
                                   .arg(t.cardBg.name(), t.border.name()));
         list_->setStyleSheet(QStringLiteral(
                                  "QListWidget { background: transparent; border: none; }"
-                                 "QListWidget::item { padding: 6px 8px; border-radius: 6px; }"
+                                 "QListWidget::item { padding: 7px 10px; border-radius: 8px; }"
                                  "QListWidget::item:selected { background:%1; }")
                                  .arg(t.accentSoft.name()));
     }
@@ -393,7 +390,7 @@ private:
         item->setFlags(Qt::NoItemFlags);
         QFont f = item->font();
         f.setPixelSize(11);
-        f.setWeight(QFont::Medium);
+        f.setWeight(QFont::DemiBold);
         item->setFont(f);
         item->setForeground(ThemeManager::instance().theme().muted);
         item->setSizeHint(QSize(0, 26));
@@ -500,8 +497,8 @@ static QWidget* makeCard(QWidget* parent, const QString& title, QVBoxLayout** bo
     auto* card = new QWidget(parent);
     card->setObjectName(QStringLiteral("SettingsCard"));
     auto* v = new QVBoxLayout(card);
-    v->setContentsMargins(20, 16, 20, 16);
-    v->setSpacing(10);
+    v->setContentsMargins(24, 20, 24, 22);
+    v->setSpacing(12);
     auto* t = new QLabel(title, card);
     t->setObjectName(QStringLiteral("SectionTitle"));
     v->addWidget(t);
@@ -617,7 +614,7 @@ void MainWindow::start() {
 QWidget* MainWindow::buildWindowControls(QWidget* parent) {
     auto* bar = new QWidget(parent);
     bar->setObjectName(QStringLiteral("WindowControls"));
-    bar->setFixedSize(108, 26);
+    bar->setFixedSize(184, 44);
     auto* lay = new QHBoxLayout(bar);
     lay->setContentsMargins(0, 0, 0, 0);
     lay->setSpacing(0);
@@ -625,12 +622,34 @@ QWidget* MainWindow::buildWindowControls(QWidget* parent) {
     auto makeBtn = [&](Icon icon, const QString& tip, const char* objName) {
         auto* b = new QToolButton(bar);
         b->setObjectName(QString::fromLatin1(objName));
-        b->setFixedSize(36, 26);
-        b->setIcon(makeIcon(icon, ThemeManager::instance().theme().subText, 13));
+        b->setFixedSize(46, 44);
+        b->setIcon(makeIcon(icon, QColor("#CCCCCC"), 14));
         b->setToolTip(tip);
         b->setAccessibleName(tip);
+        b->setCursor(Qt::PointingHandCursor);
         return b;
     };
+
+    pinBtn_ = makeBtn(Icon::Pin, QStringLiteral("置顶窗口"), "WinCtrlBtn");
+    pinBtn_->setCheckable(true);
+    pinBtn_->setProperty("ctrlIcon", static_cast<int>(Icon::Pin));
+    connect(pinBtn_, &QToolButton::clicked, this, [this](bool checked) {
+        alwaysOnTop_ = checked;
+        pinBtn_->setIcon(makeIcon(checked ? Icon::PinFilled : Icon::Pin,
+                                  checked ? QColor("#2997FF") : QColor("#CCCCCC"), 14));
+        pinBtn_->setToolTip(checked ? QStringLiteral("取消置顶") : QStringLiteral("置顶窗口"));
+        setWindowFlag(Qt::WindowStaysOnTopHint, checked);
+        show();
+        raise();
+        activateWindow();
+#ifdef Q_OS_WIN
+        const DWORD cornerPreference = 2; // DWMWCP_ROUND
+        DwmSetWindowAttribute(reinterpret_cast<HWND>(winId()), 33, &cornerPreference,
+                              sizeof(cornerPreference));
+#endif
+    });
+    lay->addWidget(pinBtn_);
+
     auto* minBtn = makeBtn(Icon::Minus, QStringLiteral("最小化"), "WinCtrlBtn");
     minBtn->setProperty("ctrlIcon", static_cast<int>(Icon::Minus));
     connect(minBtn, &QToolButton::clicked, this, &QWidget::showMinimized);
@@ -652,23 +671,52 @@ QWidget* MainWindow::buildWindowControls(QWidget* parent) {
 void MainWindow::buildUi() {
     auto* root = new QWidget(this);
     root->setObjectName(QStringLiteral("Root"));
-    auto* body = new QHBoxLayout(root);
+    auto* rootLay = new QVBoxLayout(root);
+    rootLay->setContentsMargins(0, 0, 0, 0);
+    rootLay->setSpacing(0);
+
+    // Apple global-nav grammar: slim pure-black 44px top bar with brand and controls.
+    auto* topBar = new QWidget(root);
+    topBar->setObjectName(QStringLiteral("TopBar"));
+    topBar->setFixedHeight(44);
+    topBar->setProperty("dragWindow", true);
+    topBar->installEventFilter(this);
+    auto* topLay = new QHBoxLayout(topBar);
+    topLay->setContentsMargins(18, 0, 0, 0);
+    topLay->setSpacing(10);
+    auto* logoLbl = new QLabel(topBar);
+    logoLbl->setPixmap(appLogoPixmap(22, 2.0));
+    topLay->addWidget(logoLbl);
+    auto* brandLbl = new QLabel(QStringLiteral("邻犀"), topBar);
+    topLay->addWidget(brandLbl);
+    auto* metaLbl = new QLabel(QStringLiteral("局域网 · 端到端加密"), topBar);
+    metaLbl->setObjectName(QStringLiteral("Hint"));
+    topLay->addWidget(metaLbl);
+    topLay->addStretch(1);
+    winControls_ = buildWindowControls(topBar);
+    topLay->addWidget(winControls_);
+    rootLay->addWidget(topBar);
+
+    auto* bodyWidget = new QWidget(root);
+    auto* body = new QHBoxLayout(bodyWidget);
     body->setContentsMargins(0, 0, 0, 0);
     body->setSpacing(0);
 
-    nav_ = new NavBar(root);
+    nav_ = new NavBar(bodyWidget);
     nav_->installEventFilter(this);
     body->addWidget(nav_);
 
-    auto* content = new QWidget(root);
+    auto* content = new QWidget(bodyWidget);
     auto* contentLay = new QVBoxLayout(content);
     contentLay->setContentsMargins(0, 0, 0, 0);
     contentLay->setSpacing(0);
 
     connBanner_ = new QFrame(content);
     connBanner_->setObjectName(QStringLiteral("ConnectionBanner"));
+    connBanner_->setProperty("dragWindow", true);
+    connBanner_->installEventFilter(this);
     auto* bannerLay = new QHBoxLayout(connBanner_);
-    bannerLay->setContentsMargins(12, 5, 12, 5);
+    bannerLay->setContentsMargins(144, 5, 144, 5);
     bannerLay->setSpacing(0);
     connBannerLabel_ = new QLabel(connBanner_);
     connBannerLabel_->setAlignment(Qt::AlignCenter);
@@ -683,11 +731,8 @@ void MainWindow::buildUi() {
     pages_->addWidget(buildSettingsPage());
     contentLay->addWidget(pages_, 1);
     body->addWidget(content, 1);
+    rootLay->addWidget(bodyWidget, 1);
     setCentralWidget(root);
-
-    winControls_ = buildWindowControls(root);
-    winControls_->move(width() - winControls_->width(), 0);
-    winControls_->raise();
 
     nav_->onPage = [this](int index) {
         pages_->setCurrentIndex(index);
@@ -698,9 +743,9 @@ void MainWindow::buildUi() {
         if (index == 2) loadFiles();
         if (index == 3) {
             refreshProfileCard();
+            loadContactGroups();
             loadSettings();
         }
-        if (winControls_) winControls_->raise();
     };
     nav_->onAvatar = [this]() { showProfileMenu(); };
     nav_->setPage(0);
@@ -714,32 +759,42 @@ QWidget* MainWindow::buildChatsPage() {
 
     auto* panel = new QWidget(page);
     panel->setObjectName(QStringLiteral("SessionPanel"));
-    panel->setFixedWidth(264);
+    panel->setFixedWidth(280);
     auto* pv = new QVBoxLayout(panel);
     pv->setContentsMargins(0, 0, 0, 0);
     pv->setSpacing(0);
 
     auto* header = new QWidget(panel);
-    header->setFixedHeight(60);
+    header->setFixedHeight(106);
     header->setProperty("dragWindow", true);
     header->installEventFilter(this);
-    auto* hh = new QHBoxLayout(header);
-    hh->setContentsMargins(12, 18, 12, 10);
+    auto* hv = new QVBoxLayout(header);
+    hv->setContentsMargins(16, 24, 14, 10);
+    hv->setSpacing(10);
+    auto* pageTitle = new QLabel(QStringLiteral("聊天"), header);
+    pageTitle->setObjectName(QStringLiteral("SidebarTitle"));
+    hv->addWidget(pageTitle);
+    auto* hh = new QHBoxLayout();
+    hh->setContentsMargins(0, 0, 0, 0);
     hh->setSpacing(8);
     sessionSearch_ = new QLineEdit(header);
     sessionSearch_->setObjectName(QStringLiteral("SearchBox"));
-    sessionSearch_->setPlaceholderText(QStringLiteral("搜索"));
-    sessionSearch_->setFixedHeight(28);
+    sessionSearch_->setPlaceholderText(QStringLiteral("搜索会话与消息"));
+    sessionSearch_->setFixedHeight(34);
     sessionSearch_->addAction(makeIcon(Icon::Search, ThemeManager::instance().theme().muted, 14),
                               QLineEdit::LeadingPosition);
     hh->addWidget(sessionSearch_, 1);
     auto* plus = new QToolButton(header);
     plus->setObjectName(QStringLiteral("SessionPlus"));
-    plus->setFixedSize(28, 28);
-    plus->setIcon(makeIcon(Icon::Plus, ThemeManager::instance().theme().subText, 15));
+    plus->setProperty("plusIcon", static_cast<int>(Icon::Plus));
+    plus->setFixedSize(34, 34);
+    plus->setIcon(makeIcon(Icon::Plus, ThemeManager::instance().theme().text, 15));
+    plus->setIconSize(QSize(15, 15));
     plus->setToolTip(QStringLiteral("发起群聊 / 添加联系人"));
     plus->setAccessibleName(QStringLiteral("新建"));
+    plus->setCursor(Qt::PointingHandCursor);
     hh->addWidget(plus);
+    hv->addLayout(hh);
     pv->addWidget(header);
 
     connectionLabel_ = new QLabel(QStringLiteral("正在连接服务器…"), panel);
@@ -769,11 +824,12 @@ QWidget* MainWindow::buildChatsPage() {
 
     auto* plusMenu = new QMenu(plus);
     preparePopupMenu(plusMenu);
-    plus->setMenu(plusMenu);
-    plus->setPopupMode(QToolButton::InstantPopup);
     auto* actGroup = plusMenu->addAction(QStringLiteral("发起群聊"));
     auto* actAdd = plusMenu->addAction(QStringLiteral("添加联系人"));
     auto* actSearch = plusMenu->addAction(QStringLiteral("搜索"));
+    connect(plus, &QToolButton::clicked, this, [plus, plusMenu]() {
+        plusMenu->exec(plus->mapToGlobal(QPoint(0, plus->height() + 4)));
+    });
     connect(actGroup, &QAction::triggered, this, &MainWindow::showGroupCreate);
     connect(actAdd, &QAction::triggered, this, &MainWindow::showAddContact);
     connect(actSearch, &QAction::triggered, this, &MainWindow::showSearch);
@@ -856,6 +912,11 @@ QWidget* MainWindow::buildChatsPage() {
     connect(chat_, &ChatPanel::messageAction, this, &MainWindow::handleMessageAction);
     connect(chat_, &ChatPanel::messageContextMenu, this, &MainWindow::showMessageMenu);
     connect(chat_, &ChatPanel::searchRequested, this, &MainWindow::showSearch);
+    connect(chat_, &ChatPanel::infoRequested, this, [this](const QString& convId, bool group) {
+        if (convId.isEmpty()) return;
+        if (group) showGroupInfo(convId);
+        else showChatInfo(convId);
+    });
     connect(chat_, &ChatPanel::screenshotRequested, this, &MainWindow::startScreenshot);
     connect(chat_, &ChatPanel::historyRequested, this,
             [this]() { showChatFiles(currentConvId_); });
@@ -877,63 +938,75 @@ QWidget* MainWindow::buildContactsPage() {
 
     auto* left = new QWidget(page);
     left->setObjectName(QStringLiteral("SessionPanel"));
-    left->setFixedWidth(264);
+    left->setFixedWidth(280);
     auto* lv = new QVBoxLayout(left);
     lv->setContentsMargins(0, 0, 0, 0);
     lv->setSpacing(0);
     auto* header = new QWidget(left);
-    header->setFixedHeight(60);
+    header->setFixedHeight(106);
     header->setProperty("dragWindow", true);
     header->installEventFilter(this);
-    auto* hh = new QHBoxLayout(header);
-    hh->setContentsMargins(12, 18, 12, 10);
-    hh->setSpacing(6);
+    auto* hv = new QVBoxLayout(header);
+    hv->setContentsMargins(16, 24, 14, 10);
+    hv->setSpacing(10);
+    auto* titleLbl = new QLabel(QStringLiteral("通讯录"), header);
+    titleLbl->setObjectName(QStringLiteral("SidebarTitle"));
+    hv->addWidget(titleLbl);
+    auto* hh = new QHBoxLayout();
+    hh->setContentsMargins(0, 0, 0, 0);
+    hh->setSpacing(8);
     contactSearch_ = new QLineEdit(header);
     contactSearch_->setObjectName(QStringLiteral("SearchBox"));
     contactSearch_->setPlaceholderText(QStringLiteral("搜索联系人"));
-    contactSearch_->setFixedHeight(28);
+    contactSearch_->setFixedHeight(34);
     contactSearch_->addAction(makeIcon(Icon::Search, ThemeManager::instance().theme().muted, 14),
                               QLineEdit::LeadingPosition);
     hh->addWidget(contactSearch_, 1);
     auto* add = new QToolButton(header);
     add->setObjectName(QStringLiteral("SessionPlus"));
-    add->setFixedSize(28, 28);
-    add->setIcon(makeIcon(Icon::Plus, ThemeManager::instance().theme().subText, 15));
+    add->setProperty("plusIcon", static_cast<int>(Icon::Plus));
+    add->setFixedSize(34, 34);
+    add->setIcon(makeIcon(Icon::Plus, ThemeManager::instance().theme().text, 15));
+    add->setIconSize(QSize(15, 15));
     add->setToolTip(QStringLiteral("添加联系人"));
     add->setAccessibleName(QStringLiteral("添加联系人"));
+    add->setCursor(Qt::PointingHandCursor);
     hh->addWidget(add);
     groupBtn_ = new QToolButton(header);
     groupBtn_->setObjectName(QStringLiteral("SessionPlus"));
-    groupBtn_->setFixedSize(28, 28);
-    groupBtn_->setIcon(makeIcon(Icon::Folder, ThemeManager::instance().theme().subText, 15));
+    groupBtn_->setProperty("plusIcon", static_cast<int>(Icon::Folder));
+    groupBtn_->setFixedSize(34, 34);
+    groupBtn_->setIcon(makeIcon(Icon::Folder, ThemeManager::instance().theme().text, 15));
+    groupBtn_->setIconSize(QSize(15, 15));
     groupBtn_->setToolTip(QStringLiteral("管理分组"));
     groupBtn_->setAccessibleName(QStringLiteral("管理分组"));
+    groupBtn_->setCursor(Qt::PointingHandCursor);
     hh->addWidget(groupBtn_);
+    hv->addLayout(hh);
     lv->addWidget(header);
     contactList_ = new QListWidget(left);
-    contactList_->setStyleSheet(QStringLiteral(
-        "QListWidget { background: transparent; border: none; outline: none; }"
-        "QListWidget::item { border: none; }"
-        "QListWidget::item:selected { background: rgba(127,127,127,0.12); border-radius:6px; }"));
+    contactList_->setObjectName(QStringLiteral("ContactList"));
     lv->addWidget(contactList_, 1);
     h->addWidget(left);
 
     contactDetail_ = new QWidget(page);
+    contactDetail_->setObjectName(QStringLiteral("ContactDetail"));
     contactDetail_->setProperty("dragWindow", true);
     contactDetail_->installEventFilter(this);
     auto* dv = new QVBoxLayout(contactDetail_);
-    dv->setContentsMargins(40, 40, 40, 40);
+    dv->setContentsMargins(48, 48, 48, 48);
     dv->addStretch(1);
     auto* avRow = new QHBoxLayout();
     contactAvatar_ = new AvatarWidget(contactDetail_);
-    contactAvatar_->setSize(84);
+    contactAvatar_->setSize(104);
     avRow->addStretch(1);
     avRow->addWidget(contactAvatar_);
     avRow->addStretch(1);
     dv->addLayout(avRow);
+    dv->addSpacing(12);
     contactName_ = new QLabel(QStringLiteral("选择一个联系人"), contactDetail_);
     contactName_->setAlignment(Qt::AlignCenter);
-    contactName_->setStyleSheet(QStringLiteral("font-size:22px; font-weight:600;"));
+    contactName_->setStyleSheet(QStringLiteral("font-size:34px; font-weight:600; letter-spacing:-0.4px;"));
     dv->addWidget(contactName_);
     contactId_ = new QLabel(QString(), contactDetail_);
     contactId_->setObjectName(QStringLiteral("Sub"));
@@ -952,6 +1025,8 @@ QWidget* MainWindow::buildContactsPage() {
     btnRow->addStretch(1);
     contactChatBtn_ = new QPushButton(QStringLiteral("发送消息"), contactDetail_);
     contactChatBtn_->setObjectName(QStringLiteral("Primary"));
+    contactChatBtn_->setMinimumHeight(44);
+    contactChatBtn_->setCursor(Qt::PointingHandCursor);
     contactChatBtn_->setEnabled(false);
     btnRow->addWidget(contactChatBtn_);
     btnRow->addStretch(1);
@@ -1008,7 +1083,7 @@ QWidget* MainWindow::buildContactsPage() {
                     contactName_->setText(display + QStringLiteral("（我）"));
                     contactId_->setText(QStringLiteral("ID：") + myId_);
                     contactStatus_->setText(
-                        QStringLiteral("<span style='color:#07C160'>●</span> 当前账号"));
+                        QStringLiteral("<span style='color:#0066CC'>●</span> 当前账号"));
                     const QString groupName = contactGroupNameFor(myId_);
                     contactGroupsLabel_->setText(
                         groupName.isEmpty() ? QStringLiteral("未分组")
@@ -1025,8 +1100,8 @@ QWidget* MainWindow::buildContactsPage() {
                     contactName_->setText(name);
                     contactId_->setText(QStringLiteral("ID：") + s(c.user_id));
                     contactStatus_->setText(
-                        c.online ? QStringLiteral("<span style='color:#07C160'>●</span> 在线")
-                                 : QStringLiteral("<span style='color:#8E8E93'>○</span> 离线"));
+                        c.online ? QStringLiteral("<span style='color:#0066CC'>●</span> 在线")
+                                 : QStringLiteral("<span style='color:#7A7A7A'>○</span> 离线"));
                     const QString groupName = contactGroupNameFor(selectedContact_);
                     contactGroupsLabel_->setText(
                         groupName.isEmpty() ? QStringLiteral("未分组")
@@ -1059,8 +1134,8 @@ QWidget* MainWindow::buildFilesPage() {
     page->setProperty("dragWindow", true);
     page->installEventFilter(this);
     auto* v = new QVBoxLayout(page);
-    v->setContentsMargins(28, 32, 28, 20);
-    v->setSpacing(10);
+    v->setContentsMargins(40, 28, 40, 28);
+    v->setSpacing(12);
 
     auto* head = new QHBoxLayout();
     auto* t = new QLabel(QStringLiteral("聊天文件"), page);
@@ -1093,33 +1168,27 @@ QWidget* MainWindow::buildSettingsPage() {
     outer->setContentsMargins(0, 0, 0, 0);
     outer->setSpacing(0);
 
-    auto* dragBar = new QWidget(page);
-    dragBar->setFixedHeight(30);
-    dragBar->setProperty("dragWindow", true);
-    dragBar->installEventFilter(this);
-    outer->addWidget(dragBar);
-
     auto* scroll = new QScrollArea(page);
+    scroll->setObjectName(QStringLiteral("SettingsScroll"));
     scroll->setWidgetResizable(true);
+    scroll->setAlignment(Qt::AlignHCenter | Qt::AlignTop);
     scroll->setFrameShape(QFrame::NoFrame);
-    scroll->setStyleSheet(QStringLiteral(
-        "QScrollArea { background: transparent; border: none; }"
-        "QScrollArea > QWidget > QWidget { background: transparent; }"));
+    scroll->viewport()->setObjectName(QStringLiteral("SettingsViewport"));
     scroll->viewport()->setAutoFillBackground(false);
-    scroll->viewport()->setStyleSheet(QStringLiteral("background: transparent;"));
     auto* content = new QWidget(scroll);
     content->setObjectName(QStringLiteral("SettingsScrollContent"));
     content->setAutoFillBackground(false);
+    content->setMaximumWidth(920);
     auto* v = new QVBoxLayout(content);
-    v->setContentsMargins(40, 8, 40, 30);
-    v->setSpacing(14);
+    v->setContentsMargins(40, 18, 40, 40);
+    v->setSpacing(20);
 
     auto* headerBox = new QWidget(content);
     headerBox->setProperty("dragWindow", true);
     headerBox->installEventFilter(this);
     auto* headerLay = new QVBoxLayout(headerBox);
-    headerLay->setContentsMargins(0, 0, 0, 4);
-    headerLay->setSpacing(4);
+    headerLay->setContentsMargins(0, 0, 0, 8);
+    headerLay->setSpacing(6);
     auto* title = new QLabel(QStringLiteral("设置"), headerBox);
     title->setObjectName(QStringLiteral("PageTitle"));
     headerLay->addWidget(title);
@@ -1148,7 +1217,7 @@ QWidget* MainWindow::buildSettingsPage() {
     profileNickEdit_ = new QLineEdit(profileCard);
     profileNickEdit_->setObjectName(QStringLiteral("FormInput"));
     profileNickEdit_->setPlaceholderText(QStringLiteral("输入显示昵称"));
-    profileNickEdit_->setMinimumHeight(34);
+    profileNickEdit_->setMinimumHeight(44);
     nickRow->addWidget(nickLbl);
     nickRow->addWidget(profileNickEdit_, 1);
     profMeta->addLayout(nickRow);
@@ -1157,12 +1226,13 @@ QWidget* MainWindow::buildSettingsPage() {
     grpRow->setSpacing(8);
     auto* grpLbl = new QLabel(QStringLiteral("分组"), profileCard);
     grpLbl->setFixedWidth(48);
-    profileGroupCombo_ = new QComboBox(profileCard);
-    profileGroupCombo_->setMinimumHeight(32);
+    profileGroupCombo_ = new StyledComboBox(profileCard);
+    profileGroupCombo_->setFixedHeight(44);
     profileGroupCombo_->setMaxVisibleItems(8);
-    profileGroupCombo_->setView(new QListView(profileGroupCombo_));
     auto* newGrpBtn = new QPushButton(QStringLiteral("新建分组"), profileCard);
     newGrpBtn->setObjectName(QStringLiteral("Ghost"));
+    newGrpBtn->setMinimumHeight(40);
+    newGrpBtn->setCursor(Qt::PointingHandCursor);
     grpRow->addWidget(grpLbl);
     grpRow->addWidget(profileGroupCombo_, 1);
     grpRow->addWidget(newGrpBtn);
@@ -1193,13 +1263,15 @@ QWidget* MainWindow::buildSettingsPage() {
         const auto& preset = presets.at(i);
         auto* btn = new QToolButton(profileCard);
         btn->setObjectName(QStringLiteral("AvatarPresetBtn"));
+        btn->setAutoRaise(false);
+        btn->setToolButtonStyle(Qt::ToolButtonIconOnly);
         btn->setCheckable(true);
-        btn->setFixedSize(46, 46);
-        btn->setIconSize(QSize(36, 36));
+        btn->setFixedSize(52, 52);
+        btn->setIconSize(QSize(44, 44));
         btn->setCursor(Qt::PointingHandCursor);
         btn->setToolTip(preset.label);
         btn->setProperty("avatarId", preset.id);
-        btn->setIcon(QIcon(avatarPixmapForSpec(preset.id, 36)));
+        btn->setIcon(QIcon(avatarPixmapForSpec(preset.id, 72)));
         profileAvatarGroup_->addButton(btn, i);
         profilePresetBtns_.push_back(btn);
         grid->addWidget(btn, i / 8, i % 8);
@@ -1260,14 +1332,14 @@ QWidget* MainWindow::buildSettingsPage() {
     themeLightBtn_->setObjectName(QStringLiteral("ThemeSegBtn"));
     themeLightBtn_->setCheckable(true);
     themeLightBtn_->setCursor(Qt::PointingHandCursor);
-    themeLightBtn_->setFixedHeight(28);
-    themeLightBtn_->setMinimumWidth(68);
+    themeLightBtn_->setFixedHeight(30);
+    themeLightBtn_->setMinimumWidth(76);
     themeDarkBtn_ = new QPushButton(QStringLiteral("深色"), themeTrack);
     themeDarkBtn_->setObjectName(QStringLiteral("ThemeSegBtn"));
     themeDarkBtn_->setCheckable(true);
     themeDarkBtn_->setCursor(Qt::PointingHandCursor);
-    themeDarkBtn_->setFixedHeight(28);
-    themeDarkBtn_->setMinimumWidth(68);
+    themeDarkBtn_->setFixedHeight(30);
+    themeDarkBtn_->setMinimumWidth(76);
     auto* themeGroup = new QButtonGroup(themeTrack);
     themeGroup->setExclusive(true);
     themeGroup->addButton(themeLightBtn_, 0);
@@ -1439,7 +1511,7 @@ static QIcon unreadTrayIcon() {
     const int r = qMax(4, pm.width() / 5);
     const QRectF badge(pm.width() - 2 * r - 1, pm.height() - 2 * r - 1, 2 * r, 2 * r);
     p.setPen(QPen(Qt::white, 1.5));
-    p.setBrush(QColor("#FA5151"));
+    p.setBrush(QColor("#D70015"));
     p.drawEllipse(badge);
     p.end();
     return QIcon(pm);
@@ -1465,11 +1537,19 @@ void MainWindow::buildTray() {
         showNormal();
         raise();
         activateWindow();
+        stopTaskbarFlash();
     });
     connect(quitAction_, &QAction::triggered, this, [this]() {
         quitting_ = true;
         ipc_->requestShutdown(QStringLiteral("tray_quit"));
         QTimer::singleShot(120, qApp, &QCoreApplication::quit);
+    });
+    connect(tray_, &QSystemTrayIcon::messageClicked, this, [this]() {
+        showNormal();
+        raise();
+        activateWindow();
+        if (!lastNotifyConvId_.isEmpty()) openConversation(lastNotifyConvId_);
+        stopTaskbarFlash();
     });
     connect(tray_, &QSystemTrayIcon::activated, this,
             [this](QSystemTrayIcon::ActivationReason reason) {
@@ -1477,6 +1557,11 @@ void MainWindow::buildTray() {
                     showNormal();
                     raise();
                     activateWindow();
+                    if (!lastNotifyConvId_.isEmpty() && sessionModel_ &&
+                        sessionModel_->totalUnread() > 0) {
+                        openConversation(lastNotifyConvId_);
+                    }
+                    stopTaskbarFlash();
                 }
             });
 }
@@ -1560,7 +1645,7 @@ void MainWindow::loadContacts() {
         }
         contactModel_->setContacts(contacts_);
         rebuildContacts();
-        refreshProfileCard();
+        refreshProfileGroupOptions();
         if (sessionList_) sessionList_->viewport()->update();
         if (chat_) {
             for (auto* lv : chat_->findChildren<QListView*>()) lv->viewport()->update();
@@ -1612,7 +1697,7 @@ void MainWindow::loadSettings() {
         if (dataDirLabel_) {
             dataDirLabel_->setText(QStringLiteral("当前账号存储目录：") + dataDir_);
         }
-        refreshProfileCard();
+        refreshProfileGroupOptions();
     });
 }
 
@@ -1665,14 +1750,14 @@ void MainWindow::rebuildContacts() {
         return name;
     };
     auto addHeader = [this](const QString& text) {
-        auto* item = new QListWidgetItem(text, contactList_);
+        auto* item = new QListWidgetItem(QStringLiteral("  ") + text, contactList_);
         item->setFlags(Qt::ItemIsEnabled);
         item->setSizeHint(QSize(0, 30));
         item->setData(Qt::UserRole, QString());
         item->setData(Qt::UserRole + 2, QStringLiteral("header"));
         QFont f = item->font();
         f.setPixelSize(11);
-        f.setWeight(QFont::Medium);
+        f.setWeight(QFont::DemiBold);
         item->setFont(f);
         item->setForeground(ThemeManager::instance().theme().muted);
     };
@@ -1684,19 +1769,19 @@ void MainWindow::rebuildContacts() {
         auto* item = new QListWidgetItem(contactList_);
         item->setData(Qt::UserRole, uid);
         item->setData(Qt::UserRole + 1, shownName + QStringLiteral(" ") + uid);
-        item->setSizeHint(QSize(0, 58));
+        item->setSizeHint(QSize(0, 64));
         auto* row = new QWidget(contactList_);
         auto* h = new QHBoxLayout(row);
-        h->setContentsMargins(12, 6, 12, 6);
-        h->setSpacing(10);
+        h->setContentsMargins(16, 9, 14, 9);
+        h->setSpacing(12);
         auto* av = new AvatarWidget(row);
-        av->setSize(38);
+        av->setSize(40);
         av->setIdentity(uid, baseName);
         h->addWidget(av);
         auto* col = new QVBoxLayout();
-        col->setSpacing(1);
+        col->setSpacing(2);
         auto* n = new QLabel(shownName, row);
-        n->setStyleSheet(QStringLiteral("font-size:13px; font-weight:600;"));
+        n->setStyleSheet(QStringLiteral("font-size:14px; font-weight:600;"));
         auto* id = new QLabel(QStringLiteral("ID：") + uid, row);
         id->setObjectName(QStringLiteral("Sub"));
         col->addWidget(n);
@@ -1804,11 +1889,12 @@ void MainWindow::loadContactGroups() {
         contactGroups_.clear();
         for (const auto& g : list->groups) contactGroups_.push_back(g);
         rebuildContacts();
-        refreshProfileCard();
+        refreshProfileGroupOptions();
     });
 }
 
-void MainWindow::persistContactGroups() {
+void MainWindow::persistContactGroups(const QString& preferredGroup,
+                                      std::function<void(bool)> onDone) {
     AppRequest req;
     req.kind = AppRequest::Kind::SaveContactGroups;
     // Only "my group" is sent; the core ignores edits to other users' groups.
@@ -1820,9 +1906,10 @@ void MainWindow::persistContactGroups() {
         g.member_ids.push_back(myId_.toStdString());
         req.groups.push_back(g);
     }
-    ipc_->request(req, [this](const AppResponse& r) {
+    ipc_->request(req, [this, preferredGroup, cb = std::move(onDone)](const AppResponse& r) {
         if (!r.ok) {
             Toast::showMessage(this, QStringLiteral("分组同步失败：") + s(r.error), 1);
+            if (cb) cb(false);
             return;
         }
         const auto* list = std::get_if<ipc::ContactGroupList>(&r.result);
@@ -1831,7 +1918,9 @@ void MainWindow::persistContactGroups() {
             for (const auto& g : list->groups) contactGroups_.push_back(g);
         }
         rebuildContacts();
-        refreshProfileCard();
+        refreshProfileGroupOptions(preferredGroup.isEmpty() ? contactGroupFor(myId_)
+                                                            : preferredGroup);
+        if (cb) cb(true);
     });
 }
 
@@ -1868,16 +1957,25 @@ void MainWindow::createContactGroup(const QStringList& members) {
         return;
     }
     // A user can only set their own group; never move other contacts.
+    const std::string myStdId = myId_.toStdString();
+    bool exists = false;
     for (auto& g : contactGroups_) {
         auto& ids = g.member_ids;
-        ids.erase(std::remove(ids.begin(), ids.end(), myId_.toStdString()), ids.end());
+        ids.erase(std::remove(ids.begin(), ids.end(), myStdId), ids.end());
+        if (s(g.group_id) == name || s(g.name) == name) {
+            ids.push_back(myStdId);
+            exists = true;
+        }
     }
-    ipc::ContactGroup group;
-    group.group_id = name.toStdString();
-    group.name = name.toStdString();
-    group.member_ids.push_back(myId_.toStdString());
-    contactGroups_.push_back(group);
-    persistContactGroups();
+    if (!exists) {
+        ipc::ContactGroup group;
+        group.group_id = name.toStdString();
+        group.name = name.toStdString();
+        group.member_ids.push_back(myStdId);
+        contactGroups_.push_back(group);
+    }
+    refreshProfileGroupOptions(name);
+    persistContactGroups(name);
 }
 
 void MainWindow::assignContactToGroup(const QString& contactId, const QString& groupId) {
@@ -1886,26 +1984,29 @@ void MainWindow::assignContactToGroup(const QString& contactId, const QString& g
         return;
     }
     const std::string id = contactId.toStdString();
-    QString groupName;
-    for (const auto& g : contactGroups_) {
-        if (s(g.group_id) == groupId) {
-            groupName = s(g.name);
-            break;
-        }
-    }
+    const QString targetName = groupId.trimmed();
     for (auto& g : contactGroups_) {
         auto& ids = g.member_ids;
         ids.erase(std::remove(ids.begin(), ids.end(), id), ids.end());
     }
-    if (!groupName.isEmpty()) {
+    if (!targetName.isEmpty()) {
+        bool placed = false;
         for (auto& g : contactGroups_) {
-            if (s(g.group_id) == groupId) {
+            if (s(g.group_id) == targetName || s(g.name) == targetName) {
                 g.member_ids.push_back(id);
+                placed = true;
                 break;
             }
         }
+        if (!placed) {
+            ipc::ContactGroup group;
+            group.group_id = targetName.toStdString();
+            group.name = targetName.toStdString();
+            group.member_ids.push_back(id);
+            contactGroups_.push_back(group);
+        }
     }
-    persistContactGroups();
+    persistContactGroups(targetName);
 }
 
 void MainWindow::showManageGroupsMenu() {
@@ -2012,19 +2113,24 @@ void MainWindow::rebuildFiles() {
 void MainWindow::updateNavBadge() {
     const int total = sessionModel_ ? sessionModel_->totalUnread() : 0;
     if (nav_) nav_->setUnread(total);
-    if (tray_ && !(trayBlinkTimer_ && trayBlinkTimer_->isActive())) {
-        tray_->setIcon(total > 0 ? unreadTrayIcon() : appLogoIcon());
-        tray_->setToolTip(total > 0 ? QStringLiteral("邻犀 · %1 条未读消息").arg(total)
-                                    : QStringLiteral("邻犀"));
+    if (total == 0) {
+        stopTaskbarFlash();
+    } else if (tray_ && !(trayBlinkTimer_ && trayBlinkTimer_->isActive())) {
+        tray_->setIcon(unreadTrayIcon());
+        tray_->setToolTip(QStringLiteral("邻犀 · %1 条未读消息").arg(total));
     }
 }
 
-static void traceBannerFg(bool danger, QString& fg) {
+static void traceBannerPalette(bool danger, QString& bg, QString& border, QString& fg) {
     const bool dark = ThemeManager::instance().theme().dark;
     if (danger) {
-        fg = dark ? QStringLiteral("#FF8A80") : QStringLiteral("#C0392B");
+        bg = dark ? QStringLiteral("#2A2A2C") : QStringLiteral("#FDECEC");
+        border = dark ? QStringLiteral("#3A3A3C") : QStringLiteral("#F0C4C4");
+        fg = dark ? QStringLiteral("#FF6961") : QStringLiteral("#D70015");
     } else {
-        fg = dark ? QStringLiteral("#FFB74D") : QStringLiteral("#B26A00");
+        bg = dark ? QStringLiteral("#252527") : QStringLiteral("#F5F5F7");
+        border = dark ? QStringLiteral("#3A3A3C") : QStringLiteral("#E0E0E0");
+        fg = dark ? QStringLiteral("#2997FF") : QStringLiteral("#0066CC");
     }
 }
 
@@ -2038,49 +2144,50 @@ void MainWindow::updateConnectionState(const QString& state, const QString& deta
     const bool failed = s == QStringLiteral("error") || s == QStringLiteral("auth_failed");
     if (nav_) nav_->setConnected(ok);
     QString text;
+    QString bannerBg;
+    QString bannerBorder;
     QString bannerFg;
     if (ok) {
         if (connectionLabel_) connectionLabel_->hide();
         if (connBanner_) connBanner_->hide();
         return;
     } else if (connecting) {
-        text = QStringLiteral("正在连接中继服务器…");
+        text = QStringLiteral("● 正在连接中继服务器…");
         if (!d.isEmpty() && !d.contains(QStringLiteral("连接"))) text += QStringLiteral("  ") + d;
         if (connectionLabel_) {
-            connectionLabel_->setStyleSheet(QStringLiteral("color:#B26A00; font-size:11px;"));
+            connectionLabel_->setStyleSheet(QStringLiteral("color:#0066CC; font-size:11px;"));
             connectionLabel_->setText(QStringLiteral("● 正在连接…"));
             connectionLabel_->show();
         }
-        traceBannerFg(false, bannerFg);
+        traceBannerPalette(false, bannerBg, bannerBorder, bannerFg);
     } else if (failed) {
-        text = QStringLiteral("连接失败");
+        text = QStringLiteral("● 连接失败");
         if (!d.isEmpty()) text += QStringLiteral("：") + d;
         if (connectionLabel_) {
-            connectionLabel_->setStyleSheet(QStringLiteral("color:#C0392B; font-size:11px;"));
+            connectionLabel_->setStyleSheet(QStringLiteral("color:#D70015; font-size:11px;"));
             connectionLabel_->setText(QStringLiteral("● 连接失败"));
             connectionLabel_->show();
         }
-        traceBannerFg(true, bannerFg);
+        traceBannerPalette(true, bannerBg, bannerBorder, bannerFg);
     } else {
-        text = QStringLiteral("已与中继服务器断开连接，正在重连…");
+        text = QStringLiteral("● 已与中继服务器断开连接，正在自动重连…");
         if (connectionLabel_) {
-            connectionLabel_->setStyleSheet(QStringLiteral("color:#C0392B; font-size:11px;"));
+            connectionLabel_->setStyleSheet(QStringLiteral("color:#D70015; font-size:11px;"));
             connectionLabel_->setText(QStringLiteral("● 已断线，正在重连…"));
             connectionLabel_->show();
         }
-        traceBannerFg(true, bannerFg);
+        traceBannerPalette(true, bannerBg, bannerBorder, bannerFg);
     }
     if (connBanner_ && connBannerLabel_) {
-        // Keep the status as a single line of colored text without a red
-        // background band or divider border.
         connBanner_->setFrameShape(QFrame::NoFrame);
         connBanner_->setStyleSheet(
-            QStringLiteral("QFrame#ConnectionBanner { background: transparent; border: none; }"
-                           "QFrame#ConnectionBanner QLabel { color:%1; font-size:12px; font-weight:500; background:transparent; border:none; }")
-                .arg(bannerFg));
+            QStringLiteral("QFrame#ConnectionBanner { background: %1; border: none; border-bottom: 1px solid %2; }"
+                           "QFrame#ConnectionBanner QLabel { color:%3; font-size:12px; font-weight:600; background:transparent; border:none; }")
+                .arg(bannerBg, bannerBorder, bannerFg));
         connBannerLabel_->setWordWrap(false);
         connBannerLabel_->setText(text);
         connBanner_->show();
+        if (winControls_) winControls_->raise();
     }
 }
 
@@ -2344,7 +2451,7 @@ void MainWindow::handleEvent(const ipc::CoreEvent& event) {
         contactGroups_.clear();
         for (const auto& g : e->groups.groups) contactGroups_.push_back(g);
         rebuildContacts();
-        refreshProfileCard();
+        refreshProfileGroupOptions();
     } else if (const auto* e = std::get_if<ipc::TransferProgressEvent>(&event.kind)) {
         handleTransfer(*e);
     } else if (std::holds_alternative<ipc::IdentityKeyChangedEvent>(event.kind)) {
@@ -2360,9 +2467,11 @@ void MainWindow::handleEvent(const ipc::CoreEvent& event) {
 
 void MainWindow::handleMessage(const Message& msg) {
     const QString convId = s(msg.conv_id);
+    const bool viewingConv = pages_ && pages_->currentIndex() == 0 && convId == currentConvId_ &&
+                             isVisible() && !isMinimized() && isActiveWindow();
     if (convId == currentConvId_) {
         chat_->appendMessage(msg);
-        if (isActiveWindow()) markConversationRead(convId);
+        if (viewingConv) markConversationRead(convId);
     }
     QString preview = s(msg.text);
     if (msg.has_attachment)
@@ -2374,14 +2483,24 @@ void MainWindow::handleMessage(const Message& msg) {
         it->last_msg_at_ms = msg.created_at_ms;
         upsertConversation(*it);
     }
-    if (convId != currentConvId_ || !isActiveWindow()) {
+    if (!msg.is_mine && !viewingConv) {
         bool muted = it != convCache_.end() && it->muted;
         if (!muted) {
+            lastNotifyConvId_ = convId;
             startTaskbarFlash();
             if (notifications_) {
-                QString title = s(msg.sender_name);
-                if (title.isEmpty()) title = convId;
-                notify(title, preview.left(80));
+                QString title;
+                QString body = preview.left(80);
+                if (it != convCache_.end() && it->conv_type == "group") {
+                    title = conversationTitle(*it);
+                    const QString sender = s(msg.sender_name);
+                    if (!sender.isEmpty()) body = sender + QStringLiteral(": ") + body;
+                } else {
+                    title = s(msg.sender_name);
+                    if (title.isEmpty() && it != convCache_.end()) title = conversationTitle(*it);
+                    if (title.isEmpty()) title = convId;
+                }
+                notify(title, body);
             }
         }
     }
@@ -2425,7 +2544,7 @@ void MainWindow::handleContactChanged(const Contact& contact) {
     if (!found) contacts_.push_back(contact);
     contactModel_->upsert(contact);
     rebuildContacts();
-    refreshProfileCard();
+    refreshProfileGroupOptions();
     if (sessionList_) sessionList_->viewport()->update();
     if (chat_) {
         for (auto* lv : chat_->findChildren<QListView*>()) lv->viewport()->update();
@@ -2436,8 +2555,8 @@ void MainWindow::handleContactChanged(const Contact& contact) {
         contactAvatar_->setIdentity(s(contact.user_id), name);
         contactName_->setText(name);
         contactStatus_->setText(
-            contact.online ? QStringLiteral("<span style='color:#07C160'>●</span> 在线")
-                           : QStringLiteral("<span style='color:#8E8E93'>○</span> 离线"));
+            contact.online ? QStringLiteral("<span style='color:#0066CC'>●</span> 在线")
+                           : QStringLiteral("<span style='color:#7A7A7A'>○</span> 离线"));
     }
 }
 
@@ -2468,19 +2587,21 @@ void MainWindow::notify(const QString& title, const QString& body) {
 }
 
 void MainWindow::startTaskbarFlash() {
-    if (isActiveWindow()) return;
-    taskbarFlashing_ = true;
+    const bool foreground = isVisible() && !isMinimized() && isActiveWindow();
+    if (!foreground) {
+        taskbarFlashing_ = true;
 #ifdef Q_OS_WIN
-    FLASHWINFO fi{};
-    fi.cbSize = sizeof(fi);
-    fi.hwnd = reinterpret_cast<HWND>(winId());
-    fi.dwFlags = FLASHW_ALL | FLASHW_TIMERNOFG;
-    fi.uCount = 0;
-    fi.dwTimeout = 0;
-    ::FlashWindowEx(&fi);
+        FLASHWINFO fi{};
+        fi.cbSize = sizeof(fi);
+        fi.hwnd = reinterpret_cast<HWND>(winId());
+        fi.dwFlags = FLASHW_ALL | FLASHW_TIMERNOFG;
+        fi.uCount = 0;
+        fi.dwTimeout = 0;
+        ::FlashWindowEx(&fi);
 #else
-    QApplication::alert(this, 0);
+        QApplication::alert(this, 0);
 #endif
+    }
     if (tray_ && trayBlinkTimer_ && !trayBlinkTimer_->isActive()) {
         trayBlinkOn_ = true;
         tray_->setIcon(unreadTrayIcon());
@@ -3586,8 +3707,34 @@ void MainWindow::applyTheme(const QString& name) {
         for (auto* b : winControls_->findChildren<QToolButton*>()) {
             const int iconId = b->property("ctrlIcon").toInt();
             Icon ic = static_cast<Icon>(iconId);
+            // Top bar is always pure black: controls use light on-dark ink.
+            QColor col("#CCCCCC");
             if (b == maxBtn_ && isMaximized()) ic = Icon::Restore;
-            b->setIcon(makeIcon(ic, t.subText, 13));
+            if (b == pinBtn_ && alwaysOnTop_) {
+                ic = Icon::PinFilled;
+                col = QColor("#2997FF");
+            }
+            b->setIcon(makeIcon(ic, col, 14));
+        }
+    }
+    auto applySearchPalette = [&t](QLineEdit* ed) {
+        if (!ed) return;
+        QPalette ep = ed->palette();
+        ep.setColor(QPalette::PlaceholderText, t.muted);
+        ep.setColor(QPalette::Text, t.text);
+        ed->setPalette(ep);
+        for (auto* act : ed->actions()) {
+            act->setIcon(makeIcon(Icon::Search, t.muted, 14));
+        }
+    };
+    applySearchPalette(sessionSearch_);
+    applySearchPalette(contactSearch_);
+    if (pages_) {
+        for (auto* b : pages_->findChildren<QToolButton*>(QStringLiteral("SessionPlus"))) {
+            const QVariant v = b->property("plusIcon");
+            if (v.isValid()) {
+                b->setIcon(makeIcon(static_cast<Icon>(v.toInt()), t.text, 15));
+            }
         }
     }
     if (nav_) nav_->refreshIcons();
@@ -3599,9 +3746,37 @@ void MainWindow::applyTheme(const QString& name) {
         themeDarkBtn_->setChecked(isDark);
     }
     if (filesView_) filesView_->refreshTheme();
+    if (profileGroupCombo_) profileGroupCombo_->refreshTheme();
     if (contactList_)
         rebuildContacts();
     if (loggedIn_ && filesView_) rebuildFiles();
+}
+
+void MainWindow::refreshProfileGroupOptions(const QString& preferredGroup) {
+    if (!profileGroupCombo_) return;
+    const QString keep = !preferredGroup.isNull()
+                             ? preferredGroup
+                             : (profileGroupCombo_->count() > 0
+                                    ? profileGroupCombo_->currentData().toString()
+                                    : contactGroupFor(myId_));
+    QSignalBlocker bg(profileGroupCombo_);
+    profileGroupCombo_->clear();
+    profileGroupCombo_->addItem(QStringLiteral("未分组"), QString());
+    QStringList seen;
+    int targetIdx = 0;
+    for (const auto& g : contactGroups_) {
+        const QString gid = s(g.group_id);
+        const QString gname = s(g.name);
+        if (gid.isEmpty() || seen.contains(gid)) continue;
+        seen.push_back(gid);
+        profileGroupCombo_->addItem(gname, gid);
+        if (gid == keep || gname == keep) targetIdx = profileGroupCombo_->count() - 1;
+    }
+    if (!keep.isEmpty() && targetIdx == 0) {
+        profileGroupCombo_->addItem(keep, keep);
+        targetIdx = profileGroupCombo_->count() - 1;
+    }
+    profileGroupCombo_->setCurrentIndex(targetIdx);
 }
 
 void MainWindow::refreshProfileCard() {
@@ -3628,17 +3803,7 @@ void MainWindow::refreshProfileCard() {
         profileAvatarGroup_->setExclusive(prevExcl);
     }
 
-    QSignalBlocker bg(profileGroupCombo_);
-    profileGroupCombo_->clear();
-    profileGroupCombo_->addItem(QStringLiteral("未分组"), QString());
-    const QString currentGroup = contactGroupFor(myId_);
-    int currentIdx = 0;
-    for (const auto& g : contactGroups_) {
-        const QString gid = s(g.group_id);
-        profileGroupCombo_->addItem(s(g.name), gid);
-        if (gid == currentGroup) currentIdx = profileGroupCombo_->count() - 1;
-    }
-    profileGroupCombo_->setCurrentIndex(currentIdx);
+    refreshProfileGroupOptions(contactGroupFor(myId_));
 }
 
 void MainWindow::pickProfileAvatar() {
@@ -3678,7 +3843,7 @@ void MainWindow::saveProfile() {
     }
     const QString nextAvatar = draftAvatarSpec_;
     const QString targetGroup =
-        profileGroupCombo_ ? profileGroupCombo_->currentData().toString() : QString();
+        profileGroupCombo_ ? profileGroupCombo_->currentData().toString().trimmed() : QString();
     const QString prevGroup = contactGroupFor(myId_);
 
     if (profileSaveBtn_) {
@@ -3686,40 +3851,76 @@ void MainWindow::saveProfile() {
         profileSaveBtn_->setText(QStringLiteral("保存中…"));
     }
 
-    AppRequest req;
-    req.kind = AppRequest::Kind::UpdateProfile;
-    req.text1 = nextNick.toStdString();
-    req.text2 = nextAvatar.toStdString();
-    ipc_->request(req, [this, nextNick, nextAvatar, targetGroup, prevGroup](const AppResponse& r) {
-        if (profileSaveBtn_) {
-            profileSaveBtn_->setEnabled(true);
-            profileSaveBtn_->setText(QStringLiteral("保存个人资料"));
-        }
-        if (!r.ok) {
-            Toast::showMessage(this, QStringLiteral("保存个人资料失败：") + s(r.error), 1);
-            return;
-        }
-        if (const auto* acc = std::get_if<ipc::Account>(&r.result)) {
-            myNick_ = s(acc->nickname);
-            myAvatar_ = s(acc->avatar);
-        } else {
-            myNick_ = nextNick;
-            myAvatar_ = nextAvatar;
-        }
-        setAvatarForId(myId_, myAvatar_);
-        if (nav_) nav_->setIdentity(myId_, myNick_);
-        if (sessionList_) sessionList_->viewport()->update();
-        if (chat_) {
-            for (auto* lv : chat_->findChildren<QListView*>()) lv->viewport()->update();
-        }
-        if (targetGroup != prevGroup) {
-            assignContactToGroup(myId_, targetGroup);
-        } else {
+    auto commitProfile = [this, nextNick, nextAvatar, targetGroup]() {
+        AppRequest req;
+        req.kind = AppRequest::Kind::UpdateProfile;
+        req.text1 = nextNick.toStdString();
+        req.text2 = nextAvatar.toStdString();
+        ipc_->request(req, [this, nextNick, nextAvatar, targetGroup](const AppResponse& r) {
+            if (profileSaveBtn_) {
+                profileSaveBtn_->setEnabled(true);
+                profileSaveBtn_->setText(QStringLiteral("保存个人资料"));
+            }
+            if (!r.ok) {
+                Toast::showMessage(this, QStringLiteral("保存个人资料失败：") + s(r.error), 1);
+                return;
+            }
+            if (const auto* acc = std::get_if<ipc::Account>(&r.result)) {
+                myNick_ = s(acc->nickname);
+                myAvatar_ = s(acc->avatar);
+            } else {
+                myNick_ = nextNick;
+                myAvatar_ = nextAvatar;
+            }
+            setAvatarForId(myId_, myAvatar_);
+            if (nav_) nav_->setIdentity(myId_, myNick_);
+            if (sessionList_) sessionList_->viewport()->update();
+            if (chat_) {
+                for (auto* lv : chat_->findChildren<QListView*>()) lv->viewport()->update();
+            }
             rebuildContacts();
             refreshProfileCard();
+            refreshProfileGroupOptions(targetGroup);
+            Toast::showMessage(this, QStringLiteral("个人资料已更新"));
+        });
+    };
+
+    if (targetGroup != prevGroup) {
+        const std::string myStdId = myId_.toStdString();
+        for (auto& g : contactGroups_) {
+            auto& ids = g.member_ids;
+            ids.erase(std::remove(ids.begin(), ids.end(), myStdId), ids.end());
         }
-        Toast::showMessage(this, QStringLiteral("个人资料已更新"));
-    });
+        if (!targetGroup.isEmpty()) {
+            bool placed = false;
+            for (auto& g : contactGroups_) {
+                if (s(g.group_id) == targetGroup || s(g.name) == targetGroup) {
+                    g.member_ids.push_back(myStdId);
+                    placed = true;
+                    break;
+                }
+            }
+            if (!placed) {
+                ipc::ContactGroup g;
+                g.group_id = targetGroup.toStdString();
+                g.name = targetGroup.toStdString();
+                g.member_ids.push_back(myStdId);
+                contactGroups_.push_back(g);
+            }
+        }
+        persistContactGroups(targetGroup, [this, commitProfile](bool ok) {
+            if (!ok) {
+                if (profileSaveBtn_) {
+                    profileSaveBtn_->setEnabled(true);
+                    profileSaveBtn_->setText(QStringLiteral("保存个人资料"));
+                }
+                return;
+            }
+            commitProfile();
+        });
+    } else {
+        commitProfile();
+    }
 }
 
 void MainWindow::persistSettings() {
@@ -3734,6 +3935,8 @@ void MainWindow::persistSettings() {
 }
 
 void MainWindow::showLogin() {
+    stopTaskbarFlash();
+    lastNotifyConvId_.clear();
     if (login_) {
         login_->show();
         login_->raise();
@@ -3863,10 +4066,6 @@ bool MainWindow::nativeEvent(const QByteArray& eventType, void* message, qintptr
 
 void MainWindow::resizeEvent(QResizeEvent* e) {
     QMainWindow::resizeEvent(e);
-    if (winControls_ && centralWidget()) {
-        winControls_->move(centralWidget()->width() - winControls_->width(), 0);
-        winControls_->raise();
-    }
     if (search_) search_->setGeometry(rect());
     if (isMaximized() || isFullScreen()) {
         clearMask();
@@ -3879,12 +4078,19 @@ void MainWindow::resizeEvent(QResizeEvent* e) {
 
 void MainWindow::changeEvent(QEvent* e) {
     QMainWindow::changeEvent(e);
-    if (e->type() == QEvent::ActivationChange && isActiveWindow()) {
+    if ((e->type() == QEvent::ActivationChange || e->type() == QEvent::WindowStateChange) &&
+        isVisible() && !isMinimized() && isActiveWindow()) {
         stopTaskbarFlash();
+        if (pages_ && pages_->currentIndex() == 0 && !currentConvId_.isEmpty()) {
+            auto it = convCache_.find(currentConvId_);
+            if (it != convCache_.end() && it->unread_count > 0) {
+                markConversationRead(currentConvId_);
+            }
+        }
     }
     if (e->type() == QEvent::WindowStateChange && maxBtn_) {
         maxBtn_->setIcon(makeIcon(isMaximized() ? Icon::Restore : Icon::Maximize,
-                                  ThemeManager::instance().theme().subText, 13));
+                                  QColor("#CCCCCC"), 14));
     }
 }
 

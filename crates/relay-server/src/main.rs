@@ -8,7 +8,7 @@ Usage:
 
 Options:
   --config <path>              TOML configuration file
-  --bind <ip:port>             Listen address (default 0.0.0.0:8443)
+  --bind <ipv4:port>           IPv4 listen address (default 0.0.0.0:8443)
   --data-dir <path>            Data directory (default ./relay-data)
   --directory-mode <mode>      strict | lan_visible (default lan_visible)
   --name <name>                Server display name (mDNS/TXT)

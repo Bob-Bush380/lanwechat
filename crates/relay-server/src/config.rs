@@ -110,7 +110,7 @@ impl ServerConfig {
                 }
                 "--bind" => {
                     if let Some(v) = next() {
-                        cfg.bind_addr = v.parse()?;
+                        cfg.bind_addr = parse_ipv4_bind_addr(v)?;
                     }
                 }
                 "--data-dir" => {
@@ -159,7 +159,7 @@ impl ServerConfig {
 
     fn apply_file(&mut self, file: FileConfig) -> anyhow::Result<()> {
         if let Some(v) = file.bind {
-            self.bind_addr = v.parse()?;
+            self.bind_addr = parse_ipv4_bind_addr(&v)?;
         }
         if let Some(v) = file.data_dir {
             self.data_dir = PathBuf::from(v);
@@ -228,4 +228,18 @@ mod tests {
         assert_eq!(cfg.blob_ttl_hours, 24);
         assert_eq!(cfg.max_blob_size, 4096);
     }
+
+    #[test]
+    fn rejects_ipv6_bind_addr() {
+        let err = parse_ipv4_bind_addr("[::]:8443").unwrap_err();
+        assert!(err.to_string().contains("IPv4"));
+    }
+}
+
+fn parse_ipv4_bind_addr(value: &str) -> anyhow::Result<SocketAddr> {
+    let addr: SocketAddr = value.trim().parse()?;
+    if !addr.is_ipv4() {
+        anyhow::bail!("仅支持 IPv4 监听地址（例如 0.0.0.0:8443）");
+    }
+    Ok(addr)
 }

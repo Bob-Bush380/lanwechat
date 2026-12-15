@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QColor>
+#include <QComboBox>
 #include <QIcon>
 #include <QImage>
 #include <QObject>
@@ -83,9 +84,13 @@ bool isUserOnlineStatus(const QString& userId);
 
 enum class Icon {
     Chat,
+    ChatFilled,
     Contacts,
+    ContactsFilled,
     Folder,
+    FolderFilled,
     Settings,
+    SettingsFilled,
     Search,
     Plus,
     Minus,
@@ -107,6 +112,7 @@ enum class Icon {
     Trash,
     Reply,
     Pin,
+    PinFilled,
     Mute,
     Check,
     Shield,
@@ -124,6 +130,8 @@ enum class Icon {
     Info,
     Copy,
     Eye,
+    Sun,
+    Moon,
 };
 
 QPixmap iconPixmap(Icon icon, const QColor& color, int size = 24, qreal dpr = 1.0);
@@ -210,6 +218,13 @@ protected:
 
 private:
     int count_ = 0;
+};
+
+class StyledComboBox : public QComboBox {
+public:
+    explicit StyledComboBox(QWidget* parent = nullptr);
+    void refreshTheme();
+    void showPopup() override;
 };
 
 } // namespace lanwechat::ui

@@ -14,6 +14,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QLinearGradient>
+#include <QListView>
 #include <QMenu>
 #include <QMouseEvent>
 #include <QPainter>
@@ -34,67 +35,69 @@
 namespace lanwechat::ui {
 
 Theme Theme::light() {
+    // Apple DESIGN.md tokens: Action Blue accent, Ink/Parchment/Canvas surfaces.
     Theme t;
     t.name = QStringLiteral("light");
-    t.windowBg = QColor("#F5F5F5");
-    t.sidebarBg = QColor("#EDEDED");
-    t.sidebarHover = QColor("#E2E2E2");
-    t.sidebarActive = QColor("#E2E2E2");
-    t.panelBg = QColor("#F7F7F7");
-    t.chatBg = QColor("#F5F5F5");
-    t.inputBg = QColor("#F5F5F5");
-    t.searchBg = QColor("#EAEAEA");
-    t.hoverBg = QColor("#EFEFEF");
-    t.selectedBg = QColor("#E1E1E1");
-    t.text = QColor("#111111");
-    t.subText = QColor("#4A4A4A");
-    t.muted = QColor("#666666");
-    t.controlBorder = QColor("#B8B8B8");
-    t.accent = QColor("#07C160");
-    t.accentHover = QColor("#06AD56");
-    t.accentSoft = QColor("#E6F7EE");
-    t.border = QColor("#E5E5E5");
-    t.divider = QColor("#E7E7E7");
-    t.danger = QColor("#FA5151");
-    t.badge = QColor("#FA5151");
-    t.bubbleMine = QColor("#95EC69");
-    t.bubbleOther = QColor("#FFFFFF");
-    t.bubbleTextMine = QColor("#111111");
-    t.bubbleTextOther = QColor("#111111");
+    t.windowBg = QColor("#FFFFFF");
+    t.sidebarBg = QColor("#F5F5F7");
+    t.sidebarHover = QColor("#EBEBED");
+    t.sidebarActive = QColor("#E9F2FC");
+    t.panelBg = QColor("#F5F5F7");
+    t.chatBg = QColor("#FFFFFF");
+    t.inputBg = QColor("#F5F5F7");
+    t.searchBg = QColor("#FFFFFF");
+    t.hoverBg = QColor("#EBEBED");
+    t.selectedBg = QColor("#F0F0F2");
+    t.text = QColor("#1D1D1F");
+    t.subText = QColor("#333333");
+    t.muted = QColor("#7A7A7A");
+    t.controlBorder = QColor("#D2D2D7");
+    t.accent = QColor("#0066CC");
+    t.accentHover = QColor("#0071E3");
+    t.accentSoft = QColor("#E9F2FC");
+    t.border = QColor("#E0E0E0");
+    t.divider = QColor("#F0F0F0");
+    t.danger = QColor("#D70015");
+    t.badge = QColor("#0066CC");
+    t.bubbleMine = QColor("#0066CC");
+    t.bubbleOther = QColor("#F5F5F7");
+    t.bubbleTextMine = QColor("#FFFFFF");
+    t.bubbleTextOther = QColor("#1D1D1F");
     t.cardBg = QColor("#FFFFFF");
     return t;
 }
 
 Theme Theme::darkTheme() {
+    // Derived from the documented dark product tiles (#000 / #1D1D1F / #272729 / #2A2A2C).
     Theme t;
     t.name = QStringLiteral("dark");
     t.dark = true;
-    t.windowBg = QColor("#191919");
-    t.sidebarBg = QColor("#232323");
-    t.sidebarHover = QColor("#2F2F2F");
-    t.sidebarActive = QColor("#2F2F2F");
-    t.panelBg = QColor("#1E1E1E");
-    t.chatBg = QColor("#191919");
-    t.inputBg = QColor("#191919");
-    t.searchBg = QColor("#2A2A2A");
-    t.hoverBg = QColor("#272727");
-    t.selectedBg = QColor("#333333");
-    t.text = QColor("#E5E5E5");
-    t.subText = QColor("#C7C7C7");
-    t.muted = QColor("#9A9A9A");
-    t.controlBorder = QColor("#4A4A4A");
-    t.accent = QColor("#07C160");
-    t.accentHover = QColor("#06AD56");
-    t.accentSoft = QColor("#143624");
-    t.border = QColor("#2C2C2C");
-    t.divider = QColor("#282828");
-    t.danger = QColor("#FA5151");
-    t.badge = QColor("#FA5151");
-    t.bubbleMine = QColor("#2B8D52");
-    t.bubbleOther = QColor("#2C2C2C");
+    t.windowBg = QColor("#000000");
+    t.sidebarBg = QColor("#1D1D1F");
+    t.sidebarHover = QColor("#2A2A2C");
+    t.sidebarActive = QColor("#0E2A45");
+    t.panelBg = QColor("#1D1D1F");
+    t.chatBg = QColor("#000000");
+    t.inputBg = QColor("#1D1D1F");
+    t.searchBg = QColor("#272729");
+    t.hoverBg = QColor("#272729");
+    t.selectedBg = QColor("#2A2A2C");
+    t.text = QColor("#F5F5F7");
+    t.subText = QColor("#CCCCCC");
+    t.muted = QColor("#A1A1A6");
+    t.controlBorder = QColor("#3A3A3C");
+    t.accent = QColor("#0066CC");
+    t.accentHover = QColor("#0071E3");
+    t.accentSoft = QColor("#0E2A45");
+    t.border = QColor("#333336");
+    t.divider = QColor("#252527");
+    t.danger = QColor("#FF6961");
+    t.badge = QColor("#0066CC");
+    t.bubbleMine = QColor("#0066CC");
+    t.bubbleOther = QColor("#272729");
     t.bubbleTextMine = QColor("#FFFFFF");
-    t.bubbleTextOther = QColor("#E5E5E5");
-    t.cardBg = QColor("#252525");
+    t.bubbleTextOther = QColor("#F5F5F7");
+    t.cardBg = QColor("#1D1D1F");
     return t;
 }
 
@@ -161,128 +164,182 @@ static QString comboArrowPngUrl(const QColor& color) {
     return url;
 }
 
+static QString substituteTokens(QString css, const Theme& t, const QString& checkUrl,
+                                 const QString& arrowUrl) {
+    const QList<QPair<QString, QString>> tokens = {
+        {QStringLiteral("{{windowBg}}"), t.windowBg.name()},
+        {QStringLiteral("{{sidebarBg}}"), t.sidebarBg.name()},
+        {QStringLiteral("{{sidebarHover}}"), t.sidebarHover.name()},
+        {QStringLiteral("{{sidebarActive}}"), t.sidebarActive.name()},
+        {QStringLiteral("{{panelBg}}"), t.panelBg.name()},
+        {QStringLiteral("{{chatBg}}"), t.chatBg.name()},
+        {QStringLiteral("{{inputBg}}"), t.inputBg.name()},
+        {QStringLiteral("{{searchBg}}"), t.searchBg.name()},
+        {QStringLiteral("{{hoverBg}}"), t.hoverBg.name()},
+        {QStringLiteral("{{selectedBg}}"), t.selectedBg.name()},
+        {QStringLiteral("{{text}}"), t.text.name()},
+        {QStringLiteral("{{subText}}"), t.subText.name()},
+        {QStringLiteral("{{muted}}"), t.muted.name()},
+        {QStringLiteral("{{controlBorder}}"), t.controlBorder.name()},
+        {QStringLiteral("{{accent}}"), t.accent.name()},
+        {QStringLiteral("{{accentHover}}"), t.accentHover.name()},
+        {QStringLiteral("{{accentSoft}}"), t.accentSoft.name()},
+        {QStringLiteral("{{border}}"), t.border.name()},
+        {QStringLiteral("{{divider}}"), t.divider.name()},
+        {QStringLiteral("{{danger}}"), t.danger.name()},
+        {QStringLiteral("{{badge}}"), t.badge.name()},
+        {QStringLiteral("{{cardBg}}"), t.cardBg.name()},
+        {QStringLiteral("{{checkUrl}}"), checkUrl},
+        {QStringLiteral("{{arrowUrl}}"), arrowUrl},
+    };
+    for (const auto& kv : tokens) css.replace(kv.first, kv.second);
+    return css;
+}
+
 QString appStyleSheet(const Theme& t) {
     const QString checkUrl = checkmarkPngPath();
     const QString arrowUrl = comboArrowPngUrl(t.subText);
-    return QStringLiteral(R"(
-QWidget { color: %1; font-family: "Microsoft YaHei UI", "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", "Segoe UI", sans-serif; font-size: 13px; }
-QWidget#Root { background: %2; border-radius: 10px; }
-QWidget#LoginCard { background: %7; border: 1px solid %5; border-radius: 14px; }
-QWidget#NavBar { background: %3; border-right: 1px solid %22; }
-QWidget#SessionPanel { background: %4; border: none; border-right: 1px solid %22; }
-QWidget#ChatPanel { background: %6; }
-QWidget#ChatTitleBar { background: %6; border: none; border-bottom: 1px solid %22; }
-QWidget#InputPanel { background: %6; border: none; }
-QFrame#ComposerBox { background: %7; border: 1px solid %5; border-radius: 8px; }
-QFrame#TransferBanner { background: %7; border-top: 1px solid %22; }
-QSplitter#ChatSplitter::handle { background: %6; border-top: 1px solid %22; }
-QSplitter#ChatSplitter::handle:hover { border-top: 1px solid %9; }
+    const QString raw = QStringLiteral(R"CSS(
+QWidget { color: {{text}}; font-family: "Inter", "SF Pro Text", "Microsoft YaHei UI", "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", "Segoe UI", sans-serif; font-size: 14px; font-weight: 400; }
+QWidget#Root { background: {{windowBg}}; border-radius: 12px; }
+QWidget#TopBar { background: #000000; border: none; }
+QWidget#TopBar QLabel { color: #FFFFFF; font-size: 14px; font-weight: 600; }
+QWidget#TopBar QLabel#Hint { color: #CCCCCC; font-size: 12px; font-weight: 400; }
+QWidget#LoginCard { background: {{cardBg}}; border: 1px solid {{border}}; border-radius: 18px; }
+QWidget#BrandPanel { background: {{windowBg}}; border-top-left-radius: 18px; border-bottom-left-radius: 18px; }
+QWidget#FormPanel { background: {{sidebarBg}}; border-top-right-radius: 18px; border-bottom-right-radius: 18px; }
+QWidget#NavBar { background: {{sidebarBg}}; border-right: 1px solid {{border}}; }
+QWidget#SessionPanel { background: {{panelBg}}; border-right: 1px solid {{border}}; }
+QWidget#ChatPanel { background: {{chatBg}}; }
+QWidget#ChatTitleBar { background: {{chatBg}}; border: none; border-bottom: 1px solid {{divider}}; }
+QWidget#InputPanel { background: {{chatBg}}; border: none; }
+QFrame#ComposerBox { background: {{inputBg}}; border: 1px solid {{border}}; border-radius: 18px; }
+QFrame#TransferBanner { background: {{cardBg}}; border-top: 1px solid {{divider}}; }
+QSplitter#ChatSplitter::handle { background: transparent; border: none; }
+QSplitter#ChatSplitter::handle:hover { background: {{accent}}; }
 QWidget#StagedTray { background: transparent; border: none; }
-QWidget#StagedFileCard { background: %7; border: 1px solid %5; border-radius: 6px; }
-QWidget#SearchHeader { background: %4; }
-QWidget#SettingsPage, QWidget#SettingsScrollContent, QWidget#FilesPage, QWidget#ContactsPage { background: %6; }
-QWidget#SettingsPage QScrollArea, QWidget#SettingsPage QScrollArea > QWidget { background: transparent; border: none; }
-QWidget#SettingsCard, QWidget#FileCard, QWidget#ContactCard { background: %7; border: 1px solid %5; border-radius: 10px; }
-QWidget#ReplyBanner { background: %10; border-left: 3px solid %9; border-radius: 6px; }
-QWidget#Toast { background: rgba(0,0,0,0.82); border-radius: 8px; }
+QWidget#StagedFileCard { background: {{cardBg}}; border: 1px solid {{border}}; border-radius: 11px; }
+QWidget#SearchHeader { background: {{panelBg}}; }
+QWidget#SettingsPage, QWidget#SettingsScrollContent, QWidget#FilesPage, QWidget#ContactsPage { background: {{windowBg}}; }
+QScrollArea#SettingsScroll, QWidget#SettingsViewport { background: transparent; border: none; }
+QWidget#SettingsCard, QWidget#FileCard, QWidget#ContactCard { background: {{cardBg}}; border: 1px solid {{border}}; border-radius: 18px; }
+QWidget#ReplyBanner { background: {{accentSoft}}; border-left: 3px solid {{accent}}; border-radius: 11px; }
+QWidget#Toast { background: rgba(29,29,31,0.92); border-radius: 11px; }
+QWidget#ContactDetail { background: {{windowBg}}; }
 
-QLineEdit, QTextEdit, QPlainTextEdit { background: transparent; border: none; selection-background-color: %9; selection-color: white; placeholder-text-color: %21; }
-QLineEdit#SearchBox { background: %10; border: 1px solid transparent; border-radius: 6px; padding: 5px 10px 5px 28px; color: %1; font-size: 12px; }
-QLineEdit#SearchBox:focus { background: %7; border: 1px solid %9; }
-QLineEdit#FormInput { background: %10; border: 1px solid %5; border-radius: 6px; padding: 8px 12px; }
-QLineEdit#FormInput:focus { border: 1px solid %9; }
-QTextEdit#ChatInput { background: transparent; border: none; padding: 2px 0px; color: %1; font-size: 14px; }
+QLineEdit, QTextEdit, QPlainTextEdit { background: transparent; border: none; selection-background-color: {{accent}}; selection-color: #FFFFFF; placeholder-text-color: {{muted}}; }
+QLineEdit#SearchBox { background: {{searchBg}}; border: 1px solid {{controlBorder}}; border-radius: 17px; padding: 5px 12px 5px 32px; color: {{text}}; placeholder-text-color: {{muted}}; font-size: 13px; }
+QLineEdit#SearchBox:focus { border: 1px solid {{accent}}; }
+QLineEdit#FormInput { background: {{cardBg}}; border: 1px solid {{controlBorder}}; border-radius: 22px; padding: 8px 16px; color: {{text}}; placeholder-text-color: {{muted}}; font-size: 14px; }
+QLineEdit#FormInput:focus { border: 1px solid {{accent}}; }
+QTextEdit#ChatInput { background: transparent; border: none; padding: 4px 2px; color: {{text}}; font-size: 15px; }
 QTextEdit#ChatInput:focus { background: transparent; border: none; }
+QPlainTextEdit { background: {{searchBg}}; border: 1px solid {{controlBorder}}; border-radius: 11px; padding: 10px; color: {{text}}; }
 
-QPushButton#Primary { background: %9; color: white; border: none; border-radius: 6px; padding: 8px 20px; font-size: 13px; font-weight: 600; }
-QPushButton#Primary:hover { background: %12; }
-QPushButton#Primary:disabled { background: %10; color: %21; border: 1px solid %5; }
-QPushButton#Primary:pressed { padding-top: 9px; padding-bottom: 7px; }
-QPushButton#SendBtn { background: %10; color: %21; border: none; border-radius: 6px; font-size: 13px; font-weight: 500; }
-QPushButton#SendBtn[ready="true"] { background: %9; color: #FFFFFF; font-weight: 600; }
-QPushButton#SendBtn[ready="true"]:hover { background: %12; }
-QPushButton#SendBtn[ready="true"]:pressed { padding-top: 1px; }
-QPushButton#Ghost { background: transparent; color: %1; border: 1px solid %5; border-radius: 6px; padding: 6px 14px; }
-QPushButton#Ghost:hover { background: %11; }
-QPushButton#FilterTab { background: transparent; color: %21; border: none; border-radius: 6px; padding: 5px 12px; font-size: 12px; font-weight: 500; }
-QPushButton#FilterTab:hover { background: %11; color: %1; }
-QPushButton#FilterTab:checked { background: %8; color: %9; font-weight: 600; }
-QPushButton#Danger { background: transparent; color: %15; border: 1px solid %15; border-radius: 6px; padding: 6px 14px; }
-QPushButton#Danger:hover { background: rgba(250,81,81,0.12); }
-QPushButton#Link { background: transparent; border: none; color: %16; padding: 2px 4px; }
+QPushButton#Primary { background: {{accent}}; color: #FFFFFF; border: none; border-radius: 18px; padding: 9px 22px; font-size: 14px; font-weight: 600; }
+QPushButton#Primary:hover { background: {{accentHover}}; }
+QPushButton#Primary:pressed { background: #0055B3; padding-top: 10px; padding-bottom: 8px; }
+QPushButton#Primary:disabled { background: {{hoverBg}}; color: {{muted}}; border: 1px solid {{border}}; }
+QPushButton#SendBtn { background: {{hoverBg}}; color: {{muted}}; border: none; border-radius: 17px; padding: 0px 18px; font-size: 13px; font-weight: 600; }
+QPushButton#SendBtn[ready="true"] { background: {{accent}}; color: #FFFFFF; }
+QPushButton#SendBtn[ready="true"]:hover { background: {{accentHover}}; }
+QPushButton#SendBtn[ready="true"]:pressed { background: #0055B3; }
+QPushButton#Ghost { background: {{cardBg}}; color: {{subText}}; border: 1px solid {{border}}; border-radius: 11px; padding: 8px 16px; font-size: 13px; font-weight: 600; }
+QPushButton#Ghost:hover { background: {{hoverBg}}; border-color: {{controlBorder}}; }
+QPushButton#Ghost:pressed { background: {{selectedBg}}; }
+QPushButton#FilterTab { background: {{searchBg}}; color: {{muted}}; border: 1px solid transparent; border-radius: 12px; padding: 5px 14px; font-size: 12px; font-weight: 600; }
+QPushButton#FilterTab:hover { background: {{hoverBg}}; color: {{text}}; }
+QPushButton#FilterTab:checked { background: {{cardBg}}; color: {{accent}}; border: 1px solid {{accent}}; }
+QPushButton#Danger { background: transparent; color: {{danger}}; border: 1px solid {{danger}}; border-radius: 18px; padding: 8px 18px; font-size: 13px; font-weight: 600; }
+QPushButton#Danger:hover { background: rgba(215,0,21,0.07); }
+QPushButton#Link { background: transparent; border: none; color: {{accent}}; padding: 4px 6px; font-size: 13px; font-weight: 600; }
 QPushButton#Link:hover { text-decoration: underline; }
-QFrame#ThemeTrack, QWidget#ThemeTrack { background: %10; border: 1px solid %5; border-radius: 8px; }
-QPushButton#ThemeSegBtn { background: transparent; color: %21; border: none; border-radius: 5px; padding: 5px 18px; font-size: 13px; font-weight: 500; }
-QPushButton#ThemeSegBtn:hover { color: %1; }
-QPushButton#ThemeSegBtn:checked { background: %7; color: %1; border: 1px solid %5; font-weight: 600; }
+QFrame#ThemeTrack, QWidget#ThemeTrack { background: {{panelBg}}; border: 1px solid {{border}}; border-radius: 18px; }
+QPushButton#ThemeSegBtn { background: transparent; color: {{muted}}; border: 1px solid transparent; border-radius: 15px; padding: 5px 18px; font-size: 13px; font-weight: 600; }
+QPushButton#ThemeSegBtn:hover { color: {{text}}; }
+QPushButton#ThemeSegBtn:checked { background: {{cardBg}}; color: {{accent}}; border: 1px solid {{accent}}; font-weight: 600; }
 
-QToolButton { background: transparent; border: none; border-radius: 6px; padding: 4px; }
-QToolButton:hover { background: %11; }
-QToolButton:pressed { background: %17; }
-QToolButton#NavButton { border-radius: 8px; padding: 6px; }
-QToolButton#NavButton:hover { background: %18; }
-QToolButton#NavButton:checked { background: %19; }
-QToolButton#TitleButton { border-radius: 6px; padding: 0px; }
-QToolButton#TitleButton:hover { background: %11; }
+QToolButton { background: transparent; border: none; border-radius: 12px; padding: 5px; color: {{text}}; }
+QToolButton:hover { background: {{hoverBg}}; }
+QToolButton:pressed { background: {{selectedBg}}; }
+QToolButton:disabled { color: {{muted}}; }
+QToolButton#NavButton { border-radius: 14px; padding: 0px; background: transparent; }
+QToolButton#NavButton:hover { background: {{hoverBg}}; }
+QToolButton#NavButton:checked { background: {{accentSoft}}; }
+QToolButton#NavButton:checked:hover { background: {{accentSoft}}; }
+QToolButton#TitleButton { border-radius: 12px; padding: 0px; }
+QToolButton#TitleButton:hover { background: {{hoverBg}}; }
 QToolButton#WinCtrlBtn { border-radius: 0px; padding: 0px; background: transparent; }
-QToolButton#WinCtrlBtn:hover { background: rgba(128,128,128,0.15); }
+QToolButton#WinCtrlBtn:hover { background: rgba(255,255,255,0.14); }
 QToolButton#WinCloseBtn { border-radius: 0px; padding: 0px; background: transparent; }
-QToolButton#WinCloseBtn:hover { background: #E81123; }
-QToolButton#CloseButton:hover { background: #E81123; }
-QToolButton#SessionPlus { background: %10; border: none; border-radius: 6px; padding: 0px; }
-QToolButton#SessionPlus:hover { background: %17; }
-QToolButton#AvatarPresetBtn { background: %10; border: 2px solid transparent; border-radius: 10px; padding: 2px; }
-QToolButton#AvatarPresetBtn:hover { border-color: %25; background: %11; }
-QToolButton#AvatarPresetBtn:checked { border-color: %9; background: %8; }
+QToolButton#WinCloseBtn:hover { background: #D70015; }
+QWidget#TopBar QToolButton:hover { background: rgba(255,255,255,0.14); }
+QWidget#TopBar QToolButton#WinCloseBtn:hover { background: #D70015; }
+QToolButton#CloseButton:hover { background: #D70015; }
+QToolButton#SessionPlus { background: {{cardBg}}; border: 1px solid {{border}}; border-radius: 17px; padding: 0px; }
+QToolButton#SessionPlus:hover { background: {{hoverBg}}; border-color: {{controlBorder}}; }
+QToolButton#SessionPlus::menu-indicator { image: none; width: 0px; height: 0px; }
+QToolButton#AvatarPresetBtn { background: {{panelBg}}; border: 2px solid transparent; border-radius: 14px; padding: 2px; }
+QToolButton#AvatarPresetBtn:hover { border-color: {{controlBorder}}; background: {{hoverBg}}; }
+QToolButton#AvatarPresetBtn:checked { border-color: {{accent}}; background: {{accentSoft}}; }
+QToolButton#ScrollBottom { background: {{cardBg}}; border: 1px solid {{border}}; border-radius: 18px; }
+QToolButton#ThemeToggleBtn { background: {{cardBg}}; border: 1px solid {{controlBorder}}; border-radius: 18px; padding: 0px; }
+QToolButton#ThemeToggleBtn:hover { border-color: {{accent}}; background: {{hoverBg}}; }
+QToolButton#ThemeToggleBtn:pressed { background: {{selectedBg}}; }
 
 QListView { background: transparent; border: none; outline: none; }
 QListView#SessionList::item { border: none; }
-QListView#MessageList { background: %6; }
+QListWidget#ContactList { background: transparent; border: none; outline: none; }
+QListWidget#ContactList::item { border: none; padding: 0px; }
+QListWidget#ContactList::item:hover { background: {{hoverBg}}; }
+QListWidget#ContactList::item:selected { background: {{accentSoft}}; }
+QListView#MessageList { background: {{chatBg}}; }
 QScrollBar:vertical { background: transparent; width: 8px; margin: 2px 2px 2px 0; }
-QScrollBar::handle:vertical { background: %20; min-height: 32px; border-radius: 4px; }
-QScrollBar::handle:vertical:hover { background: %25; }
+QScrollBar::handle:vertical { background: {{controlBorder}}; min-height: 32px; border-radius: 4px; }
+QScrollBar::handle:vertical:hover { background: {{muted}}; }
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
 QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: none; }
 QScrollBar:horizontal { height: 6px; background: transparent; }
-QScrollBar::handle:horizontal { background: %20; border-radius: 3px; }
+QScrollBar::handle:horizontal { background: {{controlBorder}}; border-radius: 3px; }
 
-QMenu { background: %7; border: 1px solid %5; border-radius: 8px; padding: 6px; min-width: 164px; }
-QMenu::item { padding: 8px 18px; border-radius: 6px; color: %1; font-size: 13px; }
-QMenu::item:selected { background: %9; color: #FFFFFF; }
-QMenu::item:disabled { color: %21; background: transparent; }
-QMenu::separator { height: 1px; background: %5; margin: 5px 8px; }
-QMenu::indicator { width: 14px; height: 14px; margin-left: 8px; border: 1.5px solid %25; border-radius: 3px; background: transparent; }
-QMenu::indicator:checked { background: %9; border-color: %9; image: url("%23"); }
+QMenu { background: {{cardBg}}; border: 1px solid {{border}}; border-radius: 12px; padding: 6px; min-width: 176px; }
+QMenu::item { padding: 8px 16px; border-radius: 8px; color: {{text}}; font-size: 14px; }
+QMenu::item:selected { background: {{accent}}; color: #FFFFFF; }
+QMenu::item:disabled { color: {{muted}}; background: transparent; }
+QMenu::separator { height: 1px; background: {{divider}}; margin: 5px 8px; }
+QMenu::indicator { width: 14px; height: 14px; margin-left: 8px; border: 1.5px solid {{controlBorder}}; border-radius: 4px; background: transparent; }
+QMenu::indicator:checked { background: {{accent}}; border-color: {{accent}}; image: url("{{checkUrl}}"); }
 
 QCheckBox { spacing: 8px; }
-QCheckBox::indicator, QAbstractItemView::indicator { width: 16px; height: 16px; border: 1.5px solid %25; border-radius: 4px; background: transparent; }
-QCheckBox::indicator:hover, QAbstractItemView::indicator:hover { border-color: %9; }
-QCheckBox::indicator:checked, QAbstractItemView::indicator:checked { background: %9; border-color: %9; image: url("%23"); }
-QComboBox { combobox-popup: 0; background: %10; color: %1; border: 1px solid %5; border-radius: 6px; padding: 6px 28px 6px 10px; min-height: 18px; }
-QComboBox:hover { border-color: %25; }
-QComboBox:focus { border: 1px solid %9; }
+QCheckBox::indicator, QAbstractItemView::indicator { width: 16px; height: 16px; border: 1.5px solid {{controlBorder}}; border-radius: 5px; background: transparent; }
+QCheckBox::indicator:hover, QAbstractItemView::indicator:hover { border-color: {{accent}}; }
+QCheckBox::indicator:checked, QAbstractItemView::indicator:checked { background: {{accent}}; border-color: {{accent}}; image: url("{{checkUrl}}"); }
+QComboBox { combobox-popup: 0; background: {{cardBg}}; color: {{text}}; border: 1px solid {{controlBorder}}; border-radius: 18px; padding: 6px 28px 6px 14px; min-height: 20px; }
+QComboBox:hover { border-color: {{muted}}; }
+QComboBox:focus { border: 1px solid {{accent}}; }
 QComboBox::drop-down { border: none; width: 24px; background: transparent; subcontrol-origin: padding; subcontrol-position: top right; }
-QComboBox::down-arrow { image: url("%24"); width: 10px; height: 10px; }
-QComboBox QAbstractItemView { background: %7; color: %1; border: 1px solid %5; border-radius: 8px; padding: 4px; selection-background-color: %9; selection-color: #FFFFFF; outline: none; }
-QComboBox QAbstractItemView::item { padding: 6px 10px; border-radius: 5px; min-height: 22px; color: %1; }
-QComboBox QAbstractItemView::item:hover { background: %11; }
-QComboBoxPrivateContainer { background: %7; border: 1px solid %5; border-radius: 8px; }
+QComboBox::down-arrow { image: url("{{arrowUrl}}"); width: 10px; height: 10px; }
+QComboBox QAbstractItemView { background: {{cardBg}}; color: {{text}}; border: 1px solid {{border}}; border-radius: 12px; padding: 4px; selection-background-color: {{accent}}; selection-color: #FFFFFF; outline: none; }
+QComboBox QAbstractItemView::item { padding: 7px 10px; border-radius: 8px; min-height: 22px; color: {{text}}; background: transparent; }
+QComboBox QAbstractItemView::item:hover { background: {{hoverBg}}; color: {{text}}; }
+QComboBox QAbstractItemView::item:selected { background: {{accent}}; color: #FFFFFF; }
+QComboBoxPrivateContainer { background: {{cardBg}}; border: 1px solid {{border}}; border-radius: 12px; }
 
-QDialog { background: %4; }
-QToolTip { background: %7; color: %1; border: 1px solid %5; padding: 5px 8px; border-radius: 6px; }
-QProgressBar { background: %10; border: none; border-radius: 3px; height: 5px; text-align: center; }
-QProgressBar::chunk { background: %9; border-radius: 3px; }
-QLabel#PageTitle { font-size: 20px; font-weight: 500; }
-QLabel#SectionTitle { font-size: 15px; font-weight: 600; }
-QLabel#Hint { color: %21; font-size: 12px; }
-QLabel#Sub { color: %21; font-size: 12px; }
-)")
-        .arg(t.text.name(), t.windowBg.name(), t.sidebarBg.name(), t.panelBg.name(),
-             t.border.name(), t.chatBg.name(), t.cardBg.name(), t.accentSoft.name(),
-             t.accent.name(), t.searchBg.name(), t.hoverBg.name(), t.accentHover.name(),
-             t.border.name(), t.muted.name(), t.danger.name(), t.accent.name(),
-             t.selectedBg.name(), t.sidebarHover.name(), t.sidebarActive.name(), t.border.name(),
-             t.subText.name(), t.divider.name(), checkUrl, arrowUrl, t.controlBorder.name());
+QDialog { background: {{cardBg}}; }
+QToolTip { background: {{cardBg}}; color: {{text}}; border: 1px solid {{border}}; padding: 5px 8px; border-radius: 8px; }
+QProgressBar { background: {{hoverBg}}; border: none; border-radius: 2px; height: 4px; text-align: center; }
+QProgressBar::chunk { background: {{accent}}; border-radius: 2px; }
+QLabel#PageTitle { font-size: 34px; font-weight: 600; color: {{text}}; }
+QLabel#LoginTitle { color: {{text}}; }
+QLabel#EmptyTitle { font-size: 21px; font-weight: 600; letter-spacing: 0.2px; color: {{muted}}; }
+QLabel#FieldLabel { color: {{subText}}; }
+QLabel#SidebarTitle { font-size: 28px; font-weight: 600; color: {{text}}; }
+QLabel#SectionTitle { font-size: 17px; font-weight: 600; color: {{text}}; }
+QLabel#Hint { color: {{muted}}; font-size: 12px; font-weight: 400; }
+QLabel#Sub { color: {{subText}}; font-size: 14px; font-weight: 400; }
+QWidget#TopBar QLabel#Hint { color: #CCCCCC; font-size: 12px; }
+)CSS");
+    return substituteTokens(raw, t, checkUrl, arrowUrl);
 }
 
 void applyAppPalette(const Theme& t) {
@@ -300,14 +357,13 @@ void applyAppPalette(const Theme& t) {
     p.setColor(QPalette::Highlight, t.accent);
     p.setColor(QPalette::HighlightedText, Qt::white);
     p.setColor(QPalette::Link, t.accent);
-    p.setColor(QPalette::PlaceholderText, t.subText);
+    p.setColor(QPalette::PlaceholderText, t.muted);
     p.setColor(QPalette::Mid, t.border);
     p.setColor(QPalette::Dark, t.border);
     p.setColor(QPalette::Light, t.cardBg);
-    // Disabled group: keep readable contrast (used by disabled primary buttons).
-    p.setColor(QPalette::Disabled, QPalette::ButtonText, t.subText);
-    p.setColor(QPalette::Disabled, QPalette::Text, t.subText);
-    p.setColor(QPalette::Disabled, QPalette::WindowText, t.subText);
+    p.setColor(QPalette::Disabled, QPalette::ButtonText, t.muted);
+    p.setColor(QPalette::Disabled, QPalette::Text, t.muted);
+    p.setColor(QPalette::Disabled, QPalette::WindowText, t.muted);
     if (qApp) {
         qApp->setPalette(p);
     }
@@ -445,24 +501,40 @@ static void drawIconShape(QPainter& p, Icon icon, const QColor& c) {
     switch (icon) {
         case Icon::Chat: {
             QPainterPath path;
-            path.moveTo(7.2, 4.2);
-            path.lineTo(16.8, 4.2);
-            path.quadTo(20.6, 4.2, 20.6, 8.0);
+            path.moveTo(7.4, 4.2);
+            path.lineTo(16.6, 4.2);
+            path.quadTo(20.6, 4.2, 20.6, 8.2);
             path.lineTo(20.6, 13.4);
-            path.quadTo(20.6, 17.2, 16.8, 17.2);
-            path.lineTo(11.4, 17.2);
-            path.lineTo(7.4, 20.3);
+            path.quadTo(20.6, 17.4, 16.6, 17.4);
+            path.lineTo(11.3, 17.4);
+            path.lineTo(7.3, 20.4);
             path.quadTo(6.6, 20.8, 6.7, 19.7);
-            path.lineTo(7.0, 17.2);
-            path.quadTo(3.4, 17.0, 3.4, 13.4);
-            path.lineTo(3.4, 8.0);
-            path.quadTo(3.4, 4.2, 7.2, 4.2);
+            path.lineTo(7.0, 17.4);
+            path.quadTo(3.4, 17.2, 3.4, 13.4);
+            path.lineTo(3.4, 8.2);
+            path.quadTo(3.4, 4.2, 7.4, 4.2);
             path.closeSubpath();
             p.drawPath(path);
-            p.setBrush(c);
+            break;
+        }
+        case Icon::ChatFilled: {
+            QPainterPath path;
+            path.moveTo(7.4, 4.0);
+            path.lineTo(16.6, 4.0);
+            path.quadTo(20.8, 4.0, 20.8, 8.2);
+            path.lineTo(20.8, 13.4);
+            path.quadTo(20.8, 17.6, 16.6, 17.6);
+            path.lineTo(11.3, 17.6);
+            path.lineTo(7.2, 20.6);
+            path.quadTo(6.4, 21.0, 6.5, 19.8);
+            path.lineTo(6.8, 17.6);
+            path.quadTo(3.2, 17.4, 3.2, 13.4);
+            path.lineTo(3.2, 8.2);
+            path.quadTo(3.2, 4.0, 7.4, 4.0);
+            path.closeSubpath();
             p.setPen(Qt::NoPen);
-            for (int i = 0; i < 3; ++i)
-                p.drawEllipse(QPointF(8.3 + i * 3.7, 10.7), 1.0, 1.0);
+            p.setBrush(c);
+            p.drawPath(path);
             break;
         }
         case Icon::Contacts: {
@@ -475,6 +547,25 @@ static void drawIconShape(QPainter& p, Icon icon, const QColor& c) {
             QPainterPath b2;
             b2.moveTo(15.2, 14.4);
             b2.cubicTo(18.8, 14.4, 20.8, 16.5, 20.8, 19.5);
+            p.drawPath(b2);
+            break;
+        }
+        case Icon::ContactsFilled: {
+            p.setPen(Qt::NoPen);
+            p.setBrush(c);
+            p.drawEllipse(QPointF(9.5, 8.0), 3.3, 3.3);
+            QPainterPath body;
+            body.moveTo(3.4, 19.6);
+            body.cubicTo(3.4, 14.4, 15.6, 14.4, 15.6, 19.6);
+            body.closeSubpath();
+            p.drawPath(body);
+            p.drawEllipse(QPointF(16.6, 9.2), 2.4, 2.4);
+            QPainterPath b2;
+            b2.moveTo(15.0, 14.3);
+            b2.cubicTo(18.8, 14.1, 21.0, 16.3, 21.0, 19.6);
+            b2.lineTo(15.8, 19.6);
+            b2.cubicTo(15.8, 17.3, 15.4, 15.6, 15.0, 14.3);
+            b2.closeSubpath();
             p.drawPath(b2);
             break;
         }
@@ -492,6 +583,25 @@ static void drawIconShape(QPainter& p, Icon icon, const QColor& c) {
             path.lineTo(4.8, 19.2);
             path.quadTo(3.2, 19.2, 3.2, 17.6);
             path.closeSubpath();
+            p.drawPath(path);
+            break;
+        }
+        case Icon::FolderFilled: {
+            QPainterPath path;
+            path.moveTo(3.0, 6.8);
+            path.quadTo(3.0, 5.0, 4.8, 5.0);
+            path.lineTo(9.3, 5.0);
+            path.quadTo(10.2, 5.0, 10.9, 5.9);
+            path.lineTo(12.0, 7.4);
+            path.lineTo(19.2, 7.4);
+            path.quadTo(21.0, 7.4, 21.0, 9.2);
+            path.lineTo(21.0, 17.6);
+            path.quadTo(21.0, 19.4, 19.2, 19.4);
+            path.lineTo(4.8, 19.4);
+            path.quadTo(3.0, 19.4, 3.0, 17.6);
+            path.closeSubpath();
+            p.setPen(Qt::NoPen);
+            p.setBrush(c);
             p.drawPath(path);
             break;
         }
@@ -519,6 +629,35 @@ static void drawIconShape(QPainter& p, Icon icon, const QColor& c) {
             }
             gear.closeSubpath();
             p.drawPath(gear);
+            break;
+        }
+        case Icon::SettingsFilled: {
+            QPainterPath gear;
+            const int teeth = 8;
+            const double rOut = 9.2;
+            const double rIn = 6.8;
+            const double step = (2.0 * M_PI) / teeth;
+            for (int i = 0; i < teeth; ++i) {
+                const double a0 = i * step - 0.21;
+                const double a1 = i * step + 0.21;
+                const double a2 = (i + 0.5) * step - 0.18;
+                const double a3 = (i + 0.5) * step + 0.18;
+                const QPointF p0(12 + std::cos(a0) * rOut, 12 + std::sin(a0) * rOut);
+                const QPointF p1(12 + std::cos(a1) * rOut, 12 + std::sin(a1) * rOut);
+                const QPointF p2(12 + std::cos(a2) * rIn, 12 + std::sin(a2) * rIn);
+                const QPointF p3(12 + std::cos(a3) * rIn, 12 + std::sin(a3) * rIn);
+                if (i == 0) gear.moveTo(p0);
+                else gear.lineTo(p0);
+                gear.lineTo(p1);
+                gear.lineTo(p2);
+                gear.lineTo(p3);
+            }
+            gear.closeSubpath();
+            QPainterPath hole;
+            hole.addEllipse(QPointF(12.0, 12.0), 3.0, 3.0);
+            p.setPen(Qt::NoPen);
+            p.setBrush(c);
+            p.drawPath(gear.subtracted(hole));
             break;
         }
         case Icon::Search: {
@@ -696,19 +835,40 @@ static void drawIconShape(QPainter& p, Icon icon, const QColor& c) {
             break;
         }
         case Icon::Pin: {
-            QPainterPath path;
-            path.moveTo(9, 3.8);
-            path.lineTo(15, 3.8);
-            path.lineTo(14.2, 9.2);
-            path.lineTo(17.8, 13.0);
-            path.lineTo(13, 13.0);
-            path.lineTo(13, 20.2);
-            path.lineTo(11, 20.2);
-            path.lineTo(11, 13.0);
-            path.lineTo(6.2, 13.0);
-            path.lineTo(9.8, 9.2);
-            path.closeSubpath();
-            p.drawPath(path);
+            p.save();
+            p.translate(12, 12);
+            p.rotate(42.0);
+            p.translate(-12, -12);
+            p.setPen(QPen(c, 1.35, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+            p.drawLine(QPointF(8.6, 5.2), QPointF(15.4, 5.2));
+            p.drawLine(QPointF(10.0, 5.2), QPointF(9.2, 10.2));
+            p.drawLine(QPointF(14.0, 5.2), QPointF(14.8, 10.2));
+            p.drawLine(QPointF(7.2, 13.0), QPointF(16.8, 13.0));
+            p.drawLine(QPointF(9.2, 10.2), QPointF(7.2, 13.0));
+            p.drawLine(QPointF(14.8, 10.2), QPointF(16.8, 13.0));
+            p.drawLine(QPointF(12.0, 13.0), QPointF(12.0, 19.2));
+            p.restore();
+            break;
+        }
+        case Icon::PinFilled: {
+            p.save();
+            p.translate(12, 12);
+            p.rotate(42.0);
+            p.translate(-12, -12);
+            QPainterPath head;
+            head.moveTo(8.6, 5.0);
+            head.lineTo(15.4, 5.0);
+            head.lineTo(14.7, 10.0);
+            head.lineTo(17.0, 13.2);
+            head.lineTo(7.0, 13.2);
+            head.lineTo(9.3, 10.0);
+            head.closeSubpath();
+            p.setPen(Qt::NoPen);
+            p.setBrush(c);
+            p.drawPath(head);
+            p.setPen(QPen(c, 1.7, Qt::SolidLine, Qt::RoundCap));
+            p.drawLine(QPointF(12.0, 13.0), QPointF(12.0, 19.4));
+            p.restore();
             break;
         }
         case Icon::Mute: {
@@ -873,6 +1033,29 @@ static void drawIconShape(QPainter& p, Icon icon, const QColor& c) {
             p.drawEllipse(QPointF(12, 12), 2.8, 2.8);
             break;
         }
+        case Icon::Sun: {
+            p.drawEllipse(QPointF(12, 12), 4.1, 4.1);
+            p.drawLine(QPointF(12, 2.6), QPointF(12, 4.9));
+            p.drawLine(QPointF(12, 19.1), QPointF(12, 21.4));
+            p.drawLine(QPointF(2.6, 12), QPointF(4.9, 12));
+            p.drawLine(QPointF(19.1, 12), QPointF(21.4, 12));
+            p.drawLine(QPointF(5.4, 5.4), QPointF(7.0, 7.0));
+            p.drawLine(QPointF(17.0, 17.0), QPointF(18.6, 18.6));
+            p.drawLine(QPointF(18.6, 5.4), QPointF(17.0, 7.0));
+            p.drawLine(QPointF(7.0, 17.0), QPointF(5.4, 18.6));
+            break;
+        }
+        case Icon::Moon: {
+            QPainterPath moon;
+            moon.addEllipse(QRectF(3.0, 3.4, 16.8, 16.8));
+            QPainterPath cut;
+            cut.addEllipse(QRectF(8.8, 1.2, 15.6, 15.6));
+            moon = moon.subtracted(cut);
+            p.setPen(Qt::NoPen);
+            p.setBrush(c);
+            p.drawPath(moon);
+            break;
+        }
     }
 }
 
@@ -906,71 +1089,26 @@ QPixmap appLogoPixmap(int size, qreal dpr) {
     p.setRenderHint(QPainter::Antialiasing, true);
     p.scale(size / 64.0, size / 64.0);
 
-    // Rich sapphire-blue to luminous cyan-teal squircle
-    QLinearGradient bgGrad(4, 4, 60, 60);
-    bgGrad.setColorAt(0.0, QColor("#1D4ED8"));
-    bgGrad.setColorAt(0.52, QColor("#0284C7"));
-    bgGrad.setColorAt(1.0, QColor("#0D9488"));
+    // Apple-style flat Action Blue squircle with a single white speech bubble glyph.
     QPainterPath squircle;
     squircle.addRoundedRect(QRectF(2, 2, 60, 60), 15.0, 15.0);
     p.setPen(Qt::NoPen);
-    p.setBrush(bgGrad);
+    p.setBrush(QColor("#0066CC"));
     p.drawPath(squircle);
 
-    // Subtle top-left glass sheen & inner rim
-    p.save();
-    p.setClipPath(squircle);
-    QRadialGradient glow(QPointF(16.0, 14.0), 42.0);
-    glow.setColorAt(0.0, QColor(255, 255, 255, 58));
-    glow.setColorAt(1.0, QColor(255, 255, 255, 0));
-    p.setBrush(glow);
-    p.drawEllipse(QPointF(16.0, 14.0), 42.0, 42.0);
-    p.restore();
-    p.setPen(QPen(QColor(255, 255, 255, 42), 1.1));
-    p.setBrush(Qt::NoBrush);
-    p.drawRoundedRect(QRectF(2.6, 2.6, 58.8, 58.8), 14.4, 14.4);
-
-    // LAN transmission ripples radiating from bottom-left origin node
-    const QPointF node(17.5, 46.5);
-    p.setBrush(Qt::NoBrush);
-    QPen arcPen1(QColor(255, 255, 255, 190), 2.1, Qt::SolidLine, Qt::RoundCap);
-    p.setPen(arcPen1);
-    p.drawArc(QRectF(node.x() - 8.5, node.y() - 8.5, 17.0, 17.0), 12 * 16, 66 * 16);
-    QPen arcPen2(QColor(255, 255, 255, 115), 2.0, Qt::SolidLine, Qt::RoundCap);
-    p.setPen(arcPen2);
-    p.drawArc(QRectF(node.x() - 14.5, node.y() - 14.5, 29.0, 29.0), 16 * 16, 58 * 16);
-
-    p.setPen(Qt::NoPen);
-    p.setBrush(QColor(255, 255, 255, 65));
-    p.drawEllipse(node, 5.2, 5.2);
+    QPainterPath bubble;
+    bubble.addRoundedRect(QRectF(13, 16, 38, 27), 13, 13);
+    QPainterPath tail;
+    tail.moveTo(19, 39);
+    tail.lineTo(17, 49);
+    tail.lineTo(28, 42);
+    tail.closeSubpath();
+    bubble = bubble.united(tail);
     p.setBrush(QColor("#FFFFFF"));
-    p.drawEllipse(node, 2.9, 2.9);
+    p.drawPath(bubble);
 
-    // Subtle soft shadow behind origami swift
-    p.setBrush(QColor(8, 35, 92, 48));
-    QPolygonF shadowWing;
-    shadowWing << QPointF(16.0, 29.8) << QPointF(49.5, 16.3) << QPointF(37.2, 48.8)
-               << QPointF(29.8, 36.2);
-    p.drawPolygon(shadowWing);
-
-    // Faceted 3D origami swift / paper-dart soaring top-right
-    QPolygonF upperWing;
-    upperWing << QPointF(15.2, 28.0) << QPointF(49.5, 14.5) << QPointF(29.2, 33.8);
-    p.setBrush(QColor("#FFFFFF"));
-    p.drawPolygon(upperWing);
-
-    QPolygonF lowerWing;
-    lowerWing << QPointF(29.2, 33.8) << QPointF(49.5, 14.5) << QPointF(36.8, 47.2)
-              << QPointF(31.2, 38.4);
-    p.setBrush(QColor("#CCFBF1"));
-    p.drawPolygon(lowerWing);
-
-    QPolygonF keelFold;
-    keelFold << QPointF(29.2, 33.8) << QPointF(49.5, 14.5) << QPointF(31.4, 39.2)
-             << QPointF(26.8, 41.2);
-    p.setBrush(QColor("#7DD3FC"));
-    p.drawPolygon(keelFold);
-
+    p.setBrush(QColor("#0066CC"));
+    for (qreal x : {23.5, 32.0, 40.5}) p.drawEllipse(QPointF(x, 29.5), 2.5, 2.5);
     return pm;
 }
 
@@ -993,6 +1131,7 @@ bool isImageFilePath(const QString& path) {
 }
 
 QPixmap renderFileBadge(const QString& fileName, int w, int h) {
+    const auto& t = ThemeManager::instance().theme();
     const qreal dpr = 2.0;
     QPixmap pm(qRound(w * dpr), qRound(h * dpr));
     pm.setDevicePixelRatio(dpr);
@@ -1001,73 +1140,46 @@ QPixmap renderFileBadge(const QString& fileName, int w, int h) {
     p.setRenderHint(QPainter::Antialiasing, true);
 
     const QString ext = QFileInfo(fileName).suffix().toUpper();
-    QColor fill("#64748B");
-    if (ext == QStringLiteral("PDF")) {
-        fill = QColor("#E5484D");
-    } else if (ext == QStringLiteral("DOC") || ext == QStringLiteral("DOCX") ||
-               ext == QStringLiteral("RTF")) {
-        fill = QColor("#3B82F6");
-    } else if (ext == QStringLiteral("XLS") || ext == QStringLiteral("XLSX") ||
-               ext == QStringLiteral("CSV")) {
-        fill = QColor("#10B981");
-    } else if (ext == QStringLiteral("PPT") || ext == QStringLiteral("PPTX")) {
-        fill = QColor("#F97316");
-    } else if (ext == QStringLiteral("ZIP") || ext == QStringLiteral("RAR") ||
-               ext == QStringLiteral("7Z") || ext == QStringLiteral("TAR") ||
-               ext == QStringLiteral("GZ")) {
-        fill = QColor("#D97706");
-    } else if (ext == QStringLiteral("MP4") || ext == QStringLiteral("MOV") ||
-               ext == QStringLiteral("MKV") || ext == QStringLiteral("AVI")) {
-        fill = QColor("#8B5CF6");
-    } else if (ext == QStringLiteral("MP3") || ext == QStringLiteral("WAV") ||
-               ext == QStringLiteral("FLAC")) {
-        fill = QColor("#EC4899");
-    } else if (ext == QStringLiteral("EXE") || ext == QStringLiteral("MSI")) {
-        fill = QColor("#5B6B82");
-    }
-
-    const qreal fold = qMin(w, h) * 0.28;
+    const QRectF body(1.0, 1.0, w - 2.0, h - 2.0);
+    const qreal fold = qMin(w, h) * 0.24;
     QPainterPath doc;
-    doc.moveTo(4, 1);
+    doc.moveTo(5, 1);
     doc.lineTo(w - fold - 1, 1);
     doc.lineTo(w - 1, fold + 1);
-    doc.lineTo(w - 1, h - 4);
-    doc.quadTo(w - 1, h - 1, w - 4, h - 1);
-    doc.lineTo(4, h - 1);
-    doc.quadTo(1, h - 1, 1, h - 4);
-    doc.lineTo(1, 4);
-    doc.quadTo(1, 1, 4, 1);
+    doc.lineTo(w - 1, h - 5);
+    doc.quadTo(w - 1, h - 1, w - 5, h - 1);
+    doc.lineTo(5, h - 1);
+    doc.quadTo(1, h - 1, 1, h - 5);
+    doc.lineTo(1, 5);
+    doc.quadTo(1, 1, 5, 1);
     doc.closeSubpath();
-
-    QLinearGradient fg(0, 1, 0, h - 1);
-    fg.setColorAt(0.0, fill.lighter(110));
-    fg.setColorAt(1.0, fill.darker(108));
-    p.setPen(Qt::NoPen);
-    p.setBrush(fg);
+    p.setPen(QPen(t.controlBorder, 1.0));
+    p.setBrush(t.dark ? QColor("#272729") : QColor("#FFFFFF"));
     p.drawPath(doc);
 
     QPainterPath corner;
     corner.moveTo(w - fold - 1, 1);
     corner.lineTo(w - fold - 1, fold + 1);
     corner.lineTo(w - 1, fold + 1);
-    corner.closeSubpath();
-    p.setBrush(QColor(255, 255, 255, 85));
+    p.setBrush(t.dark ? QColor("#2A2A2C") : QColor("#F5F5F7"));
     p.drawPath(corner);
 
     const QString label = ext.isEmpty() ? QStringLiteral("FILE") : ext.left(4);
-    QFont f = p.font();
-    f.setPixelSize(label.size() >= 4 ? qMax(8, w / 4) : qMax(9, w / 3 - 2));
-    f.setWeight(QFont::Bold);
+    QFont f;
+    f.setFamilies({QStringLiteral("Inter"), QStringLiteral("Segoe UI")});
+    f.setPixelSize(label.size() >= 4 ? qMax(8, w / 4) : qMax(9, w / 3 - 1));
+    f.setWeight(QFont::DemiBold);
     p.setFont(f);
-    p.setPen(Qt::white);
-    p.drawText(QRectF(2, h * 0.42, w - 4, h * 0.50), Qt::AlignCenter, label);
+    p.setPen(t.accent);
+    p.drawText(QRectF(2, h * 0.40, w - 4, h * 0.48), Qt::AlignCenter, label);
+    Q_UNUSED(body);
     return pm;
 }
 
 QColor colorForId(const QString& id) {
-    const uint h = qHash(id);
-    const int hue = static_cast<int>(h % 360);
-    return QColor::fromHsl(hue, 135 + static_cast<int>((h >> 9) % 50), 128);
+    Q_UNUSED(id);
+    const auto& t = ThemeManager::instance().theme();
+    return t.dark ? QColor("#333336") : QColor("#E9E9ED");
 }
 
 QString initialsFor(const QString& name) {
@@ -1130,10 +1242,34 @@ static QPixmap loadRawAvatarSpec(const QString& spec) {
     const QString s = spec.trimmed();
     if (s.isEmpty()) return {};
     if (s.startsWith(QStringLiteral("preset:"))) {
-        for (const auto& p : presetAvatars()) {
+        const auto& list = presetAvatars();
+        for (int idx = 0; idx < list.size(); ++idx) {
+            const auto& p = list.at(idx);
             if (p.id == s) {
                 QPixmap pm(p.resourcePath);
                 if (!pm.isNull()) return pm;
+                // Fallback synthesized badge if Qt resource was not compiled in yet.
+                QPixmap fb(160, 160);
+                fb.fill(Qt::transparent);
+                QPainter painter(&fb);
+                painter.setRenderHint(QPainter::Antialiasing, true);
+                const QColor c1 = QColor::fromHsl((idx * 23 + 195) % 360, 175, 132);
+                const QColor c2 = QColor::fromHsl((idx * 23 + 228) % 360, 195, 96);
+                QLinearGradient grad(0, 0, 160, 160);
+                grad.setColorAt(0.0, c1);
+                grad.setColorAt(1.0, c2);
+                painter.setPen(Qt::NoPen);
+                painter.setBrush(grad);
+                painter.drawRoundedRect(QRectF(0, 0, 160, 160), 28, 28);
+                painter.setBrush(QColor(255, 255, 255, 42));
+                painter.drawEllipse(QPointF(120, 38), 46, 46);
+                painter.setPen(Qt::white);
+                QFont f = painter.font();
+                f.setPixelSize(56);
+                f.setWeight(QFont::DemiBold);
+                painter.setFont(f);
+                painter.drawText(fb.rect(), Qt::AlignCenter, p.label.left(1));
+                return fb;
             }
         }
         return {};
@@ -1178,7 +1314,7 @@ QPixmap avatarPixmapForSpec(const QString& avatarSpec, int size) {
     QPainter p(&out);
     p.setRenderHint(QPainter::Antialiasing, true);
     QPainterPath clip;
-    clip.addRoundedRect(QRectF(0, 0, size, size), size * 0.15, size * 0.15);
+    clip.addEllipse(QRectF(0.5, 0.5, size - 1.0, size - 1.0));
     p.setClipPath(clip);
     p.drawPixmap(0, 0, cropped);
     QPixmapCache::insert(cacheKey, out);
@@ -1261,14 +1397,12 @@ static void paintAvatarPixmap(QPainter& p, const QRectF& r, const QString& id,
             return;
         }
     }
+    const auto& th = ThemeManager::instance().theme();
     const QColor base = colorForId(id);
-    QLinearGradient g(r.topLeft(), r.bottomRight());
-    g.setColorAt(0, base.lighter(118));
-    g.setColorAt(1, base.darker(112));
     QPainterPath path;
-    path.addRoundedRect(r, r.width() * 0.15, r.width() * 0.15);
-    p.fillPath(path, g);
-    p.setPen(QColor(255, 255, 255, 235));
+    path.addEllipse(r.adjusted(0.5, 0.5, -0.5, -0.5));
+    p.fillPath(path, base);
+    p.setPen(th.dark ? QColor("#F5F5F7") : QColor("#1D1D1F"));
     p.setBrush(Qt::NoBrush);
     QFont f = p.font();
     f.setPixelSize(qMax(9, static_cast<int>(r.width() * 0.38)));
@@ -1295,7 +1429,7 @@ QPixmap renderGroupAvatar(const QStringList& memberIds, int size) {
     QPainter p(&pm);
     p.setRenderHint(QPainter::Antialiasing, true);
     QPainterPath bg;
-    bg.addRoundedRect(QRectF(0, 0, size, size), size * 0.15, size * 0.15);
+    bg.addEllipse(QRectF(0.5, 0.5, size - 1.0, size - 1.0));
     p.fillPath(bg, QColor(0, 0, 0, 26));
     QStringList ids = memberIds;
     if (ids.isEmpty()) ids << QStringLiteral("group");
@@ -1303,7 +1437,7 @@ QPixmap renderGroupAvatar(const QStringList& memberIds, int size) {
     if (n == 1) {
         p.save();
         QPainterPath clip;
-        clip.addRoundedRect(QRectF(0, 0, size, size), size * 0.15, size * 0.15);
+        clip.addEllipse(QRectF(0.5, 0.5, size - 1.0, size - 1.0));
         p.setClipPath(clip);
         p.drawPixmap(0, 0, renderAvatar(ids[0], ids[0], size));
         p.restore();
@@ -1397,7 +1531,7 @@ void AvatarWidget::paintEvent(QPaintEvent*) {
     p.setRenderHint(QPainter::Antialiasing, true);
     if (!image_.isNull()) {
         QPainterPath path;
-        path.addRoundedRect(rect(), size_ * 0.15, size_ * 0.15);
+        path.addEllipse(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5));
         p.setClipPath(path);
         p.drawPixmap(rect(), image_.scaled(size_, size_, Qt::KeepAspectRatioByExpanding,
                                           Qt::SmoothTransformation));
@@ -1412,14 +1546,12 @@ void AvatarWidget::paintEvent(QPaintEvent*) {
                 return;
             }
         }
+        const auto& th = ThemeManager::instance().theme();
         const QColor base = colorForId(id_);
-        QLinearGradient g(rect().topLeft(), rect().bottomRight());
-        g.setColorAt(0, base.lighter(118));
-        g.setColorAt(1, base.darker(112));
         QPainterPath path;
-        path.addRoundedRect(rect(), size_ * 0.15, size_ * 0.15);
-        p.fillPath(path, g);
-        p.setPen(QColor(255, 255, 255, 235));
+        path.addEllipse(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5));
+        p.fillPath(path, base);
+        p.setPen(th.dark ? QColor("#F5F5F7") : QColor("#1D1D1F"));
         p.setBrush(Qt::NoBrush);
         QFont f = p.font();
         f.setPixelSize(qMax(9, static_cast<int>(size_ * 0.38)));
@@ -1441,7 +1573,7 @@ void AvatarWidget::mouseReleaseEvent(QMouseEvent* e) {
     QWidget::mouseReleaseEvent(e);
 }
 
-ElidedLabel::ElidedLabel(QWidget* parent) : QWidget(parent), color_(QColor("#1A1A1A")) {
+ElidedLabel::ElidedLabel(QWidget* parent) : QWidget(parent), color_(QColor("#1D1D1F")) {
     setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
 }
 
@@ -1503,6 +1635,91 @@ void UnreadBadge::paintEvent(QPaintEvent*) {
     p.setFont(f);
     p.drawText(rect(), Qt::AlignCenter,
                count_ > 99 ? QStringLiteral("99+") : QString::number(count_));
+}
+
+StyledComboBox::StyledComboBox(QWidget* parent) : QComboBox(parent) {
+    setCursor(Qt::PointingHandCursor);
+    setMaxVisibleItems(8);
+    auto* lv = new QListView(this);
+    lv->setUniformItemSizes(true);
+    lv->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+    lv->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    lv->setAutoFillBackground(true);
+    lv->viewport()->setAutoFillBackground(true);
+    setView(lv);
+    refreshTheme();
+}
+
+void StyledComboBox::refreshTheme() {
+    const Theme& t = ThemeManager::instance().theme();
+    const QString arrowUrl = comboArrowPngUrl(t.subText);
+
+    QPalette comboPal = palette();
+    comboPal.setColor(QPalette::Window, t.searchBg);
+    comboPal.setColor(QPalette::Base, t.cardBg);
+    comboPal.setColor(QPalette::Button, t.searchBg);
+    comboPal.setColor(QPalette::Text, t.text);
+    comboPal.setColor(QPalette::ButtonText, t.text);
+    comboPal.setColor(QPalette::WindowText, t.text);
+    comboPal.setColor(QPalette::Highlight, t.accent);
+    comboPal.setColor(QPalette::HighlightedText, Qt::white);
+    setPalette(comboPal);
+
+    if (auto* v = view()) {
+        QPalette vp = v->palette();
+        vp.setColor(QPalette::Window, t.cardBg);
+        vp.setColor(QPalette::Base, t.cardBg);
+        vp.setColor(QPalette::AlternateBase, t.hoverBg);
+        vp.setColor(QPalette::Text, t.text);
+        vp.setColor(QPalette::WindowText, t.text);
+        vp.setColor(QPalette::Button, t.cardBg);
+        vp.setColor(QPalette::ButtonText, t.text);
+        vp.setColor(QPalette::Highlight, t.accent);
+        vp.setColor(QPalette::HighlightedText, Qt::white);
+        v->setPalette(vp);
+        if (v->viewport()) {
+            v->viewport()->setPalette(vp);
+        }
+        if (auto* popup = v->window(); popup && popup != window()) {
+            popup->setAttribute(Qt::WA_TranslucentBackground, false);
+            popup->setAutoFillBackground(true);
+            popup->setPalette(vp);
+        }
+    }
+
+    setStyleSheet(QStringLiteral(
+        "QComboBox { combobox-popup: 0; background: %7; color: %2; border: 1px solid %4; "
+        "border-radius: 20px; padding: 6px 30px 6px 14px; min-height: 28px; }"
+        "QComboBox:hover { border-color: %3; }"
+        "QComboBox:focus { border: 1px solid %5; }"
+        "QComboBox::drop-down { border: none; width: 24px; background: transparent; subcontrol-origin: padding; subcontrol-position: top right; }"
+        "QComboBox::down-arrow { image: url(\"%6\"); width: 10px; height: 10px; }"
+        "QComboBox QAbstractItemView { background: %7; color: %2; border: 1px solid %3; border-radius: 12px; "
+        "padding: 4px; selection-background-color: %5; selection-color: #FFFFFF; outline: none; }"
+        "QComboBox QAbstractItemView::item { padding: 7px 10px; border-radius: 8px; min-height: 24px; color: %2; background: transparent; }"
+        "QComboBox QAbstractItemView::item:hover { background: %8; color: %2; }"
+        "QComboBox QAbstractItemView::item:selected { background: %5; color: #FFFFFF; }"
+        "QComboBoxPrivateContainer { background: %7; border: 1px solid %3; border-radius: 12px; }")
+                      .arg(t.searchBg.name(), t.text.name(), t.border.name(),
+                           t.controlBorder.name(), t.accent.name(), arrowUrl,
+                           t.cardBg.name(), t.hoverBg.name()));
+    update();
+}
+
+void StyledComboBox::showPopup() {
+    refreshTheme();
+    QComboBox::showPopup();
+    if (auto* v = view()) {
+        if (auto* popup = v->window(); popup && popup != window()) {
+            popup->setAttribute(Qt::WA_TranslucentBackground, false);
+            popup->setAutoFillBackground(true);
+            popup->setPalette(v->palette());
+            if (!(popup->windowFlags() & Qt::NoDropShadowWindowHint)) {
+                popup->setWindowFlags(popup->windowFlags() | Qt::NoDropShadowWindowHint);
+                popup->show();
+            }
+        }
+    }
 }
 
 } // namespace lanwechat::ui

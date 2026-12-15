@@ -4,9 +4,9 @@
 
 #include <QApplication>
 #include <QFont>
+#include <QFontDatabase>
 #include <QHBoxLayout>
 #include <QLabel>
-#include <QLinearGradient>
 #include <QPainter>
 #include <QPainterPath>
 #include <QScreen>
@@ -21,24 +21,31 @@ public:
     explicit StartupSplash() {
         setWindowFlags(Qt::SplashScreen | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint);
         setAttribute(Qt::WA_TranslucentBackground, true);
-        setFixedSize(440, 210);
+        setFixedSize(420, 196);
         auto* v = new QVBoxLayout(this);
-        v->setContentsMargins(36, 30, 36, 24);
+        v->setContentsMargins(34, 28, 34, 24);
         v->setSpacing(6);
 
         auto* logo = new QLabel(this);
-        logo->setPixmap(ui::appLogoPixmap(56, 2.0));
+        logo->setPixmap(ui::appLogoPixmap(52, 2.0));
         v->addWidget(logo);
+        v->addSpacing(6);
         auto* title = new QLabel(QStringLiteral("邻犀"), this);
-        title->setStyleSheet(
-            QStringLiteral("font-size:22px; font-weight:700; letter-spacing:3px; color:#1A1A1A;"));
+        QFont tf;
+        tf.setFamilies({QStringLiteral("Inter"), QStringLiteral("Microsoft YaHei UI"),
+                        QStringLiteral("PingFang SC")});
+        tf.setPixelSize(28);
+        tf.setWeight(QFont::DemiBold);
+        tf.setLetterSpacing(QFont::AbsoluteSpacing, -0.4);
+        title->setFont(tf);
+        title->setStyleSheet(QStringLiteral("color:#1d1d1f;"));
         v->addWidget(title);
-        auto* sub = new QLabel(QStringLiteral("局域网即时通讯"), this);
-        sub->setStyleSheet(QStringLiteral("font-size:12px; color:#7A7A7A;"));
+        auto* sub = new QLabel(QStringLiteral("局域网即时通讯 · 端到端加密"), this);
+        sub->setStyleSheet(QStringLiteral("font-size:13px; color:#7a7a7a;"));
         v->addWidget(sub);
-        status_ = new QLabel(QStringLiteral("正在启动服务…"), this);
-        status_->setStyleSheet(QStringLiteral("font-size:12px; color:#0284C7;"));
         v->addSpacing(10);
+        status_ = new QLabel(QStringLiteral("正在启动服务…"), this);
+        status_->setStyleSheet(QStringLiteral("font-size:12px; color:#0066cc;"));
         v->addWidget(status_);
         v->addStretch(1);
 
@@ -63,8 +70,8 @@ protected:
         p.setRenderHint(QPainter::Antialiasing, true);
         QPainterPath path;
         path.addRoundedRect(rect().adjusted(1, 1, -1, -1), 18, 18);
-        p.fillPath(path, QColor("#FFFFFF"));
-        p.setPen(QPen(QColor("#E5E5E5"), 1));
+        p.fillPath(path, QColor("#ffffff"));
+        p.setPen(QPen(QColor("#e0e0e0"), 1));
         p.drawPath(path);
     }
 
@@ -84,13 +91,20 @@ int main(int argc, char** argv) {
     QApplication::setWindowIcon(ui::appLogoIcon());
     QApplication::setStyle(QStyleFactory::create(QStringLiteral("Fusion")));
 
+    // Bundle Inter (closest open-source equivalent of SF Pro) with CJK system fallbacks.
+    for (const char* path : {":/fonts/Inter-Light.ttf", ":/fonts/Inter-Regular.ttf",
+                             ":/fonts/Inter-SemiBold.ttf", ":/fonts/Inter-Bold.ttf"}) {
+        QFontDatabase::addApplicationFont(QString::fromLatin1(path));
+    }
     QFont font;
-    font.setFamilies({QStringLiteral("Microsoft YaHei UI"), QStringLiteral("PingFang SC"),
+    font.setFamilies({QStringLiteral("Inter"), QStringLiteral("SF Pro Text"),
+                      QStringLiteral("Microsoft YaHei UI"), QStringLiteral("PingFang SC"),
                       QStringLiteral("Noto Sans CJK SC"), QStringLiteral("Microsoft YaHei"),
                       QStringLiteral("Segoe UI")});
-    font.setPixelSize(13);
+    font.setPixelSize(14);
     font.setStyleStrategy(QFont::PreferAntialias);
     QApplication::setFont(font);
+    ui::applyAppPalette(ui::ThemeManager::instance().theme());
     qApp->setStyleSheet(ui::appStyleSheet(ui::ThemeManager::instance().theme()));
 
     auto* splash = new StartupSplash();

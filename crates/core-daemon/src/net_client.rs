@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -162,11 +162,57 @@ pub async fn probe_server_fingerprint(addr: &str) -> anyhow::Result<String> {
     Ok(hex::encode(Sha256::digest(cert.as_ref())))
 }
 
+pub async fn connect_tcp_ipv4(addr: &str) -> anyhow::Result<TcpStream> {
+    let trimmed = addr.trim();
+    if trimmed.contains('[') || trimmed.contains(']') || trimmed.matches(':').count() > 1 {
+        anyhow::bail!("仅支持 IPv4 服务器地址，不支持 IPv6");
+    }
+    if let Ok(sock) = trimmed.parse::<SocketAddr>() {
+        return match sock {
+            SocketAddr::V4(v4) => {
+                if v4.ip().is_unspecified() || v4.ip().is_multicast() || v4.ip().is_broadcast() {
+                    anyhow::bail!("不支持的 IPv4 服务器地址");
+                }
+                Ok(TcpStream::connect(v4).await?)
+            }
+            SocketAddr::V6(_) => anyhow::bail!("仅支持 IPv4 服务器地址，不支持 IPv6"),
+        };
+    }
+    let (host, port_str) = trimmed
+        .rsplit_once(':')
+        .ok_or_else(|| anyhow::anyhow!("服务器地址格式应为 IPv4:端口"))?;
+    let host = host.trim();
+    let port: u16 = port_str
+        .trim()
+        .parse()
+        .map_err(|_| anyhow::anyhow!("端口号无效"))?;
+    if host.is_empty() || port == 0 {
+        anyhow::bail!("服务器地址或端口无效");
+    }
+    let addrs = tokio::net::lookup_host((host, port)).await?;
+    let mut last_err = None;
+    for sock in addrs {
+        if let SocketAddr::V4(v4) = sock {
+            if v4.ip().is_unspecified() || v4.ip().is_multicast() || v4.ip().is_broadcast() {
+                continue;
+            }
+            match TcpStream::connect(v4).await {
+                Ok(stream) => return Ok(stream),
+                Err(e) => last_err = Some(e),
+            }
+        }
+    }
+    match last_err {
+        Some(e) => Err(e.into()),
+        None => anyhow::bail!("未能解析到可用的 IPv4 服务器地址"),
+    }
+}
+
 async fn tls_connect(
     addr: &str,
     cfg: Arc<ClientConfig>,
 ) -> anyhow::Result<TlsStream<TcpStream>> {
-    let tcp = TcpStream::connect(addr).await?;
+    let tcp = connect_tcp_ipv4(addr).await?;
     let connector = TlsConnector::from(cfg);
     // The custom verifier pins the exact certificate; SNI value is irrelevant.
     let server_name = ServerName::try_from("localhost".to_string())?;
@@ -387,21 +433,13 @@ pub struct DiscoveredServer {
     pub fp_full: String,
 }
 
-/// Formats a host and port as a socket address, bracketing IPv6 literals.
+/// Formats an IPv4 host and port as `host:port`.
 pub fn format_host_port(host: &str, port: u16) -> String {
     let h = host
         .trim()
         .trim_start_matches('[')
         .trim_end_matches(']');
-    if h.contains(':') {
-        format!("[{h}]:{port}")
-    } else {
-        format!("{h}:{port}")
-    }
-}
-
-fn is_link_local_v6(ip: Ipv6Addr) -> bool {
-    (ip.segments()[0] & 0xffc0) == 0xfe80
+    format!("{h}:{port}")
 }
 
 fn addr_rank(ip: IpAddr) -> u8 {
@@ -422,7 +460,7 @@ fn addr_rank(ip: IpAddr) -> u8 {
                 4
             }
         }
-        IpAddr::V6(_) => 5,
+        IpAddr::V6(_) => u8::MAX,
     }
 }
 
@@ -431,13 +469,10 @@ fn usable_lan_addr(ip: IpAddr) -> bool {
         IpAddr::V4(v4) => {
             !v4.is_unspecified()
                 && !v4.is_multicast()
+                && !v4.is_broadcast()
                 && !(v4.octets()[0] == 169 && v4.octets()[1] == 254)
         }
-        IpAddr::V6(v6) => {
-            // Link-local IPv6 addresses require a scope/interface id that mDNS
-            // resolution does not preserve, so they cannot be dialed reliably.
-            !v6.is_unspecified() && !v6.is_multicast() && !is_link_local_v6(v6)
-        }
+        IpAddr::V6(_) => false,
     }
 }
 
@@ -450,9 +485,14 @@ pub async fn discover_lan_servers(timeout: Duration) -> anyhow::Result<Vec<Disco
     while tokio::time::Instant::now() < deadline {
         match tokio::time::timeout(Duration::from_millis(150), async { rx.try_recv() }).await {
             Ok(Ok(mdns_sd::ServiceEvent::ServiceResolved(info))) => {
-                let mut addrs: Vec<IpAddr> = info.get_addresses().iter().copied().collect();
+                let mut addrs: Vec<IpAddr> = info
+                    .get_addresses()
+                    .iter()
+                    .copied()
+                    .filter(|ip| ip.is_ipv4() && usable_lan_addr(*ip))
+                    .collect();
                 addrs.sort_by_key(|ip| addr_rank(*ip));
-                if let Some(ip) = addrs.into_iter().find(|ip| usable_lan_addr(*ip)) {
+                if let Some(ip) = addrs.into_iter().next() {
                     let fp_full = info
                         .get_properties()
                         .get_property_val_str("fp")
@@ -490,7 +530,7 @@ pub async fn discover_lan_servers(timeout: Duration) -> anyhow::Result<Vec<Disco
     }
     let _ = mdns.shutdown();
     // Prefer a real LAN IPv4 address: 192.168.x.x (non-.1 host addresses first),
-    // then 10.x.x.x, then 172.16-31.x.x, then other IPv4, then IPv6.
+    // then 10.x.x.x, then 172.16-31.x.x, then other IPv4.
     found.sort_by(|a, b| {
         let ka = addr_rank(a.host.parse::<IpAddr>().unwrap_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED)));
         let kb = addr_rank(b.host.parse::<IpAddr>().unwrap_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED)));
@@ -609,7 +649,7 @@ async fn supervisor(
         }
 
         let connected = async {
-            let tcp = TcpStream::connect(&addr).await?;
+            let tcp = connect_tcp_ipv4(&addr).await?;
             let connector = TlsConnector::from(tls_cfg.clone());
             let server_name = ServerName::try_from("localhost".to_string())?;
             let tls = connector.connect(server_name, tcp).await?;

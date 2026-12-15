@@ -310,7 +310,7 @@ const Attachment& AttachmentListModel::at(int row) const { return rows_.at(row);
 SessionItemDelegate::SessionItemDelegate(QObject* parent) : QStyledItemDelegate(parent) {}
 
 QSize SessionItemDelegate::sizeHint(const QStyleOptionViewItem&, const QModelIndex&) const {
-    return QSize(256, 64);
+    return QSize(280, 68);
 }
 
 void SessionItemDelegate::paint(QPainter* p, const QStyleOptionViewItem& opt,
@@ -325,32 +325,24 @@ void SessionItemDelegate::paint(QPainter* p, const QStyleOptionViewItem& opt,
     const QString draft = index.data(SessionListModel::DraftRole).toString();
     const QString time = index.data(SessionListModel::TimeRole).toString();
     const int unread = index.data(SessionListModel::UnreadRole).toInt();
-    const bool pinned = index.data(SessionListModel::PinnedRole).toBool();
     const bool muted = index.data(SessionListModel::MutedRole).toBool();
     const QString type = index.data(SessionListModel::TypeRole).toString();
     const QString peer = index.data(SessionListModel::PeerRole).toString();
 
-    const QRect r = opt.rect.adjusted(6, 2, -6, -2);
-    QColor rowBg = t.panelBg;
-    if (opt.state & QStyle::State_Selected) {
-        rowBg = t.selectedBg;
-        p->setBrush(rowBg);
+    const QRect row = opt.rect.adjusted(8, 3, -8, -3);
+    const bool selected = (opt.state & QStyle::State_Selected);
+    if (selected) {
         p->setPen(Qt::NoPen);
-        p->drawRoundedRect(r, 6, 6);
+        p->setBrush(t.accentSoft);
+        p->drawRoundedRect(row, 11, 11);
     } else if (opt.state & QStyle::State_MouseOver) {
-        rowBg = t.hoverBg;
-        p->setBrush(rowBg);
         p->setPen(Qt::NoPen);
-        p->drawRoundedRect(r, 6, 6);
-    } else if (pinned) {
-        rowBg = t.dark ? QColor("#242424") : QColor("#ECECEC");
-        p->setBrush(rowBg);
-        p->setPen(Qt::NoPen);
-        p->drawRoundedRect(r, 6, 6);
+        p->setBrush(t.hoverBg);
+        p->drawRoundedRect(row, 11, 11);
     }
 
-    const int av = 40;
-    const QRect avRect(r.left() + 8, r.top() + (r.height() - av) / 2, av, av);
+    const int av = 42;
+    const QRect avRect(row.left() + 10, row.top() + (row.height() - av) / 2, av, av);
     if (type == QStringLiteral("group")) {
         QStringList members;
         const auto model = qobject_cast<const SessionListModel*>(index.model());
@@ -365,19 +357,20 @@ void SessionItemDelegate::paint(QPainter* p, const QStyleOptionViewItem& opt,
 
     if (unread > 0) {
         if (muted) {
-            const QRect dot(avRect.right() - 4, avRect.top() - 3, 9, 9);
-            p->setPen(QPen(rowBg, 1.5));
+            const QRect dot(avRect.right() - 3, avRect.top() - 2, 9, 9);
+            p->setPen(QPen(selected ? t.accentSoft : t.panelBg, 1.5));
             p->setBrush(t.badge);
             p->drawEllipse(dot);
         } else {
             const QString txt = unread > 99 ? QStringLiteral("99+") : QString::number(unread);
-            QFont bf = opt.font;
+            QFont bf;
+            bf.setFamilies({QStringLiteral("Inter"), QStringLiteral("Segoe UI")});
             bf.setPixelSize(10);
-            bf.setWeight(QFont::Medium);
+            bf.setWeight(QFont::DemiBold);
             p->setFont(bf);
-            const int bw = qMax(16, QFontMetrics(bf).horizontalAdvance(txt) + 8);
-            const QRect badge(avRect.right() - bw / 2, avRect.top() - 5, bw, 16);
-            p->setPen(QPen(rowBg, 1.5));
+            const int bw = qMax(17, QFontMetrics(bf).horizontalAdvance(txt) + 9);
+            const QRect badge(avRect.right() - bw / 2, avRect.top() - 4, bw, 17);
+            p->setPen(QPen(selected ? t.accentSoft : t.panelBg, 1.5));
             p->setBrush(t.badge);
             p->drawRoundedRect(badge, 8, 8);
             p->setPen(Qt::white);
@@ -385,48 +378,56 @@ void SessionItemDelegate::paint(QPainter* p, const QStyleOptionViewItem& opt,
         }
     }
 
-    const int textLeft = avRect.right() + 10;
-    const QRect titleRect(textLeft, r.top() + 9, r.right() - textLeft - 56, 20);
-    QFont f = opt.font;
+    const QColor titleCol = t.text;
+    const QColor subCol = t.subText;
+    const QColor timeCol = t.muted;
+    const QColor draftCol = t.danger;
+
+    const int textLeft = avRect.right() + 11;
+    const QRect titleRect(textLeft, row.top() + 10, row.right() - textLeft - 62, 20);
+    QFont f;
+    f.setFamilies({QStringLiteral("Inter"), QStringLiteral("Microsoft YaHei UI"), QStringLiteral("PingFang SC")});
     f.setPixelSize(14);
-    f.setWeight(QFont::Normal);
+    f.setWeight(selected ? QFont::DemiBold : QFont::Normal);
     p->setFont(f);
-    p->setPen(t.text);
+    p->setPen(titleCol);
     const QFontMetrics fm(f);
     p->drawText(titleRect, Qt::AlignLeft | Qt::AlignVCenter,
                 fm.elidedText(title, Qt::ElideRight, titleRect.width()));
 
     int previewLeft = textLeft;
-    QFont pf = opt.font;
+    QFont pf;
+    pf.setFamilies({QStringLiteral("Inter"), QStringLiteral("Microsoft YaHei UI"), QStringLiteral("PingFang SC")});
     pf.setPixelSize(12);
     pf.setWeight(QFont::Normal);
     const QFontMetrics pfm(pf);
     if (!draft.isEmpty()) {
         p->setFont(pf);
-        p->setPen(t.danger);
+        p->setPen(draftCol);
         const QString tag = QStringLiteral("[草稿]");
         const int tw = pfm.horizontalAdvance(tag) + 2;
-        p->drawText(QRect(previewLeft, r.top() + 33, tw, 18), Qt::AlignLeft | Qt::AlignVCenter, tag);
+        p->drawText(QRect(previewLeft, row.top() + 33, tw, 18), Qt::AlignLeft | Qt::AlignVCenter, tag);
         previewLeft += tw + 3;
     }
     p->setFont(pf);
-    p->setPen(t.subText);
+    p->setPen(subCol);
     const QString shown = draft.isEmpty() ? preview : draft;
-    const int previewRightPad = muted ? 26 : 8;
-    const int previewWidth = qMax(20, r.right() - previewRightPad - previewLeft);
-    p->drawText(QRect(previewLeft, r.top() + 33, previewWidth, 18), Qt::AlignLeft | Qt::AlignVCenter,
+    const int previewRightPad = muted ? 30 : 10;
+    const int previewWidth = qMax(20, row.right() - previewRightPad - previewLeft);
+    p->drawText(QRect(previewLeft, row.top() + 33, previewWidth, 18), Qt::AlignLeft | Qt::AlignVCenter,
                 pfm.elidedText(shown, Qt::ElideRight, previewWidth));
 
     if (muted) {
-        p->drawPixmap(r.right() - 22, r.top() + 35,
-                      iconPixmap(Icon::Mute, t.muted, 13, qApp->devicePixelRatio()));
+        p->drawPixmap(row.right() - 25, row.top() + 34,
+                      iconPixmap(Icon::BellOff, timeCol, 13, qApp->devicePixelRatio()));
     }
 
-    QFont tf = opt.font;
+    QFont tf;
+    tf.setFamilies({QStringLiteral("Inter"), QStringLiteral("Segoe UI")});
     tf.setPixelSize(11);
     p->setFont(tf);
-    p->setPen(t.muted);
-    p->drawText(QRect(r.right() - 62, r.top() + 10, 54, 16), Qt::AlignRight | Qt::AlignVCenter, time);
+    p->setPen(timeCol);
+    p->drawText(QRect(row.right() - 64, row.top() + 11, 54, 16), Qt::AlignRight | Qt::AlignVCenter, time);
 
     p->restore();
 }
@@ -434,21 +435,10 @@ void SessionItemDelegate::paint(QPainter* p, const QStyleOptionViewItem& opt,
 // ---------- Message delegate ----------
 
 static QPainterPath buildBubblePath(const QRectF& br, qreal radius, bool mine) {
+    Q_UNUSED(mine);
     QPainterPath p;
     p.addRoundedRect(br, radius, radius);
-    QPainterPath tail;
-    const qreal ty = qMin(br.top() + 13.0, br.bottom() - 10.0);
-    if (mine) {
-        tail.moveTo(br.right() - 0.5, ty);
-        tail.lineTo(br.right() + 5.5, ty + 4.5);
-        tail.lineTo(br.right() - 0.5, ty + 9.0);
-    } else {
-        tail.moveTo(br.left() + 0.5, ty);
-        tail.lineTo(br.left() - 5.5, ty + 4.5);
-        tail.lineTo(br.left() + 0.5, ty + 9.0);
-    }
-    tail.closeSubpath();
-    return p.united(tail);
+    return p;
 }
 
 MessageItemDelegate::MessageItemDelegate(MessageListModel* model, QObject* parent)
@@ -486,7 +476,8 @@ MessageItemDelegate::Layout MessageItemDelegate::layoutFor(const Message& msg,
     const int maxTextW = maxBubble - 24;
 
     QFont textFont = opt.font;
-    textFont.setPixelSize(14);
+    textFont.setPixelSize(15);
+    textFont.setLetterSpacing(QFont::AbsoluteSpacing, -0.15);
     const QFontMetrics fm(textFont);
 
     int textW = 0;
@@ -521,11 +512,11 @@ MessageItemDelegate::Layout MessageItemDelegate::layoutFor(const Message& msg,
             attachW = iw;
             attachH = ih;
         } else {
-            const int cardW = qMin(312, maxBubble);
-            const int tw = qMax(100, cardW - 76);
+            const int cardW = qMin(250, maxBubble);
+            const int tw = qMax(96, cardW - 70);
             QFont fnFont = opt.font;
             fnFont.setPixelSize(13);
-            fnFont.setWeight(QFont::Medium);
+            fnFont.setWeight(QFont::DemiBold);
             const QFontMetrics fnFm(fnFont);
             const QString fileName = QString::fromStdString(msg.attachment.file_name);
             const QRect fnRect = fnFm.boundingRect(
@@ -536,7 +527,7 @@ MessageItemDelegate::Layout MessageItemDelegate::layoutFor(const Message& msg,
                  st == QStringLiteral("pending") || st == QStringLiteral("paused")) &&
                 msg.attachment.total_bytes > 0;
             attachW = cardW;
-            attachH = qMax(82, 14 + fnRect.height() + 10 + 18 + (showBar ? 14 : 10));
+            attachH = qMax(68, 11 + qMin(fnRect.height(), 42) + 6 + 16 + (showBar ? 14 : 9));
         }
     }
 
@@ -596,9 +587,9 @@ MessageItemDelegate::Layout MessageItemDelegate::layoutFor(const Message& msg,
                 (st == QStringLiteral("preparing") || st == QStringLiteral("active") ||
                  st == QStringLiteral("pending") || st == QStringLiteral("paused")) &&
                 msg.attachment.total_bytes > 0;
-            const int actionY = l.attachment.bottom() - (showBar ? 30 : 26);
-            // Keep strictly inside the left text column (10px left of 38px badge at right - 52).
-            l.fileAction = QRect(l.attachment.right() - 102, actionY, 40, 20);
+            const int actionY = l.attachment.bottom() - (showBar ? 27 : 23);
+            // Keep strictly inside the left text column (left of 36px badge at right - 48).
+            l.fileAction = QRect(l.attachment.right() - 96, actionY, 40, 18);
         }
     }
 
@@ -625,7 +616,7 @@ static void paintAttachmentImage(QPainter* p, const QRect& rect, const Attachmen
     p->save();
     p->setRenderHint(QPainter::Antialiasing, true);
     QPainterPath clip;
-    clip.addRoundedRect(rect, 6, 6);
+    clip.addRoundedRect(rect, 11, 11);
     p->setClipPath(clip);
     QString path = QString::fromStdString(a.thumb_path);
     if (path.isEmpty()) path = QString::fromStdString(a.local_path);
@@ -639,7 +630,7 @@ static void paintAttachmentImage(QPainter* p, const QRect& rect, const Attachmen
                         (scaled.height() - rect.height()) / 2, rect.width(), rect.height());
         p->drawPixmap(rect, scaled, src);
     } else {
-        p->fillRect(rect, t.dark ? QColor("#2A2A2A") : QColor("#E4E4E4"));
+        p->fillRect(rect, t.dark ? QColor("#2A2A2C") : QColor("#E0E0E0"));
         p->drawPixmap(rect.center() - QPoint(14, 14), iconPixmap(Icon::Image, t.muted, 28));
         if (st == QStringLiteral("preparing") || st == QStringLiteral("active") ||
             st == QStringLiteral("pending")) {
@@ -673,9 +664,9 @@ static void paintAttachmentImage(QPainter* p, const QRect& rect, const Attachmen
                       iconPixmap(Icon::Retry, QColor("#FFFFFF"), 32));
     }
     p->setClipping(false);
-    p->setPen(QPen(t.dark ? QColor(255, 255, 255, 22) : QColor(0, 0, 0, 20), 1));
+    p->setPen(QPen(t.border, 1));
     p->setBrush(Qt::NoBrush);
-    p->drawRoundedRect(QRectF(rect).adjusted(0.5, 0.5, -0.5, -0.5), 6, 6);
+    p->drawRoundedRect(QRectF(rect).adjusted(0.5, 0.5, -0.5, -0.5), 11, 11);
     p->restore();
 }
 
@@ -684,17 +675,17 @@ static void paintFileCard(QPainter* p, const QRect& rect, const Attachment& a, c
     p->save();
     p->setRenderHint(QPainter::Antialiasing, true);
     const QColor card = t.cardBg;
-    const QColor edge = t.dark ? QColor(255, 255, 255, 14) : QColor(0, 0, 0, 18);
+    const QColor edge = t.border;
     const QRectF br = QRectF(rect).adjusted(0.5, 0.5, -0.5, -0.5);
     if (withTail) {
-        const QPainterPath path = buildBubblePath(br, 6, mine);
+        const QPainterPath path = buildBubblePath(br, 11.0, mine);
         p->setPen(QPen(edge, 1));
         p->setBrush(card);
         p->drawPath(path);
     } else {
         p->setPen(QPen(edge, 1));
         p->setBrush(card);
-        p->drawRoundedRect(br, 6, 6);
+        p->drawRoundedRect(br, 11.0, 11.0);
     }
 
     const QString st = QString::fromStdString(a.transfer_state).toLower();
@@ -704,18 +695,18 @@ static void paintFileCard(QPainter* p, const QRect& rect, const Attachment& a, c
         a.total_bytes > 0;
 
     const QString fileName = QString::fromStdString(a.file_name);
-    const QRect badgeRect(rect.right() - 52, rect.top() + 14, 38, 44);
-    p->drawPixmap(badgeRect, renderFileBadge(fileName, 38, 44));
+    const QRect badgeRect(rect.right() - 48, rect.top() + 12, 36, 42);
+    p->drawPixmap(badgeRect, renderFileBadge(fileName, 36, 42));
 
-    const int tx = rect.left() + 14;
+    const int tx = rect.left() + 12;
     const int tw = badgeRect.left() - tx - 10;
     QFont f = p->font();
     f.setPixelSize(13);
-    f.setWeight(QFont::Medium);
+    f.setWeight(QFont::DemiBold);
     p->setFont(f);
     p->setPen(t.text);
-    const int nameH = qMax(20, rect.height() - (showBar ? 46 : 42));
-    p->drawText(QRect(tx, rect.top() + 14, tw, nameH),
+    const int nameH = qMax(20, rect.height() - (showBar ? 42 : 36));
+    p->drawText(QRect(tx, rect.top() + 11, tw, nameH),
                 Qt::AlignLeft | Qt::AlignTop | Qt::TextWordWrap | Qt::TextWrapAnywhere, fileName);
 
     f.setPixelSize(11);
@@ -771,25 +762,25 @@ static void paintFileCard(QPainter* p, const QRect& rect, const Attachment& a, c
         state = formatFileSize(a.file_size);
     }
 
-    const int statusY = rect.bottom() - (showBar ? 29 : 25);
+    const int statusY = rect.bottom() - (showBar ? 27 : 23);
     const int textColRight = badgeRect.left() - 10;
     const int availStatusW = textColRight - tx - (actionText.isEmpty() ? 0 : 42);
-    p->setPen(st == QStringLiteral("failed") ? t.danger : t.subText);
-    p->drawText(QRect(tx, statusY, qMax(40, availStatusW), 18), Qt::AlignLeft | Qt::AlignVCenter,
+    p->setPen(st == QStringLiteral("failed") ? t.danger : t.muted);
+    p->drawText(QRect(tx, statusY, qMax(40, availStatusW), 16), Qt::AlignLeft | Qt::AlignVCenter,
                 sfm.elidedText(state, Qt::ElideRight, qMax(40, availStatusW)));
 
     if (!actionText.isEmpty()) {
         QFont af = f;
-        af.setWeight(QFont::Medium);
+        af.setWeight(QFont::DemiBold);
         p->setFont(af);
         p->setPen(actionColor);
-        p->drawText(QRect(textColRight - 40, statusY, 40, 18),
+        p->drawText(QRect(textColRight - 40, statusY, 40, 16),
                     Qt::AlignRight | Qt::AlignVCenter, actionText);
     }
 
     if (showBar) {
         const int barY = rect.bottom() - 8;
-        const int barW = rect.right() - tx - 14;
+        const int barW = rect.right() - tx - 12;
         p->setPen(Qt::NoPen);
         p->setBrush(t.border);
         p->drawRoundedRect(QRect(tx, barY, barW, 4), 2.0, 2.0);
@@ -817,10 +808,10 @@ void MessageItemDelegate::paint(QPainter* p, const QStyleOptionViewItem& opt,
         !highlightUuid.isEmpty() && QString::fromStdString(msg.msg_uuid) == highlightUuid;
     if (isHighlighted) {
         p->fillRect(QRect(0, 0, opt.rect.width(), l.height),
-                    t.dark ? QColor(7, 193, 96, 44) : QColor(7, 193, 96, 32));
+                    t.dark ? QColor(0, 102, 204, 46) : QColor(0, 102, 204, 26));
     } else if (opt.state & QStyle::State_Selected) {
         p->fillRect(QRect(0, 0, opt.rect.width(), l.height),
-                    t.dark ? QColor(255, 255, 255, 12) : QColor(0, 0, 0, 10));
+                    t.dark ? QColor(255, 255, 255, 12) : QColor(0, 0, 0, 8));
     }
 
     if (l.showTime) {
@@ -834,15 +825,15 @@ void MessageItemDelegate::paint(QPainter* p, const QStyleOptionViewItem& opt,
 
     if (l.system) {
         QFont f = opt.font;
-        f.setPixelSize(11);
+        f.setPixelSize(12);
         p->setFont(f);
         const QString text = QString::fromStdString(msg.text);
         const QFontMetrics fm(f);
-        const int tw = fm.horizontalAdvance(text) + 16;
-        const QRect pill((opt.rect.width() - tw) / 2, 6 + (l.showTime ? 26 : 0), tw, 22);
+        const int tw = fm.horizontalAdvance(text) + 20;
+        const QRect pill((opt.rect.width() - tw) / 2, 6 + (l.showTime ? 26 : 0), tw, 24);
         p->setPen(Qt::NoPen);
-        p->setBrush(t.dark ? QColor(255, 255, 255, 16) : QColor(0, 0, 0, 10));
-        p->drawRoundedRect(pill, 4, 4);
+        p->setBrush(t.hoverBg);
+        p->drawRoundedRect(pill, 999, 999);
         p->setPen(t.muted);
         p->drawText(pill, Qt::AlignCenter, text);
         p->restore();
@@ -874,10 +865,9 @@ void MessageItemDelegate::paint(QPainter* p, const QStyleOptionViewItem& opt,
         paintFileCard(p, l.attachment, msg.attachment, t, mine, true);
     } else {
         const QRectF br = QRectF(l.bubble).adjusted(0.5, 0.5, -0.5, -0.5);
-        const QPainterPath bubble = buildBubblePath(br, 6, mine);
-        const QColor borderCol = mine ? t.bubbleMine.darker(105)
-                                      : (t.dark ? QColor("#363636") : QColor("#E6E6E6"));
-        p->setPen(QPen(borderCol, 1));
+        const QPainterPath bubble = buildBubblePath(br, 18.0, mine);
+        p->setPen(mine ? QPen(t.dark ? QColor(41, 151, 255, 90) : QColor(0, 85, 179, 120), 1)
+                       : QPen(t.border, 1));
         p->setBrush(mine ? t.bubbleMine : t.bubbleOther);
         p->drawPath(bubble);
 
@@ -885,13 +875,13 @@ void MessageItemDelegate::paint(QPainter* p, const QStyleOptionViewItem& opt,
             p->save();
             QPainterPath rp;
             rp.addRoundedRect(l.reply, 4, 4);
-            p->fillPath(rp, mine ? QColor(0, 0, 0, 16) : (t.dark ? QColor(255, 255, 255, 14)
-                                                                 : QColor(0, 0, 0, 10)));
-            p->fillRect(QRect(l.reply.left(), l.reply.top() + 4, 2, l.reply.height() - 8), t.accent);
+            p->fillPath(rp, mine ? QColor(255, 255, 255, 28) : t.cardBg);
+            p->fillRect(QRect(l.reply.left(), l.reply.top() + 4, 2, l.reply.height() - 8),
+                        mine ? QColor(255, 255, 255, 210) : t.accent);
             QFont f = opt.font;
             f.setPixelSize(11);
             p->setFont(f);
-            p->setPen(mine ? (t.dark ? QColor(255, 255, 255, 190) : QColor(0, 0, 0, 140)) : t.subText);
+            p->setPen(mine ? QColor(255, 255, 255, 220) : t.subText);
             QString preview = QString::fromStdString(msg.reply_preview);
             if (preview.isEmpty()) preview = QStringLiteral("[消息]");
             const QFontMetrics fm(f);
@@ -902,7 +892,8 @@ void MessageItemDelegate::paint(QPainter* p, const QStyleOptionViewItem& opt,
 
         if (!msg.text.empty() && !l.text.isNull()) {
             QFont f = opt.font;
-            f.setPixelSize(14);
+            f.setPixelSize(15);
+            f.setLetterSpacing(QFont::AbsoluteSpacing, -0.15);
             p->setFont(f);
             p->setPen(mine ? t.bubbleTextMine : t.bubbleTextOther);
             p->drawText(l.text, Qt::TextWordWrap | Qt::AlignLeft | Qt::AlignTop,

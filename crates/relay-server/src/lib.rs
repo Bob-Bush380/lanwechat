@@ -29,6 +29,9 @@ pub struct RunningRelayServer {
 }
 
 pub async fn start_relay_server(cfg: ServerConfig) -> anyhow::Result<RunningRelayServer> {
+    if !cfg.bind_addr.is_ipv4() {
+        anyhow::bail!("仅支持 IPv4 监听地址（当前: {}）", cfg.bind_addr);
+    }
     std::fs::create_dir_all(&cfg.data_dir)?;
 
     let loaded_tls = tls::load_or_generate_tls(&cfg.data_dir)?;
@@ -117,15 +120,22 @@ fn start_mdns_advertisement(cfg: &ServerConfig, fingerprint: &str) -> anyhow::Re
     // discovered server without asking the user to type anything.
     let fp_prefix = &fingerprint[..16.min(fingerprint.len())];
     let properties = [("ver", "1"), ("fp", fingerprint), ("fp16", fp_prefix), ("name", cfg.server_name.as_str())];
-    let service_info = mdns_sd::ServiceInfo::new(
+    let bind_ip = if cfg.bind_addr.ip().is_unspecified() {
+        String::new()
+    } else {
+        cfg.bind_addr.ip().to_string()
+    };
+    let mut service_info = mdns_sd::ServiceInfo::new(
         service_type,
         instance_name,
         &host_name,
-        "",
+        bind_ip.as_str(),
         cfg.bind_addr.port(),
         &properties[..],
-    )?
-    .enable_addr_auto();
+    )?;
+    if bind_ip.is_empty() {
+        service_info = service_info.enable_addr_auto();
+    }
     mdns.register(service_info)?;
     std::mem::forget(mdns);
     info!("mDNS service advertised: {service_type}");
