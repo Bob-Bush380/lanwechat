@@ -7,3 +7,4 @@
 /client-qt/build-linux-*
 /tmp
 /.workbuddy/
+/tmp_qml_preview

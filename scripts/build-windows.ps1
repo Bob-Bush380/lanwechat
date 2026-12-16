@@ -24,6 +24,12 @@ $ErrorActionPreference = "Stop"
 $Root = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $Version = (Select-String -Path (Join-Path $Root "Cargo.toml") -Pattern '^version\s*=\s*"([^"]+)"').Matches[0].Groups[1].Value
 if (-not $Version) { $Version = "0.1.0" }
+$ArchTag = "x64"
+$RustArch = "x86_64-pc-windows-msvc"
+if ($env:PROCESSOR_ARCHITECTURE -eq "ARM64" -or $env:PROCESSOR_ARCHITEW6432 -eq "ARM64") {
+    $ArchTag = "arm64"
+    $RustArch = "aarch64-pc-windows-msvc"
+}
 
 function Find-Qt {
     param([string]$Hint)
@@ -106,7 +112,7 @@ foreach ($doc in @("README.md", "ARCHITECTURE.md", "PROGRESS.md", "OPTIMIZATION.
 $cfgFlag = if ($Configuration -eq "Release") { "--release" } else { "--debug" }
 $Windeploy = Join-Path $Qt "bin\windeployqt.exe"
 Write-Host "==> windeployqt client ($cfgFlag)" -ForegroundColor Cyan
-& $Windeploy $cfgFlag --no-translations --compiler-runtime --dir $ClientDir (Join-Path $ClientDir "wechat-ui.exe")
+& $Windeploy $cfgFlag --no-translations --compiler-runtime --qmldir (Join-Path $Root "client-qt\qml") --dir $ClientDir (Join-Path $ClientDir "wechat-ui.exe")
 if ($LASTEXITCODE -ne 0) { throw "windeployqt failed" }
 
 $ClientInfo = [ordered]@{
@@ -114,7 +120,7 @@ $ClientInfo = [ordered]@{
     package = "client"
     version = $Version
     configuration = $Configuration
-    arch = "x86_64-pc-windows-msvc"
+    arch = $RustArch
     qt = (Split-Path $Qt -Leaf)
     built_at = $BuiltAt
 }
@@ -173,7 +179,7 @@ $ServerInfo = [ordered]@{
     package = "server"
     version = $Version
     configuration = $Configuration
-    arch = "x86_64-pc-windows-msvc"
+    arch = $RustArch
     default_data_dir = "server-data"
     built_at = $BuiltAt
 }
@@ -182,8 +188,8 @@ $ServerInfo | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $ServerDir "b
 # ---------------------------------------------------------------------------
 # Separate archives. server-data is deliberately excluded.
 # ---------------------------------------------------------------------------
-$ClientZip = Join-Path $DistRoot "LanWeChat-Client-$Version-windows-x64.zip"
-$ServerZip = Join-Path $DistRoot "LanWeChat-Server-$Version-windows-x64.zip"
+$ClientZip = Join-Path $DistRoot "LanWeChat-Client-$Version-windows-$ArchTag.zip"
+$ServerZip = Join-Path $DistRoot "LanWeChat-Server-$Version-windows-$ArchTag.zip"
 foreach ($zip in @($ClientZip, $ServerZip)) {
     if (Test-Path $zip) { Remove-Item -LiteralPath $zip -Force }
 }
@@ -215,7 +221,7 @@ if (-not $SkipInstaller) {
     if (-not $Iscc) { $cmd = Get-Command iscc.exe -ErrorAction SilentlyContinue; if ($cmd) { $Iscc = $cmd.Source } }
     if ($Iscc) {
         Write-Host "==> Inno Setup: client only ($Iscc)" -ForegroundColor Cyan
-        & $Iscc "/DAppVersion=$Version" "/DSourceDir=$ClientDir" (Join-Path $Root "deploy\inno\lanwechat.iss")
+        & $Iscc "/DAppVersion=$Version" "/DAppArch=$ArchTag" "/DSourceDir=$ClientDir" (Join-Path $Root "deploy\inno\lanwechat.iss")
         if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed" }
     } else {
         Write-Warning "Inno Setup 6 not found; skipped client installer. Install from https://jrsoftware.org/isinfo.php or pass -SkipInstaller."

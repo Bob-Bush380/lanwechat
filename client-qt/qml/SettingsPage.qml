@@ -1,0 +1,505 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Dialogs
+import "components"
+
+Item {
+    id: settingsPage
+    anchors.fill: parent
+    property var host: null
+
+    property string draftNick: ""
+    property string draftAvatar: ""
+    property string draftGroupId: ""
+    property bool dirty: false
+    property bool loading: false
+    property string backupUrl: ""
+    property string importUrl: ""
+    property var promptCallback: null
+    property bool promptPassword: false
+
+    function loadProfile() {
+        var info = bridge.profileInfo
+        loading = true
+        draftNick = info.nickname || ""
+        draftAvatar = info.avatar || ""
+        draftGroupId = info.groupId || ""
+        nickField.text = draftNick
+        loading = false
+        dirty = false
+        bridge.setDraftAvatar(draftNick, draftAvatar)
+    }
+
+    function updatePreview() {
+        bridge.setDraftAvatar(draftNick, draftAvatar)
+    }
+
+    function openPrompt(title, label, initial, password, cb) {
+        promptTitle.text = title
+        promptLabel.text = label
+        promptInput.text = initial || ""
+        promptPassword = password
+        promptInput.password = password
+        promptError.text = ""
+        promptCallback = cb
+        promptDlg.open()
+        promptInput.input.forceActiveFocus()
+    }
+
+    Rectangle { anchors.fill: parent; color: theme.windowBg }
+
+    Flickable {
+        id: flick
+        anchors.fill: parent
+        clip: true
+        contentWidth: width
+        contentHeight: contentCol.height + 70
+        boundsBehavior: Flickable.StopAtBounds
+        ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+
+        Column {
+            id: contentCol
+            x: Math.max(40, (flick.width - width) / 2)
+            y: 18
+            width: Math.min(920, flick.width - 80)
+            spacing: 20
+
+            Column {
+                width: parent.width
+                spacing: 6
+                Text {
+                    text: "设置"
+                    color: theme.text
+                    font.family: theme.fontFamily
+                    font.pixelSize: 34
+                    font.weight: Font.DemiBold
+                    font.letterSpacing: -0.4
+                }
+                Text {
+                    text: "个人资料、外观、聊天、服务器与数据管理"
+                    color: theme.muted
+                    font.family: theme.fontFamily
+                    font.pixelSize: 12
+                }
+            }
+
+            // ---------------- profile ----------------
+            SettingsCard {
+                title: "个人资料"
+
+                Row {
+                    width: parent.width
+                    spacing: 16
+
+                    Image {
+                        width: 64; height: 64
+                        sourceSize.width: 64; sourceSize.height: 64
+                        source: bridge.avatarUrl("__draft__", false) + "?v=" + bridge.avatarRevision
+                    }
+
+                    Column {
+                        width: parent.width - 80
+                        spacing: 8
+
+                        Text {
+                            text: "账号：" + (bridge.myId.length ? bridge.myId : "未登录")
+                            color: theme.subText
+                            font.family: theme.fontFamily
+                            font.pixelSize: 14
+                        }
+
+                        Row {
+                            width: parent.width
+                            spacing: 8
+                            Text {
+                                width: 44
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: "昵称"
+                                color: theme.subText
+                                font.family: theme.fontFamily
+                                font.pixelSize: 13
+                            }
+                            TextField {
+                                id: nickField
+                                width: parent.width - 52
+                                height: 44
+                                placeholder: "输入显示昵称"
+                                Connections {
+                                    target: nickField.input
+                                    function onTextChanged() {
+                                        if (settingsPage.loading) return
+                                        settingsPage.dirty = true
+                                        settingsPage.draftNick = nickField.text
+                                        settingsPage.updatePreview()
+                                    }
+                                }
+                            }
+                        }
+
+                        Row {
+                            width: parent.width
+                            spacing: 8
+                            Text {
+                                width: 44
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: "分组"
+                                color: theme.subText
+                                font.family: theme.fontFamily
+                                font.pixelSize: 13
+                            }
+                            Dropdown {
+                                width: parent.width - 44 - 110
+                                height: 44
+                                options: bridge.profileGroups
+                                currentId: settingsPage.draftGroupId
+                                onSelected: function(id) {
+                                    settingsPage.draftGroupId = id
+                                    settingsPage.dirty = true
+                                }
+                            }
+                            AppButton {
+                                height: 44
+                                padH: 16
+                                kind: "ghost"
+                                text: "新建分组"
+                                onClicked: settingsPage.openPrompt("新建分组", "分组名称", "", false, function(t) {
+                                    if (t && t.trim().length) {
+                                        bridge.createContactGroup(t.trim())
+                                    }
+                                })
+                            }
+                        }
+                    }
+                }
+
+                Row {
+                    width: parent.width
+                    spacing: 8
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: "选择头像"
+                        color: theme.subText
+                        font.family: theme.fontFamily
+                        font.pixelSize: 14
+                    }
+                    Item { width: parent.width - 240; height: 1 }
+                    AppButton {
+                        height: 34; padH: 14; fontSize: 13; kind: "ghost"; text: "上传图片…"
+                        onClicked: avatarDialog.open()
+                    }
+                    AppButton {
+                        height: 34; padH: 14; fontSize: 13; kind: "ghost"; text: "恢复默认"
+                        onClicked: {
+                            settingsPage.draftAvatar = ""
+                            settingsPage.dirty = true
+                            settingsPage.updatePreview()
+                        }
+                    }
+                }
+
+                Grid {
+                    columns: 8
+                    spacing: 8
+                    Repeater {
+                        model: bridge.presetAvatarList
+                        delegate: Rectangle {
+                            width: 50; height: 50
+                            radius: 25
+                            color: "transparent"
+                            border.width: settingsPage.draftAvatar === modelData.id ? 2 : 0
+                            border.color: theme.accent
+
+                            Image {
+                                anchors.centerIn: parent
+                                width: 44; height: 44
+                                sourceSize.width: 44; sourceSize.height: 44
+                                source: bridge.avatarUrl(modelData.id, false) + "?v=" + bridge.avatarRevision
+                            }
+                            MouseArea {
+                                anchors.fill: parent
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: {
+                                    settingsPage.draftAvatar = modelData.id
+                                    settingsPage.dirty = true
+                                    settingsPage.updatePreview()
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Row {
+                    width: parent.width
+                    Item { width: parent.width - 140; height: 1 }
+                    AppButton {
+                        height: 40; padH: 20; kind: "primary"; text: "保存个人资料"
+                        onClicked: {
+                            if (settingsPage.draftNick.trim().length === 0) {
+                                bridge.sendToast("昵称不能为空", 1)
+                                return
+                            }
+                            settingsPage.dirty = false
+                            bridge.saveProfile(settingsPage.draftNick, settingsPage.draftAvatar, settingsPage.draftGroupId)
+                        }
+                    }
+                }
+            }
+
+            // ---------------- appearance ----------------
+            SettingsCard {
+                title: "外观"
+
+                Row {
+                    width: parent.width
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: "外观模式"
+                        color: theme.text
+                        font.family: theme.fontFamily
+                        font.pixelSize: 14
+                    }
+                    Item { width: parent.width - 190; height: 1 }
+
+                    Rectangle {
+                        width: 180; height: 38; radius: 19
+                        color: theme.panelBg
+                        border.width: 1
+                        border.color: theme.border
+
+                        Row {
+                            x: 3; y: 3
+                            spacing: 3
+                            Repeater {
+                                model: [{ id: "light", label: "浅色" }, { id: "dark", label: "深色" }]
+                                delegate: Rectangle {
+                                    width: 85; height: 30; radius: 15
+                                    readonly property bool active: (modelData.id === "dark") === theme.dark
+                                    color: active ? theme.cardBg : "transparent"
+                                    border.width: active ? 1 : 0
+                                    border.color: theme.accent
+                                    Text {
+                                        anchors.centerIn: parent
+                                        text: modelData.label
+                                        color: parent.active ? theme.accent : theme.muted
+                                        font.family: theme.fontFamily
+                                        font.pixelSize: 13
+                                        font.weight: Font.DemiBold
+                                    }
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: bridge.applyTheme(modelData.id)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // ---------------- chat ----------------
+            SettingsCard {
+                title: "聊天"
+
+                Check {
+                    label: "按 Enter 发送消息（Shift+Enter 换行）"
+                    checked: bridge.enterSends
+                    onToggled: function(v) { bridge.setEnterSends(v) }
+                }
+                Check {
+                    label: "关闭窗口时最小化到托盘"
+                    checked: bridge.closeToTray
+                    onToggled: function(v) { bridge.setCloseToTray(v) }
+                }
+                Check {
+                    label: "收到新消息时显示系统通知"
+                    checked: bridge.notifications
+                    onToggled: function(v) { bridge.setNotifications(v) }
+                }
+            }
+
+            // ---------------- server ----------------
+            SettingsCard {
+                title: "服务器"
+
+                Text {
+                    width: parent.width
+                    text: bridge.settingsServer.length ? bridge.settingsServer : "未设置"
+                    color: theme.subText
+                    font.family: theme.fontFamily
+                    font.pixelSize: 14
+                    wrapMode: Text.WrapAnywhere
+                }
+                AppButton {
+                    height: 36; padH: 16; fontSize: 13; kind: "ghost"; text: "切换服务器"
+                    onClicked: bridge.sendToast("请退出登录后，在登录页选择新服务器", 0)
+                }
+            }
+
+            // ---------------- data ----------------
+            SettingsCard {
+                title: "数据管理"
+
+                Text {
+                    width: parent.width
+                    text: "当前账号存储目录：" + (bridge.dataDir.length ? bridge.dataDir : "加载中…")
+                    color: theme.subText
+                    font.family: theme.fontFamily
+                    font.pixelSize: 14
+                    wrapMode: Text.WrapAnywhere
+                }
+                Row {
+                    spacing: 8
+                    AppButton { height: 34; padH: 14; fontSize: 13; kind: "ghost"; text: "打开数据目录"; onClicked: bridge.openDataDir() }
+                    AppButton { height: 34; padH: 14; fontSize: 13; kind: "ghost"; text: "导出聊天备份"; onClicked: exportDialog.open() }
+                    AppButton { height: 34; padH: 14; fontSize: 13; kind: "ghost"; text: "导入备份"; onClicked: importDialog.open() }
+                }
+                Text {
+                    width: parent.width
+                    text: "聊天数据库（chat_data）与收发文件（chat_files）按账号分目录保存在文档/lanchat下；可导出加密备份文件。"
+                    color: theme.muted
+                    font.family: theme.fontFamily
+                    font.pixelSize: 12
+                    wrapMode: Text.Wrap
+                }
+            }
+
+            // ---------------- account ----------------
+            SettingsCard {
+                title: "账号"
+                AppButton {
+                    height: 36; padH: 18; kind: "danger"; text: "退出登录"
+                    onClicked: bridge.logout()
+                }
+            }
+
+            Text {
+                text: bridge.versionText
+                color: theme.muted
+                font.family: theme.fontFamily
+                font.pixelSize: 12
+            }
+        }
+    }
+
+    Component.onCompleted: loadProfile()
+    onVisibleChanged: {
+        if (visible) {
+            flick.contentY = 0
+            if (!dirty) loadProfile()
+        }
+    }
+
+    Connections {
+        target: bridge
+        function onProfileChanged() {
+            if (!settingsPage.dirty && !settingsPage.loading) settingsPage.loadProfile()
+        }
+    }
+
+    // prompt dialog
+    Popup {
+        id: promptDlg
+        width: 400
+        height: 230
+        modal: true
+        x: (settingsPage.width - width) / 2
+        y: (settingsPage.height - height) / 2
+        padding: 24
+        closePolicy: Popup.CloseOnEscape
+        Overlay.modal: Rectangle { color: "#66000000" }
+        background: Rectangle { color: theme.cardBg; border.color: theme.border; border.width: 1; radius: 18 }
+
+        contentItem: Column {
+            spacing: 10
+            Text {
+                id: promptTitle
+                color: theme.text
+                font.family: theme.fontFamily
+                font.pixelSize: 19
+                font.weight: Font.DemiBold
+            }
+            Text {
+                id: promptLabel
+                color: theme.muted
+                font.family: theme.fontFamily
+                font.pixelSize: 12
+            }
+            TextField {
+                id: promptInput
+                width: parent.width
+                height: 42
+                onAccepted: promptOk.clicked()
+            }
+            Text {
+                id: promptError
+                color: theme.danger
+                font.family: theme.fontFamily
+                font.pixelSize: 12
+            }
+            Row {
+                anchors.right: parent.right
+                spacing: 8
+                AppButton { height: 34; padH: 14; fontSize: 13; kind: "ghost"; text: "取消"; onClicked: promptDlg.close() }
+                AppButton {
+                    id: promptOk
+                    height: 34; padH: 16; fontSize: 13; kind: "primary"; text: "确定"
+                    onClicked: {
+                        var t = promptInput.text
+                        if (settingsPage.promptPassword && t.length < 8) {
+                            promptError.text = "口令至少 8 位"
+                            return
+                        }
+                        if (!settingsPage.promptPassword && t.trim().length === 0) {
+                            promptError.text = "不能为空"
+                            return
+                        }
+                        var cb = settingsPage.promptCallback
+                        promptDlg.close()
+                        if (cb) cb(t)
+                    }
+                }
+            }
+        }
+    }
+
+    FileDialog {
+        id: avatarDialog
+        title: "选择头像图片"
+        fileMode: FileDialog.OpenFile
+        nameFilters: ["图片文件 (*.png *.jpg *.jpeg *.webp *.bmp)"]
+        onAccepted: {
+            var spec = bridge.pickAvatarFromUrl(selectedFile)
+            if (spec.length > 0) {
+                settingsPage.draftAvatar = spec
+                settingsPage.dirty = true
+                settingsPage.updatePreview()
+            }
+        }
+    }
+    FileDialog {
+        id: exportDialog
+        title: "导出聊天备份"
+        fileMode: FileDialog.SaveFile
+        defaultSuffix: "lanwx"
+        nameFilters: ["邻犀备份 (*.lanwx)"]
+        onAccepted: {
+            settingsPage.backupUrl = selectedFile
+            settingsPage.openPrompt("设置备份口令", "口令（至少 8 位）", "", true, function(pass) {
+                bridge.exportBackup(pass, settingsPage.backupUrl)
+            })
+        }
+    }
+    FileDialog {
+        id: importDialog
+        title: "导入备份"
+        fileMode: FileDialog.OpenFile
+        nameFilters: ["邻犀备份 (*.lanwx)"]
+        onAccepted: {
+            settingsPage.importUrl = selectedFile
+            settingsPage.openPrompt("输入备份口令", "口令", "", true, function(pass) {
+                bridge.importBackup(settingsPage.importUrl, pass)
+            })
+        }
+    }
+}

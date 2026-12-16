@@ -105,6 +105,25 @@ def main():
                 libraries.append(candidate)
                 queue.append(candidate)
 
+    # QML modules used by the Qt Quick UI (Controls Basic, Dialogs, Window,
+    # Layouts, Templates, QtQml models). Copy them next to the binary before
+    # collecting shared-library dependencies so the bundled runtime can load
+    # every QML plugin without system Qt packages.
+    qml_src = qt / "qml"
+    if not qml_src.exists():
+        qml_src = lib / "qml"
+    qml_dest = dist / "qml"
+    if qml_src.exists():
+        for sub in ("QtQuick", "QtQml", "QML"):
+            if (qml_src / sub).exists():
+                copy_tree(qml_src / sub, qml_dest / sub)
+        for so in qml_dest.rglob("*.so*"):
+            queue.append(so)
+    (dist / "qt.conf").write_text(
+        "[Paths]\nPrefix = .\nPlugins = plugins\nQmlImports = qml\nLibraries = lib\n",
+        encoding="utf-8",
+    )
+
     (dist / "lib").mkdir(parents=True, exist_ok=True)
     copied = set()
     for candidate in libraries:

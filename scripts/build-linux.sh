@@ -4,7 +4,11 @@
 #
 # Requirements (Ubuntu 22.04/24.04 baseline):
 #   build-essential cmake pkg-config libgl1-mesa-dev libxkbcommon-dev \
-#   qt6-base-dev qt6-base-dev-tools libqt6network6
+#   qt6-base-dev qt6-base-dev-tools libqt6network6 \
+#   qt6-declarative-dev qt6-declarative-dev-tools \
+#   qml6-module-qtquick qml6-module-qtquick-controls qml6-module-qtquick-dialogs \
+#   qml6-module-qtquick-window qml6-module-qtquick-layouts qml6-module-qtqml \
+#   qml6-module-qtqml-models qml6-module-qtqml-workerscript
 #   rustup/cargo (1.80+)
 # Optional: linuxdeploy + linuxdeploy-plugin-qt for AppImage, dpkg-deb.
 #

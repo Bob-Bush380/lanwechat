@@ -1,0 +1,8 @@
+<RCC>
+    <qresource prefix="/fonts">
+        <file alias="Inter-Light.ttf">fonts/Inter-Light.ttf</file>
+        <file alias="Inter-Regular.ttf">fonts/Inter-Regular.ttf</file>
+        <file alias="Inter-SemiBold.ttf">fonts/Inter-SemiBold.ttf</file>
+        <file alias="Inter-Bold.ttf">fonts/Inter-Bold.ttf</file>
+    </qresource>
+</RCC>

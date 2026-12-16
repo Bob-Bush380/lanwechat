@@ -4,6 +4,9 @@
 #ifndef SourceDir
   #define SourceDir "..\..\dist\LanWeChat-Client"
 #endif
+#ifndef AppArch
+  #define AppArch "x64"
+#endif
 
 [Setup]
 AppId={{8F0E56D2-8C0A-4A02-9A24-5B7A7A6F3E11}
@@ -14,15 +17,20 @@ AppPublisher=邻犀 (LinXi) Contributors
 DefaultDirName={autopf}\LinXi
 DefaultGroupName=邻犀
 DisableProgramGroupPage=yes
+#if AppArch == "arm64"
+ArchitecturesAllowed=arm64compatible
+ArchitecturesInstallIn64BitMode=arm64compatible
+#else
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
+#endif
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
 SetupIconFile=..\icons\lanwechat.ico
 UninstallDisplayIcon={app}\wechat-ui.exe
 OutputDir=..\..\dist
-OutputBaseFilename=LinXi-Setup-{#AppVersion}-x64
+OutputBaseFilename=LinXi-Setup-{#AppVersion}-{#AppArch}
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
 
