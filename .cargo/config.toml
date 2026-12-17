@@ -1,0 +1,29 @@
+# HarmonyOS (OpenHarmony) aarch64 cross-compilation settings.
+# These apply ONLY to the aarch64-unknown-linux-ohos target, so normal
+# Windows/MSVC and Linux native builds are unaffected.
+#
+# The DevEco SDK path contains spaces ("Program Files"), which cc-rs splits
+# into multiple arguments when placed in CFLAGS/CXXFLAGS. To avoid this,
+# D:\ohos-sdk is a directory junction pointing at the SDK's "native" folder:
+#   D:\Program Files\Huawei\DevEco Studio\sdk\default\openharmony\native
+# Recreate it (as Administrator not required) with:
+#   New-Item -ItemType Junction -Path D:\ohos-sdk -Target "<native dir>"
+#
+# The SDK ships clang wrappers that internally quote --sysroot; here we use
+# clang.exe directly with a space-free sysroot so no shell wrapper is needed.
+
+[env]
+OHOS_NDK_HOME = { value = "D:/ohos-sdk", force = false }
+CC_aarch64_unknown_linux_ohos = { value = "D:/ohos-sdk/llvm/bin/clang.exe", force = false }
+CXX_aarch64_unknown_linux_ohos = { value = "D:/ohos-sdk/llvm/bin/clang++.exe", force = false }
+AR_aarch64_unknown_linux_ohos = { value = "D:/ohos-sdk/llvm/bin/llvm-ar.exe", force = false }
+CFLAGS_aarch64_unknown_linux_ohos = "--target=aarch64-linux-ohos --sysroot=D:/ohos-sdk/sysroot -D__MUSL__"
+CXXFLAGS_aarch64_unknown_linux_ohos = "--target=aarch64-linux-ohos --sysroot=D:/ohos-sdk/sysroot -D__MUSL__"
+CMAKE_TOOLCHAIN_FILE_aarch64_unknown_linux_ohos = { value = "D:/ohos-sdk/build/cmake/ohos.toolchain.cmake", force = false }
+
+[target.aarch64-unknown-linux-ohos]
+linker = "D:/ohos-sdk/llvm/bin/clang.exe"
+rustflags = [
+  "-C", "link-arg=--target=aarch64-linux-ohos",
+  "-C", "link-arg=--sysroot=D:/ohos-sdk/sysroot",
+]
