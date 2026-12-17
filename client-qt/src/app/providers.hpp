@@ -2,6 +2,7 @@
 
 #include <QHash>
 #include <QImage>
+#include <QMutex>
 #include <QQuickImageProvider>
 #include <QString>
 #include <QStringList>
@@ -18,9 +19,10 @@ public:
     QString spec(const QString& id) const;
     QString name(const QString& id) const;
     QStringList groupMembers(const QString& convId) const;
-    int generation() const { return generation_; }
+    int generation() const;
 
 private:
+    mutable QMutex mutex_;
     QHash<QString, QString> specs_;
     QHash<QString, QString> names_;
     QHash<QString, QStringList> groups_;

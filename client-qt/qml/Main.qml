@@ -14,6 +14,10 @@ Window {
     property bool mainSized: false
 
     function applyScreen() {
+        if (bridge.screen !== "main" &&
+            (visibility === Window.Maximized || visibility === Window.FullScreen)) {
+            showNormal()
+        }
         maximumWidth = 16777215
         maximumHeight = 16777215
         minimumWidth = 0
@@ -46,12 +50,17 @@ Window {
     }
 
     onClosing: function(close) {
-        close.accepted = false
-        if (bridge.screen === "main" && bridge.closeToTray && bridge.trayAvailable) {
-            appWindow.hide()
-        } else {
-            bridge.quitApp()
+        if (bridge.quitting) {
+            close.accepted = true
+            return
         }
+        if (bridge.closeToTray && bridge.trayAvailable) {
+            close.accepted = false
+            appWindow.hide()
+            return
+        }
+        close.accepted = false
+        bridge.quitApp()
     }
 
     Component.onCompleted: {
@@ -62,11 +71,30 @@ Window {
     Connections {
         target: bridge
         function onScreenChanged() { appWindow.applyScreen() }
+        function onActivateWindowRequested() {
+            if (appWindow.visibility === Window.Minimized) appWindow.showNormal()
+            else appWindow.show()
+            appWindow.raise()
+            appWindow.requestActivate()
+        }
     }
 
     Rectangle {
         anchors.fill: parent
         color: theme.windowBg
+        radius: (appWindow.visibility === Window.Maximized || appWindow.visibility === Window.FullScreen)
+                ? 0 : theme.windowRadius
+    }
+
+    // Crisp outer border frame above pages (z: 9999) so light windows stand out against white apps
+    Rectangle {
+        anchors.fill: parent
+        z: 9999
+        color: "transparent"
+        radius: (appWindow.visibility === Window.Maximized || appWindow.visibility === Window.FullScreen)
+                ? 0 : theme.windowRadius
+        border.width: (appWindow.visibility === Window.Maximized || appWindow.visibility === Window.FullScreen) ? 0 : 1
+        border.color: theme.windowBorder
     }
 
     Loader {

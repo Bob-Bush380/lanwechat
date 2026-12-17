@@ -259,6 +259,8 @@ message Message {
   repeated string mentioned_ids = 14;
   bool at_all = 15;
   Attachment attachment = 16;
+  string reply_sender_name = 17;
+  string reply_image_path = 18;
 }
 
 message MessageList {

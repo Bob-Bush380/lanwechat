@@ -10,6 +10,9 @@ Item {
     property int page: 0
     property string lastConvId: ""
 
+    onWidthChanged: repositionProfileMenu()
+    onHeightChanged: repositionProfileMenu()
+
     // -------- prompt / confirm shared dialogs --------
     property var promptCallback: null
     property var confirmCallback: null
@@ -74,6 +77,9 @@ Item {
     property string printPaper: "A4"
     property bool printAutoFill: false
     property bool printAutoRotate: true
+    property string printPrinter: ""
+    property var printPrinterOptions: []
+    property var viewerMenuModel: []
 
     property string saveAid: ""
     property var shotWindow: null
@@ -83,6 +89,62 @@ Item {
     function stageExternalFile(path) {
         page = 0
         chatsPage.stageExternalFile(path)
+    }
+
+    function findScrollAncestor(item) {
+        var p = item ? item.parent : null
+        while (p) {
+            if (p.contentX !== undefined && p.contentY !== undefined) return p
+            p = p.parent
+        }
+        return null
+    }
+
+    function positionPopupNear(popup, anchor, gap, margin) {
+        if (!popup || !anchor) return
+        gap = gap === undefined ? 8 : gap
+        margin = margin === undefined ? 8 : margin
+        var pos = anchor.mapToItem(mainShell, 0, 0)
+        var ax = pos.x
+        var ay = pos.y
+        var aw = anchor.width
+        var ah = anchor.height
+        var pw = popup.width > 0 ? popup.width : popup.implicitWidth
+        var ph = Math.max(popup.height, popup.implicitHeight)
+        var vw = mainShell.width
+        var vh = mainShell.height
+        if (pw <= 0) pw = popup.width
+        // Prefer right side; flip left when right side lacks space.
+        var spaceRight = vw - (ax + aw) - gap - margin
+        var spaceLeft = ax - gap - margin
+        var x
+        if (spaceRight >= pw) x = ax + aw + gap
+        else if (spaceLeft >= pw) x = ax - pw - gap
+        else if (spaceRight >= spaceLeft) x = ax + aw + gap
+        else x = ax - pw - gap
+        x = Math.max(margin, Math.min(x, Math.max(margin, vw - pw - margin)))
+        // Align top with trigger; shift up above bottom edge and when near bottom.
+        var y = ay
+        if (y + ph > vh - margin) {
+            if (ay + ah - ph >= margin) y = ay + ah - ph
+            else y = vh - ph - margin
+        }
+        if (y < margin) y = margin
+        popup.x = Math.round(x)
+        popup.y = Math.round(y)
+    }
+
+    function openProfileMenu(anchor) {
+        profileMenu.anchorItem = anchor
+        profileMenu.scrollTarget = findScrollAncestor(anchor)
+        positionPopupNear(profileMenu, anchor, 10, 8)
+        profileMenu.open()
+        Qt.callLater(repositionProfileMenu)
+    }
+
+    function repositionProfileMenu() {
+        if (!profileMenu || !profileMenu.opened) return
+        positionPopupNear(profileMenu, profileMenu.anchorItem, 10, 8)
     }
 
     function askText(title, label, initial, password, cb) {
@@ -170,7 +232,84 @@ Item {
         printPaper = "A4"
         printAutoFill = false
         printAutoRotate = true
+        var list = bridge.printers()
+        var opts = []
+        var selected = ""
+        var defaultName = bridge.defaultPrinterName()
+        for (var i = 0; i < list.length; ++i) {
+            var p = list[i]
+            opts.push({ id: p.id, name: p.name })
+            if (p.isDefault === true || p.id === defaultName) selected = p.id
+        }
+        if (selected.length === 0 && opts.length > 0) selected = opts[0].id
+        opts.push({ id: "__EXPORT_PDF__", name: "导出为 PDF..." })
+        if (selected.length === 0) selected = "__EXPORT_PDF__"
+        printPrinterOptions = opts
+        printPrinter = selected
         printOpen = true
+    }
+
+    function runPrintOrExport() {
+        if (printPath.length === 0) return
+        if (printPrinter === "__EXPORT_PDF__") {
+            var name = printPath.replace(/\\/g, "/").split("/").pop().replace(/\.[^.]+$/, "")
+            if (name.length === 0) name = "print"
+            printPdfDialog.currentFile = bridge.defaultSaveUrl(name + ".pdf")
+            printPdfDialog.open()
+            return
+        }
+        if (bridge.printImage(printPath, printPrinter, printCopies, printPaper,
+                              printLandscape, printAutoFill, printAutoRotate))
+            printOpen = false
+    }
+
+    function openViewerMenu(gx, gy) {
+        if (!viewerCurrent) return
+        var items = []
+        items.push({ label: "复制", action: "copy", danger: false })
+        items.push({ label: "打印", action: "print", danger: false })
+        items.push({ label: "转发…", action: "forward", danger: false })
+        if ((viewerCurrent.convId || "").length > 0 && (viewerCurrent.msgUuid || "").length > 0)
+            items.push({ label: "定位到聊天位置", action: "locate", danger: false })
+        items.push({ label: "另存为…", action: "save", danger: false })
+        items.push({ label: "使用系统默认方式打开", action: "open", danger: false })
+        items.push({ label: "在文件夹中显示", action: "folder", danger: false })
+        items.push({ label: "旋转 90°", action: "rotate", danger: false })
+        items.push({ label: "关闭", action: "close", danger: false })
+        viewerMenuModel = items
+        viewerMenu.open()
+        viewerMenu.x = Math.max(8, Math.min(mainShell.width - viewerMenu.width - 8, gx))
+        viewerMenu.y = Math.max(8, Math.min(mainShell.height - viewerMenu.height - 8, gy))
+    }
+
+    function handleViewerMenuAction(action) {
+        viewerMenu.close()
+        if (!viewerCurrent) return
+        var item = viewerCurrent
+        if (action === "copy") {
+            if (bridge.copyImageFile(item.path)) bridge.sendToast("已复制图片到剪贴板", 0)
+            else bridge.sendToast("无法复制图片", 1)
+        } else if (action === "print") {
+            mainShell.openPrint(item.path)
+        } else if (action === "forward") {
+            mainShell.openForward(item.path)
+        } else if (action === "locate") {
+            var cid = item.convId || ""
+            var uuid = item.msgUuid || ""
+            mainShell.viewerOpen = false
+            if (cid.length > 0 && uuid.length > 0) bridge.locateMessageInChat(cid, uuid)
+        } else if (action === "save") {
+            viewerSaveDialog.currentFile = bridge.defaultSaveUrl(item.title || "image.png")
+            viewerSaveDialog.open()
+        } else if (action === "open") {
+            bridge.openWithSystem(item.path)
+        } else if (action === "folder") {
+            bridge.openInFolder(item.path)
+        } else if (action === "rotate") {
+            mainShell.viewerRotation = (mainShell.viewerRotation + 90) % 360
+        } else if (action === "close") {
+            mainShell.viewerOpen = false
+        }
     }
 
     function openViewer(items, index, title) {
@@ -241,12 +380,19 @@ Item {
             id: topBar
             width: parent.width
             height: 44
-            color: "#000000"
+            color: theme.topBar
+
+            Rectangle {
+                anchors.bottom: parent.bottom
+                width: parent.width
+                height: 1
+                color: theme.border
+            }
 
             MouseArea {
                 anchors.fill: parent
                 acceptedButtons: Qt.LeftButton
-                onPressed: Window.window.startSystemMove()
+                onPressed: { if (Window.window) Window.window.startSystemMove() }
                 onDoubleClicked: bridge.toggleMaximize()
             }
 
@@ -262,7 +408,7 @@ Item {
                 }
                 Text {
                     text: "邻犀"
-                    color: "#FFFFFF"
+                    color: theme.onTopBar
                     font.family: theme.fontFamily
                     font.pixelSize: 14
                     font.weight: Font.DemiBold
@@ -279,41 +425,37 @@ Item {
             Row {
                 anchors.right: parent.right
                 anchors.top: parent.top
-                height: 44
+                height: 43
 
                 Rectangle {
-                    width: 46; height: 44
-                    color: pinMouse.containsMouse ? "#24FFFFFF" : "transparent"
-                    Icon { anchors.centerIn: parent; name: bridge.alwaysOnTop ? "pin-filled" : "pin"; color: bridge.alwaysOnTop ? "#2997FF" : "#CCCCCC"; size: 15 }
+                    width: 46; height: 43
+                    color: pinMouse.containsMouse ? theme.hoverBg : "transparent"
+                    Icon { anchors.centerIn: parent; name: bridge.alwaysOnTop ? "pin-filled" : "pin"; color: bridge.alwaysOnTop ? theme.accent : theme.onTopBarMuted; size: 15 }
                     MouseArea { id: pinMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: bridge.setAlwaysOnTop(!bridge.alwaysOnTop) }
                 }
                 Rectangle {
-                    width: 46; height: 44
-                    color: minMouse.containsMouse ? "#24FFFFFF" : "transparent"
-                    Icon { anchors.centerIn: parent; name: "minus"; color: "#CCCCCC"; size: 15 }
+                    width: 46; height: 43
+                    color: minMouse.containsMouse ? theme.hoverBg : "transparent"
+                    Icon { anchors.centerIn: parent; name: "minus"; color: theme.onTopBarMuted; size: 15 }
                     MouseArea { id: minMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: bridge.minimizeWindow() }
                 }
                 Rectangle {
-                    width: 46; height: 44
-                    color: maxMouse.containsMouse ? "#24FFFFFF" : "transparent"
-                    Icon { anchors.centerIn: parent; name: Window.window.visibility === Window.Maximized ? "restore" : "maximize"; color: "#CCCCCC"; size: 15 }
+                    width: 46; height: 43
+                    color: maxMouse.containsMouse ? theme.hoverBg : "transparent"
+                    Icon { anchors.centerIn: parent; name: (Window.window && Window.window.visibility === Window.Maximized) ? "restore" : "maximize"; color: theme.onTopBarMuted; size: 15 }
                     MouseArea { id: maxMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: bridge.toggleMaximize() }
                 }
                 Rectangle {
-                    width: 46; height: 44
+                    width: 46; height: 43
                     color: closeMouse.containsMouse ? "#D70015" : "transparent"
-                    Icon { anchors.centerIn: parent; name: "close"; color: "#CCCCCC"; size: 15 }
+                    Icon { anchors.centerIn: parent; name: "close"; color: closeMouse.containsMouse ? "#FFFFFF" : theme.onTopBarMuted; size: 15 }
                     MouseArea {
                         id: closeMouse
                         anchors.fill: parent
                         hoverEnabled: true
                         cursorShape: Qt.PointingHandCursor
                         onClicked: {
-                            if (bridge.closeToTray && bridge.trayAvailable && Window.window.visible) {
-                                Window.window.hide()
-                            } else {
-                                bridge.quitApp()
-                            }
+                            if (Window.window) Window.window.close()
                         }
                     }
                 }
@@ -334,12 +476,13 @@ Item {
                 Rectangle { anchors.right: parent.right; width: 1; height: parent.height; color: theme.border }
 
                 Column {
-                    x: 0
-                    y: 16
+                    anchors.top: parent.top
+                    anchors.topMargin: 16
                     width: parent.width
                     spacing: 10
 
                     Image {
+                        id: profileAvatar
                         anchors.horizontalCenter: parent.horizontalCenter
                         width: 40; height: 40
                         sourceSize.width: 40; sourceSize.height: 40
@@ -347,7 +490,7 @@ Item {
                         MouseArea {
                             anchors.fill: parent
                             cursorShape: Qt.PointingHandCursor
-                            onClicked: profileMenu.open()
+                            onClicked: mainShell.openProfileMenu(profileAvatar)
                         }
                     }
 
@@ -398,8 +541,13 @@ Item {
                             }
                         }
                     }
+                }
 
-                    Item { width: 1; height: Math.max(0, mainShell.height - 44 - 16 - 40 - 4 - 3 * 54 - 70) }
+                Column {
+                    anchors.bottom: parent.bottom
+                    anchors.bottomMargin: 28
+                    width: parent.width
+                    spacing: 14
 
                     Rectangle {
                         anchors.horizontalCenter: parent.horizontalCenter
@@ -458,12 +606,26 @@ Item {
     // profile menu
     Popup {
         id: profileMenu
-        x: 68
-        y: mainShell.height - 280
+        property Item anchorItem: null
+        property Item scrollTarget: null
         width: 210
         padding: 6
         closePolicy: Popup.CloseOnPressOutside | Popup.CloseOnEscape
-        background: Rectangle { color: theme.cardBg; border.width: 1; border.color: theme.border; radius: 12 }
+        background: DialogSurface { radius: 12 }
+        onOpened: mainShell.repositionProfileMenu()
+        onHeightChanged: { if (opened) mainShell.repositionProfileMenu() }
+        Connections {
+            target: profileMenu.anchorItem
+            function onXChanged() { mainShell.repositionProfileMenu() }
+            function onYChanged() { mainShell.repositionProfileMenu() }
+            function onWidthChanged() { mainShell.repositionProfileMenu() }
+            function onHeightChanged() { mainShell.repositionProfileMenu() }
+        }
+        Connections {
+            target: profileMenu.scrollTarget
+            function onContentXChanged() { mainShell.repositionProfileMenu() }
+            function onContentYChanged() { mainShell.repositionProfileMenu() }
+        }
         contentItem: Column {
             spacing: 2
             Text {
@@ -524,7 +686,7 @@ Item {
         padding: 24
         closePolicy: Popup.CloseOnEscape
         Overlay.modal: Rectangle { color: "#66000000" }
-        background: Rectangle { color: theme.cardBg; border.width: 1; border.color: theme.border; radius: 18 }
+        background: DialogSurface { radius: 18 }
         contentItem: Column {
             spacing: 10
             Text { id: promptTitle; color: theme.text; font.family: theme.fontFamily; font.pixelSize: 19; font.weight: Font.DemiBold }
@@ -562,7 +724,7 @@ Item {
         padding: 24
         closePolicy: Popup.CloseOnEscape
         Overlay.modal: Rectangle { color: "#66000000" }
-        background: Rectangle { color: theme.cardBg; border.width: 1; border.color: theme.border; radius: 18 }
+        background: DialogSurface { radius: 18 }
         contentItem: Column {
             spacing: 10
             Text { id: confirmTitle; color: theme.text; font.family: theme.fontFamily; font.pixelSize: 19; font.weight: Font.DemiBold }
@@ -606,80 +768,88 @@ Item {
 
             MouseArea { anchors.fill: parent }
 
-            Column {
+            Item {
                 anchors.fill: parent
-                anchors.margins: 2
-                spacing: 0
+                anchors.margins: 20
 
-                Item {
-                    width: parent.width
-                    height: 58
-                    Text { x: 22; anchors.verticalCenter: parent.verticalCenter; text: "搜索"; color: theme.text; font.family: theme.fontFamily; font.pixelSize: 21; font.weight: Font.DemiBold }
-                    IconButton { anchors.right: parent.right; anchors.rightMargin: 14; anchors.verticalCenter: parent.verticalCenter; icon: "close"; iconColor: theme.subText; size: 32; iconSize: 15; onClicked: mainShell.searchOpen = false }
-                }
+                Column {
+                    id: searchTop
+                    anchors.top: parent.top
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    spacing: 12
 
-                TextField {
-                    id: searchInput
-                    x: 20
-                    width: parent.width - 40
-                    height: 42
-                    placeholder: "搜索联系人、群聊、消息与文件"
-                    Keys.onEscapePressed: mainShell.searchOpen = false
-                    Connections {
-                        target: searchInput.input
-                        function onTextChanged() {
-                            mainShell.searchText = searchInput.text
-                            searchTimer.restart()
+                    Item {
+                        width: parent.width
+                        height: 36
+                        Text { anchors.left: parent.left; anchors.verticalCenter: parent.verticalCenter; text: "搜索"; color: theme.text; font.family: theme.fontFamily; font.pixelSize: 21; font.weight: Font.DemiBold }
+                        IconButton { anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter; icon: "close"; iconColor: theme.subText; size: 32; iconSize: 15; onClicked: mainShell.searchOpen = false }
+                    }
+
+                    TextField {
+                        id: searchInput
+                        width: parent.width
+                        height: 42
+                        placeholder: "搜索联系人、群聊、消息与文件"
+                        Keys.onEscapePressed: mainShell.searchOpen = false
+                        Connections {
+                            target: searchInput.input
+                            function onTextChanged() {
+                                mainShell.searchText = searchInput.text
+                                searchTimer.restart()
+                            }
                         }
                     }
-                }
 
-                Row {
-                    x: 20
-                    y: 112
-                    spacing: 6
-                    Repeater {
-                        model: [
-                            { id: "all", label: "全部" },
-                            { id: "contacts", label: "联系人" },
-                            { id: "groups", label: "群聊" },
-                            { id: "messages", label: "消息" },
-                            { id: "files", label: "文件" }
-                        ]
-                        delegate: Rectangle {
-                            width: tabLabel.implicitWidth + 24
-                            height: 28; radius: 14
-                            color: mainShell.searchTab === modelData.id ? theme.accentSoft : theme.searchBg
-                            border.width: 1
-                            border.color: mainShell.searchTab === modelData.id ? theme.accent : "transparent"
-                            Text {
-                                id: tabLabel
-                                anchors.centerIn: parent
-                                text: modelData.id === "all" ? "全部"
-                                      : (modelData.label + (mainShell.countSearchCategory(modelData.id) > 0 ? " " + mainShell.countSearchCategory(modelData.id) : ""))
-                                color: mainShell.searchTab === modelData.id ? theme.accent : theme.muted
-                                font.family: theme.fontFamily
-                                font.pixelSize: 12
-                                font.weight: Font.DemiBold
-                            }
-                            MouseArea {
-                                anchors.fill: parent
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: { mainShell.searchTab = modelData.id; mainShell.rebuildSearchView() }
+                    Row {
+                        width: parent.width
+                        spacing: 8
+                        Repeater {
+                            model: [
+                                { id: "all", label: "全部" },
+                                { id: "contacts", label: "联系人" },
+                                { id: "groups", label: "群聊" },
+                                { id: "messages", label: "消息" },
+                                { id: "files", label: "文件" }
+                            ]
+                            delegate: Rectangle {
+                                width: tabLabel.implicitWidth + 24
+                                height: 30; radius: 15
+                                color: mainShell.searchTab === modelData.id ? theme.accentSoft : theme.searchBg
+                                border.width: 1
+                                border.color: mainShell.searchTab === modelData.id ? theme.accent : "transparent"
+                                Text {
+                                    id: tabLabel
+                                    anchors.centerIn: parent
+                                    text: modelData.id === "all" ? "全部"
+                                          : (modelData.label + (mainShell.countSearchCategory(modelData.id) > 0 ? " " + mainShell.countSearchCategory(modelData.id) : ""))
+                                    color: mainShell.searchTab === modelData.id ? theme.accent : theme.muted
+                                    font.family: theme.fontFamily
+                                    font.pixelSize: 12
+                                    font.weight: Font.DemiBold
+                                }
+                                MouseArea {
+                                    anchors.fill: parent
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: { mainShell.searchTab = modelData.id; mainShell.rebuildSearchView() }
+                                }
                             }
                         }
                     }
                 }
 
                 ListView {
-                    x: 12
-                    y: 148
-                    width: parent.width - 24
-                    height: parent.height - 160
+                    id: searchList
+                    anchors.top: searchTop.bottom
+                    anchors.topMargin: 12
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.bottom: parent.bottom
                     clip: true
                     model: mainShell.searchModel
                     spacing: 2
                     boundsBehavior: Flickable.StopAtBounds
+                    WheelFix {}
 
                     delegate: Item {
                         width: searchList.width
@@ -782,7 +952,7 @@ Item {
         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
         onClosed: mainShell.chatInfoOpen = false
         Overlay.modal: Rectangle { color: "#66000000" }
-        background: Rectangle { color: theme.cardBg; border.width: 1; border.color: theme.border; radius: 18 }
+        background: DialogSurface { radius: 18 }
         contentItem: Column {
             spacing: 12
             Row {
@@ -821,9 +991,11 @@ Item {
                 }
             }
             Item { width: 1; height: 20 }
-            Row {
+            Item {
                 width: parent.width
+                height: 34
                 AppButton {
+                    anchors.left: parent.left
                     height: 34; padH: 14; fontSize: 12; kind: "danger"; text: "删除会话"
                     onClicked: {
                         var c = bridge.chatInfo.convId
@@ -831,8 +1003,7 @@ Item {
                         bridge.deleteConversation(c)
                     }
                 }
-                Item { width: parent.width - 190; height: 1 }
-                AppButton { height: 34; padH: 14; fontSize: 12; kind: "ghost"; text: "关闭"; onClicked: mainShell.chatInfoOpen = false }
+                AppButton { anchors.right: parent.right; height: 34; padH: 14; fontSize: 12; kind: "ghost"; text: "关闭"; onClicked: mainShell.chatInfoOpen = false }
             }
         }
     }
@@ -852,39 +1023,57 @@ Item {
             mainShell.groupAddOpen = false
         }
         Overlay.modal: Rectangle { color: "#66000000" }
-        background: Rectangle { color: theme.cardBg; border.width: 1; border.color: theme.border; radius: 18 }
-        contentItem: Column {
-            spacing: 10
-            Row {
-                width: parent.width
-                Column {
-                    width: parent.width - 44
-                    spacing: 3
-                    Text { width: parent.width; text: bridge.groupInfo.name || "群聊信息"; color: theme.text; font.family: theme.fontFamily; font.pixelSize: 26; font.weight: Font.DemiBold; elide: Text.ElideRight }
-                    Text { text: (bridge.groupInfo.memberCount || 0) + " 人 · 群 ID " + (bridge.groupInfo.groupId || "").substring(0, 8); color: theme.subText; font.family: theme.fontFamily; font.pixelSize: 13 }
+        background: DialogSurface { radius: 18 }
+        contentItem: Item {
+            width: groupInfoDlg.availableWidth
+            height: groupInfoDlg.availableHeight
+
+            Column {
+                id: giTop
+                anchors.top: parent.top
+                anchors.left: parent.left
+                anchors.right: parent.right
+                spacing: 10
+
+                Row {
+                    width: parent.width
+                    Column {
+                        width: parent.width - 44
+                        spacing: 3
+                        Text { width: parent.width; text: bridge.groupInfo.name || "群聊信息"; color: theme.text; font.family: theme.fontFamily; font.pixelSize: 26; font.weight: Font.DemiBold; elide: Text.ElideRight }
+                        Text { text: (bridge.groupInfo.memberCount || 0) + " 人 · 群 ID " + (bridge.groupInfo.groupId || "").substring(0, 8); color: theme.subText; font.family: theme.fontFamily; font.pixelSize: 13 }
+                    }
+                    IconButton { icon: "close"; iconColor: theme.subText; size: 30; iconSize: 14; onClicked: mainShell.groupInfoOpen = false }
                 }
-                IconButton { icon: "close"; iconColor: theme.subText; size: 30; iconSize: 14; onClicked: mainShell.groupInfoOpen = false }
+                Text { text: "群公告"; color: theme.text; font.family: theme.fontFamily; font.pixelSize: 15; font.weight: Font.DemiBold }
+                Text {
+                    width: parent.width
+                    text: (bridge.groupInfo.announcement || "").length ? bridge.groupInfo.announcement : "暂无公告"
+                    color: theme.subText
+                    font.family: theme.fontFamily
+                    font.pixelSize: 13
+                    wrapMode: Text.WordWrap
+                    maximumLineCount: 3
+                    elide: Text.ElideRight
+                }
+                Text { text: "成员"; color: theme.text; font.family: theme.fontFamily; font.pixelSize: 15; font.weight: Font.DemiBold }
             }
-            Text { text: "群公告"; color: theme.text; font.family: theme.fontFamily; font.pixelSize: 15; font.weight: Font.DemiBold }
-            Text {
-                width: parent.width
-                text: (bridge.groupInfo.announcement || "").length ? bridge.groupInfo.announcement : "暂无公告"
-                color: theme.subText
-                font.family: theme.fontFamily
-                font.pixelSize: 13
-                wrapMode: Text.WordWrap
-                maximumLineCount: 3
-                elide: Text.ElideRight
-            }
-            Text { text: "成员"; color: theme.text; font.family: theme.fontFamily; font.pixelSize: 15; font.weight: Font.DemiBold }
+
             ListView {
-                width: parent.width
-                height: 210
+                id: giList
+                anchors.top: giTop.bottom
+                anchors.topMargin: 8
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.bottom: giBottom.top
+                anchors.bottomMargin: 12
                 clip: true
                 model: bridge.groupInfo.members || []
                 spacing: 2
+                boundsBehavior: Flickable.StopAtBounds
+                WheelFix {}
                 delegate: Rectangle {
-                    width: parent ? parent.width : 380
+                    width: ListView.view ? ListView.view.width : 380
                     height: 46
                     radius: 10
                     color: mainShell.groupSelectedMember === modelData.userId ? theme.accentSoft
@@ -911,52 +1100,60 @@ Item {
                     }
                 }
             }
-            Row {
-                spacing: 6
-                AppButton { height: 32; padH: 12; fontSize: 12; kind: "ghost"; text: "添加成员"; onClicked: { mainShell.groupAddSelected = ({}); mainShell.rebuildGroupAddCandidates(); mainShell.groupAddOpen = true } }
-                AppButton { height: 32; padH: 12; fontSize: 12; kind: "ghost"; text: "修改公告"; onClicked: mainShell.askText("修改群公告", "公告内容", bridge.groupInfo.announcement || "", false, function(t) { bridge.updateGroupAnnouncement(mainShell.activeGroupConvId, t) }) }
-                AppButton { height: 32; padH: 12; fontSize: 12; kind: "ghost"; text: "我的群昵称"; onClicked: mainShell.askText("我的群昵称", "昵称", bridge.groupInfo.myAlias || "", false, function(t) { bridge.updateGroupAlias(mainShell.activeGroupConvId, t) }) }
-            }
-            Item {
-                width: parent.width
-                height: 32
+            Column {
+                id: giBottom
+                anchors.bottom: parent.bottom
+                anchors.left: parent.left
+                anchors.right: parent.right
+                spacing: 10
 
                 Row {
-                    anchors.left: parent.left
-                    height: parent.height
-                    spacing: 8
-                    AppButton {
-                        visible: bridge.groupInfo.isOwner === true || bridge.groupInfo.canManage === true
-                        enabled: mainShell.groupSelectedMember.length > 0 && mainShell.groupSelectedMember !== bridge.myId
-                        height: 32; padH: 12; fontSize: 12; kind: "danger"; text: "移出成员"
-                        onClicked: {
-                            var id = mainShell.groupSelectedMember
-                            if (id.length === 0) return
-                            bridge.groupRemoveMember(mainShell.activeGroupConvId, id)
-                            mainShell.groupSelectedMember = ""
+                    spacing: 6
+                    AppButton { height: 32; padH: 12; fontSize: 12; kind: "ghost"; text: "添加成员"; onClicked: { mainShell.groupAddSelected = ({}); mainShell.rebuildGroupAddCandidates(); mainShell.groupAddOpen = true } }
+                    AppButton { height: 32; padH: 12; fontSize: 12; kind: "ghost"; text: "修改公告"; onClicked: mainShell.askText("修改群公告", "公告内容", bridge.groupInfo.announcement || "", false, function(t) { bridge.updateGroupAnnouncement(mainShell.activeGroupConvId, t) }) }
+                    AppButton { height: 32; padH: 12; fontSize: 12; kind: "ghost"; text: "我的群昵称"; onClicked: mainShell.askText("我的群昵称", "昵称", bridge.groupInfo.myAlias || "", false, function(t) { bridge.updateGroupAlias(mainShell.activeGroupConvId, t) }) }
+                }
+                Item {
+                    width: parent.width
+                    height: 32
+
+                    Row {
+                        anchors.left: parent.left
+                        height: parent.height
+                        spacing: 8
+                        AppButton {
+                            visible: bridge.groupInfo.isOwner === true || bridge.groupInfo.canManage === true
+                            enabled: mainShell.groupSelectedMember.length > 0 && mainShell.groupSelectedMember !== bridge.myId
+                            height: 32; padH: 12; fontSize: 12; kind: "danger"; text: "移出成员"
+                            onClicked: {
+                                var id = mainShell.groupSelectedMember
+                                if (id.length === 0) return
+                                bridge.groupRemoveMember(mainShell.activeGroupConvId, id)
+                                mainShell.groupSelectedMember = ""
+                            }
                         }
                     }
-                }
-                Row {
-                    anchors.right: parent.right
-                    height: parent.height
-                    spacing: 8
-                    AppButton {
-                        height: 32; padH: 12; fontSize: 12; kind: "danger"; text: "退出群聊"
-                        onClicked: mainShell.askConfirm("退出群聊", "确定退出该群聊？", "退出", function() {
-                            var c = mainShell.activeGroupConvId
-                            mainShell.groupInfoOpen = false
-                            bridge.groupLeave(c)
-                        })
-                    }
-                    AppButton {
-                        visible: bridge.groupInfo.isOwner === true
-                        height: 32; padH: 12; fontSize: 12; kind: "danger"; text: "解散群聊"
-                        onClicked: mainShell.askConfirm("解散群聊", "解散后所有成员将被移出，且无法恢复。确定解散？", "解散", function() {
-                            var c = mainShell.activeGroupConvId
-                            mainShell.groupInfoOpen = false
-                            bridge.groupDissolve(c)
-                        })
+                    Row {
+                        anchors.right: parent.right
+                        height: parent.height
+                        spacing: 8
+                        AppButton {
+                            height: 32; padH: 12; fontSize: 12; kind: "danger"; text: "退出群聊"
+                            onClicked: mainShell.askConfirm("退出群聊", "确定退出该群聊？", "退出", function() {
+                                var c = mainShell.activeGroupConvId
+                                mainShell.groupInfoOpen = false
+                                bridge.groupLeave(c)
+                            })
+                        }
+                        AppButton {
+                            visible: bridge.groupInfo.isOwner === true
+                            height: 32; padH: 12; fontSize: 12; kind: "danger"; text: "解散群聊"
+                            onClicked: mainShell.askConfirm("解散群聊", "解散后所有成员将被移出，且无法恢复。确定解散？", "解散", function() {
+                                var c = mainShell.activeGroupConvId
+                                mainShell.groupInfoOpen = false
+                                bridge.groupDissolve(c)
+                            })
+                        }
                     }
                 }
             }
@@ -975,23 +1172,34 @@ Item {
         closePolicy: Popup.CloseOnEscape
         onClosed: mainShell.groupAddOpen = false
         Overlay.modal: Rectangle { color: "#66000000" }
-        background: Rectangle { color: theme.cardBg; border.width: 1; border.color: theme.border; radius: 16 }
-        contentItem: Column {
-            spacing: 10
-            Row {
-                width: parent.width
-                Text { text: "添加成员"; color: theme.text; font.family: theme.fontFamily; font.pixelSize: 19; font.weight: Font.DemiBold }
-                Item { width: parent.width - 60; height: 1 }
-                IconButton { icon: "close"; iconColor: theme.subText; size: 28; iconSize: 13; onClicked: mainShell.groupAddOpen = false }
+        background: DialogSurface { radius: 16 }
+        contentItem: Item {
+            width: groupAddDlg.availableWidth
+            height: groupAddDlg.availableHeight
+
+            Item {
+                id: gaTop
+                anchors.top: parent.top
+                anchors.left: parent.left
+                anchors.right: parent.right
+                height: 30
+                Text { anchors.left: parent.left; anchors.verticalCenter: parent.verticalCenter; text: "添加成员"; color: theme.text; font.family: theme.fontFamily; font.pixelSize: 19; font.weight: Font.DemiBold }
+                IconButton { anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter; icon: "close"; iconColor: theme.subText; size: 28; iconSize: 13; onClicked: mainShell.groupAddOpen = false }
             }
             ListView {
-                width: parent.width
-                height: parent.height - 100
+                anchors.top: gaTop.bottom
+                anchors.topMargin: 10
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.bottom: gaFooter.top
+                anchors.bottomMargin: 12
                 clip: true
                 model: mainShell.groupAddCandidates
                 spacing: 2
+                boundsBehavior: Flickable.StopAtBounds
+                WheelFix {}
                 delegate: Rectangle {
-                    width: parent ? parent.width : 320
+                    width: ListView.view ? ListView.view.width : 320
                     height: 44; radius: 9
                     color: gaMouse.containsMouse ? theme.hoverBg : "transparent"
                     Check {
@@ -1031,6 +1239,8 @@ Item {
                 }
             }
             Row {
+                id: gaFooter
+                anchors.bottom: parent.bottom
                 anchors.right: parent.right
                 spacing: 8
                 AppButton { height: 34; padH: 14; fontSize: 13; kind: "ghost"; text: "取消"; onClicked: mainShell.groupAddOpen = false }
@@ -1060,30 +1270,55 @@ Item {
         closePolicy: Popup.CloseOnEscape
         onClosed: mainShell.groupCreateOpen = false
         Overlay.modal: Rectangle { color: "#66000000" }
-        background: Rectangle { color: theme.cardBg; border.width: 1; border.color: theme.border; radius: 18 }
-        contentItem: Column {
-            spacing: 10
-            Text { text: "发起群聊"; color: theme.text; font.family: theme.fontFamily; font.pixelSize: 24; font.weight: Font.DemiBold }
-            TextField { id: groupNameInput; width: parent.width; height: 42; placeholder: "群聊名称（默认：群聊）" }
-            TextField {
-                id: groupSearchInput
-                width: parent.width; height: 40
-                placeholder: "搜索联系人"
-                Connections { target: groupSearchInput.input; function onTextChanged() { mainShell.groupCreateQuery = groupSearchInput.text } }
+        background: DialogSurface { radius: 18 }
+        contentItem: Item {
+            width: groupCreateDlg.availableWidth
+            height: groupCreateDlg.availableHeight
+
+            Column {
+                id: gcTop
+                anchors.top: parent.top
+                anchors.left: parent.left
+                anchors.right: parent.right
+                spacing: 10
+
+                Text { text: "发起群聊"; color: theme.text; font.family: theme.fontFamily; font.pixelSize: 24; font.weight: Font.DemiBold }
+                TextField { id: groupNameInput; width: parent.width; height: 42; placeholder: "群聊名称（默认：群聊）" }
+                TextField {
+                    id: groupSearchInput
+                    width: parent.width; height: 40
+                    placeholder: "搜索联系人"
+                    Connections { target: groupSearchInput.input; function onTextChanged() { mainShell.groupCreateQuery = groupSearchInput.text } }
+                }
             }
+
             ListView {
-                width: parent.width
-                height: parent.height - 200
+                id: gcList
+                anchors.top: gcTop.bottom
+                anchors.topMargin: 10
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.bottom: gcFooter.top
+                anchors.bottomMargin: 12
                 clip: true
                 model: bridge.contactsModel
-                spacing: 2
+                spacing: 0
+                boundsBehavior: Flickable.StopAtBounds
+                WheelFix {}
+
                 delegate: Item {
-                    width: parent ? parent.width : 350
-                    height: if (isHeader || isSelf) 0
-                            else if (mainShell.groupCreateQuery.length > 0 && model.title.indexOf(mainShell.groupCreateQuery) < 0) 0
-                            else 44
+                    readonly property bool rowShown: (model.isHeader !== true) && (model.isSelf !== true) &&
+                        (mainShell.groupCreateQuery.length === 0 || (model.title || "").toLowerCase().indexOf(mainShell.groupCreateQuery.toLowerCase()) >= 0)
+                    width: gcList.width
+                    visible: rowShown
+                    clip: true
+                    height: rowShown ? 46 : 0
+
                     Rectangle {
+                        visible: rowShown
                         anchors.fill: parent
+                        anchors.topMargin: 1
+                        anchors.bottomMargin: 1
                         radius: 9
                         color: gcMouse.containsMouse ? theme.hoverBg : "transparent"
                         Check {
@@ -1099,16 +1334,17 @@ Item {
                             }
                         }
                         Image {
+                            visible: rowShown
                             x: 38; anchors.verticalCenter: parent.verticalCenter
                             width: 30; height: 30
                             sourceSize.width: 30; sourceSize.height: 30
-                            source: bridge.avatarUrl(model.avatarKey || model.userId, false) + "?v=" + bridge.avatarRevision
+                            source: rowShown ? (bridge.avatarUrl(model.avatarKey || model.userId, false) + "?v=" + bridge.avatarRevision) : ""
                         }
                         Text {
                             anchors.left: parent.left; anchors.leftMargin: 76
                             anchors.right: parent.right; anchors.rightMargin: 8
                             anchors.verticalCenter: parent.verticalCenter
-                            text: model.title || model.userId
+                            text: rowShown ? (model.title || model.userId) : ""
                             color: theme.text
                             font.family: theme.fontFamily
                             font.pixelSize: 13
@@ -1129,7 +1365,10 @@ Item {
                     }
                 }
             }
+
             Row {
+                id: gcFooter
+                anchors.bottom: parent.bottom
                 anchors.right: parent.right
                 spacing: 8
                 AppButton { height: 36; padH: 16; fontSize: 13; kind: "ghost"; text: "取消"; onClicked: mainShell.groupCreateOpen = false }
@@ -1159,7 +1398,7 @@ Item {
         closePolicy: Popup.CloseOnEscape
         onClosed: mainShell.addContactOpen = false
         Overlay.modal: Rectangle { color: "#66000000" }
-        background: Rectangle { color: theme.cardBg; border.width: 1; border.color: theme.border; radius: 18 }
+        background: DialogSurface { radius: 18 }
         contentItem: Column {
             spacing: 10
             Text { text: "添加联系人"; color: theme.text; font.family: theme.fontFamily; font.pixelSize: 26; font.weight: Font.DemiBold }
@@ -1169,13 +1408,13 @@ Item {
                 spacing: 8
                 TextField {
                     id: addSearchInput
-                    width: parent.width - 82
+                    width: Math.max(120, parent.width - addSearchBtn.width - 8)
                     height: 40
                     placeholder: "搜索用户 ID 或昵称"
                     onAccepted: bridge.directorySearch(addSearchInput.text)
                     Connections { target: addSearchInput.input; function onTextChanged() { addSearchTimer.restart() } }
                 }
-                AppButton { height: 40; padH: 16; fontSize: 13; kind: "ghost"; text: "搜索"; onClicked: bridge.directorySearch(addSearchInput.text) }
+                AppButton { id: addSearchBtn; height: 40; padH: 16; fontSize: 13; kind: "ghost"; text: "搜索"; onClicked: bridge.directorySearch(addSearchInput.text) }
             }
             Rectangle {
                 width: parent.width
@@ -1191,8 +1430,10 @@ Item {
                     clip: true
                     model: bridge.directoryResults
                     spacing: 2
+                    boundsBehavior: Flickable.StopAtBounds
+                    WheelFix {}
                     delegate: Rectangle {
-                        width: parent ? parent.width : 360
+                        width: ListView.view ? ListView.view.width : 360
                         height: 42; radius: 8
                         color: acMouse.containsMouse && !modelData.exists ? theme.hoverBg : "transparent"
                         opacity: modelData.exists ? 0.55 : 1.0
@@ -1258,66 +1499,89 @@ Item {
         closePolicy: Popup.CloseOnEscape
         onClosed: mainShell.chatFilesOpen = false
         Overlay.modal: Rectangle { color: "#66000000" }
-        background: Rectangle { color: theme.cardBg; border.width: 1; border.color: theme.border; radius: 18 }
-        contentItem: Column {
-            spacing: 10
-            Row {
-                width: parent.width
-                Text { width: parent.width - 40; text: bridge.chatFilesTitle; color: theme.text; font.family: theme.fontFamily; font.pixelSize: 22; font.weight: Font.DemiBold; elide: Text.ElideRight }
-                IconButton { icon: "close"; iconColor: theme.subText; size: 30; iconSize: 14; onClicked: mainShell.chatFilesOpen = false }
-            }
-            Row {
-                width: parent.width
-                spacing: 8
-                TextField {
-                    id: chatFilesSearch
-                    width: parent.width - 360
-                    height: 34
-                    placeholder: "搜索文件名"
-                    Connections { target: chatFilesSearch.input; function onTextChanged() { mainShell.chatFilesQuery = chatFilesSearch.text; bridge.setChatFilesFilter(mainShell.chatFilesFilterKind, mainShell.chatFilesQuery) } }
+        background: DialogSurface { radius: 18 }
+        contentItem: Item {
+            width: chatFilesDlg.availableWidth
+            height: chatFilesDlg.availableHeight
+
+            Column {
+                id: cfTop
+                anchors.top: parent.top
+                anchors.left: parent.left
+                anchors.right: parent.right
+                spacing: 12
+
+                Item {
+                    width: parent.width
+                    height: 32
+                    Text { anchors.left: parent.left; anchors.right: cfCloseBtn.left; anchors.rightMargin: 8; anchors.verticalCenter: parent.verticalCenter; text: bridge.chatFilesTitle; color: theme.text; font.family: theme.fontFamily; font.pixelSize: 22; font.weight: Font.DemiBold; elide: Text.ElideRight }
+                    IconButton { id: cfCloseBtn; anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter; icon: "close"; iconColor: theme.subText; size: 30; iconSize: 14; onClicked: mainShell.chatFilesOpen = false }
                 }
-                Repeater {
-                    model: [{ id: "all", label: "全部" }, { id: "files", label: "文件" }, { id: "images", label: "图片" }]
-                    delegate: Rectangle {
-                        width: cfTab.implicitWidth + 24
-                        height: 34; radius: 12
-                        color: mainShell.chatFilesFilterKind === modelData.id ? theme.accentSoft : theme.searchBg
-                        border.width: 1
-                        border.color: mainShell.chatFilesFilterKind === modelData.id ? theme.accent : "transparent"
-                        Text { id: cfTab; anchors.centerIn: parent; text: modelData.label; color: mainShell.chatFilesFilterKind === modelData.id ? theme.accent : theme.muted; font.family: theme.fontFamily; font.pixelSize: 12; font.weight: Font.DemiBold }
-                        MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: { mainShell.chatFilesFilterKind = modelData.id; bridge.setChatFilesFilter(modelData.id, mainShell.chatFilesQuery) } }
+                Row {
+                    width: parent.width
+                    spacing: 8
+                    TextField {
+                        id: chatFilesSearch
+                        width: Math.max(140, parent.width - 260)
+                        height: 34
+                        placeholder: "搜索文件名"
+                        Connections { target: chatFilesSearch.input; function onTextChanged() { mainShell.chatFilesQuery = chatFilesSearch.text; bridge.setChatFilesFilter(mainShell.chatFilesFilterKind, mainShell.chatFilesQuery) } }
                     }
+                    Repeater {
+                        model: [{ id: "all", label: "全部" }, { id: "files", label: "文件" }, { id: "images", label: "图片" }]
+                        delegate: Rectangle {
+                            width: cfTab.implicitWidth + 24
+                            height: 34; radius: 12
+                            color: mainShell.chatFilesFilterKind === modelData.id ? theme.accentSoft : theme.searchBg
+                            border.width: 1
+                            border.color: mainShell.chatFilesFilterKind === modelData.id ? theme.accent : "transparent"
+                            Text { id: cfTab; anchors.centerIn: parent; text: modelData.label; color: mainShell.chatFilesFilterKind === modelData.id ? theme.accent : theme.muted; font.family: theme.fontFamily; font.pixelSize: 12; font.weight: Font.DemiBold }
+                            MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: { mainShell.chatFilesFilterKind = modelData.id; bridge.setChatFilesFilter(modelData.id, mainShell.chatFilesQuery) } }
+                        }
+                    }
+                    AppButton { height: 34; padH: 12; fontSize: 12; kind: "ghost"; text: "刷新"; onClicked: bridge.loadChatFiles(mainShell.chatFilesTargetConv, mainShell.chatFilesScopeCurrent) }
                 }
-                AppButton { height: 34; padH: 12; fontSize: 12; kind: "ghost"; text: "刷新"; onClicked: bridge.loadChatFiles(mainShell.chatFilesTargetConv, mainShell.chatFilesScopeCurrent) }
+                Item {
+                    visible: mainShell.chatFilesTargetConv.length > 0
+                    width: parent.width
+                    height: visible ? 30 : 0
+                    Row {
+                        anchors.left: parent.left
+                        anchors.verticalCenter: parent.verticalCenter
+                        spacing: 8
+                        Rectangle {
+                            width: cs1.implicitWidth + 24; height: 28; radius: 14
+                            color: mainShell.chatFilesScopeCurrent ? theme.accentSoft : theme.searchBg
+                            border.width: 1; border.color: mainShell.chatFilesScopeCurrent ? theme.accent : "transparent"
+                            Text { id: cs1; anchors.centerIn: parent; text: "当前聊天"; color: mainShell.chatFilesScopeCurrent ? theme.accent : theme.muted; font.family: theme.fontFamily; font.pixelSize: 12; font.weight: Font.DemiBold }
+                            MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: { mainShell.chatFilesScopeCurrent = true; bridge.loadChatFiles(mainShell.chatFilesTargetConv, true) } }
+                        }
+                        Rectangle {
+                            width: cs2.implicitWidth + 24; height: 28; radius: 14
+                            color: !mainShell.chatFilesScopeCurrent ? theme.accentSoft : theme.searchBg
+                            border.width: 1; border.color: !mainShell.chatFilesScopeCurrent ? theme.accent : "transparent"
+                            Text { id: cs2; anchors.centerIn: parent; text: "全部文件"; color: !mainShell.chatFilesScopeCurrent ? theme.accent : theme.muted; font.family: theme.fontFamily; font.pixelSize: 12; font.weight: Font.DemiBold }
+                            MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: { mainShell.chatFilesScopeCurrent = false; bridge.loadChatFiles(mainShell.chatFilesTargetConv, false) } }
+                        }
+                    }
+                    Text { anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter; text: chatFilesList.count + " 项"; color: theme.muted; font.family: theme.fontFamily; font.pixelSize: 12 }
+                }
             }
-            Row {
-                visible: mainShell.chatFilesTargetConv.length > 0
-                spacing: 6
-                Rectangle {
-                    width: cs1.implicitWidth + 24; height: 28; radius: 14
-                    color: mainShell.chatFilesScopeCurrent ? theme.accentSoft : theme.searchBg
-                    border.width: 1; border.color: mainShell.chatFilesScopeCurrent ? theme.accent : "transparent"
-                    Text { id: cs1; anchors.centerIn: parent; text: "当前聊天"; color: mainShell.chatFilesScopeCurrent ? theme.accent : theme.muted; font.family: theme.fontFamily; font.pixelSize: 12; font.weight: Font.DemiBold }
-                    MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: { mainShell.chatFilesScopeCurrent = true; bridge.loadChatFiles(mainShell.chatFilesTargetConv, true) } }
-                }
-                Rectangle {
-                    width: cs2.implicitWidth + 24; height: 28; radius: 14
-                    color: !mainShell.chatFilesScopeCurrent ? theme.accentSoft : theme.searchBg
-                    border.width: 1; border.color: !mainShell.chatFilesScopeCurrent ? theme.accent : "transparent"
-                    Text { id: cs2; anchors.centerIn: parent; text: "全部文件"; color: !mainShell.chatFilesScopeCurrent ? theme.accent : theme.muted; font.family: theme.fontFamily; font.pixelSize: 12; font.weight: Font.DemiBold }
-                    MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: { mainShell.chatFilesScopeCurrent = false; bridge.loadChatFiles(mainShell.chatFilesTargetConv, false) } }
-                }
-                Item { width: parent.width - 180; height: 1 }
-                Text { anchors.verticalCenter: parent.verticalCenter; text: bridge.chatFilesModel.rowCount() + " 项"; color: theme.muted; font.family: theme.fontFamily; font.pixelSize: 12 }
-            }
+
             ListView {
-                width: parent.width
-                height: parent.height - 140
+                id: chatFilesList
+                anchors.top: cfTop.bottom
+                anchors.topMargin: 12
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
                 clip: true
                 model: bridge.chatFilesModel
                 spacing: 6
+                boundsBehavior: Flickable.StopAtBounds
+                WheelFix {}
                 delegate: Rectangle {
-                    width: parent ? parent.width : 600
+                    width: ListView.view ? ListView.view.width : 600
                     height: 70
                     radius: 12
                     color: theme.searchBg
@@ -1352,7 +1616,7 @@ Item {
                             height: 28; padH: 10; fontSize: 11; kind: "ghost"; text: "另存为"
                             onClicked: {
                                 mainShell.chatFilesSaveAid = model.attachmentId
-                                saveFileDialog.currentFile = bridge.fileUrl(model.fileName)
+                                saveFileDialog.currentFile = bridge.defaultSaveUrl(model.fileName)
                                 saveFileDialog.open()
                             }
                         }
@@ -1384,23 +1648,33 @@ Item {
         closePolicy: Popup.CloseOnEscape
         onClosed: mainShell.forwardOpen = false
         Overlay.modal: Rectangle { color: "#66000000" }
-        background: Rectangle { color: theme.cardBg; border.width: 1; border.color: theme.border; radius: 18 }
-        contentItem: Column {
-            spacing: 10
-            Row {
-                width: parent.width
-                Text { text: "转发图片"; color: theme.text; font.family: theme.fontFamily; font.pixelSize: 20; font.weight: Font.DemiBold }
-                Item { width: parent.width - 60; height: 1 }
-                IconButton { icon: "close"; iconColor: theme.subText; size: 28; iconSize: 13; onClicked: mainShell.forwardOpen = false }
+        background: DialogSurface { radius: 18 }
+        contentItem: Item {
+            width: forwardDlg.availableWidth
+            height: forwardDlg.availableHeight
+
+            Item {
+                id: fwTop
+                anchors.top: parent.top
+                anchors.left: parent.left
+                anchors.right: parent.right
+                height: 30
+                Text { anchors.left: parent.left; anchors.verticalCenter: parent.verticalCenter; text: "转发图片"; color: theme.text; font.family: theme.fontFamily; font.pixelSize: 20; font.weight: Font.DemiBold }
+                IconButton { anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter; icon: "close"; iconColor: theme.subText; size: 28; iconSize: 13; onClicked: mainShell.forwardOpen = false }
             }
             ListView {
-                width: parent.width
-                height: parent.height - 56
+                anchors.top: fwTop.bottom
+                anchors.topMargin: 10
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
                 clip: true
                 model: bridge.forwardTargets
                 spacing: 2
+                boundsBehavior: Flickable.StopAtBounds
+                WheelFix {}
                 delegate: Rectangle {
-                    width: parent ? parent.width : 330
+                    width: ListView.view ? ListView.view.width : 330
                     height: 52; radius: 10
                     color: fwMouse.containsMouse ? theme.hoverBg : "transparent"
                     Image {
@@ -1442,7 +1716,8 @@ Item {
         z: 150
         focus: mainShell.viewerOpen
         Keys.onPressed: function(event) {
-            if (event.key === Qt.Key_Escape) { mainShell.viewerOpen = false; event.accepted = true }
+            if (event.key === Qt.Key_Escape && mainShell.printOpen) { mainShell.printOpen = false; event.accepted = true }
+            else if (event.key === Qt.Key_Escape) { mainShell.viewerOpen = false; event.accepted = true }
             else if (event.key === Qt.Key_Left) { mainShell.viewerGo(-1); event.accepted = true }
             else if (event.key === Qt.Key_Right) { mainShell.viewerGo(1); event.accepted = true }
             else if (event.key === Qt.Key_R) { mainShell.viewerRotation = (mainShell.viewerRotation + 90) % 360; event.accepted = true }
@@ -1481,7 +1756,7 @@ Item {
                 DarkButton { text: "打印"; onClicked: { if (mainShell.viewerCurrent) mainShell.openPrint(mainShell.viewerCurrent.path) } }
                 DarkButton { text: "定位"; visible: mainShell.viewerCurrent && (mainShell.viewerCurrent.convId || "").length > 0; onClicked: { var c = mainShell.viewerCurrent.convId, u = mainShell.viewerCurrent.msgUuid; mainShell.viewerOpen = false; bridge.locateMessageInChat(c, u) } }
                 DarkButton { text: "打开"; onClicked: { if (mainShell.viewerCurrent) bridge.openWithSystem(mainShell.viewerCurrent.path) } }
-                DarkButton { text: "另存为"; onClicked: viewerSaveDialog.open() }
+                DarkButton { text: "另存为"; onClicked: { if (mainShell.viewerCurrent) viewerSaveDialog.currentFile = bridge.defaultSaveUrl(mainShell.viewerCurrent.title || "image.png"); viewerSaveDialog.open() } }
                 IconButton { icon: "close"; iconColor: "#FFFFFF"; size: 32; iconSize: 15; hoverColor: "#33FFFFFF"; onClicked: mainShell.viewerOpen = false }
             }
         }
@@ -1514,14 +1789,23 @@ Item {
             property bool dragging: false
             MouseArea {
                 anchors.fill: parent
-                acceptedButtons: Qt.LeftButton
+                acceptedButtons: Qt.LeftButton | Qt.RightButton
                 onPressed: function(mouse) {
+                    if (mouse.button === Qt.RightButton) {
+                        var mp = mapToItem(mainShell, mouse.x, mouse.y)
+                        mainShell.openViewerMenu(mp.x, mp.y)
+                        return
+                    }
                     viewerArea.lastX = mouse.x
                     viewerArea.lastY = mouse.y
                     viewerArea.dragging = true
                 }
                 onPositionChanged: function(mouse) {
                     if (!viewerArea.dragging) return
+                    if (!(mouse.buttons & Qt.LeftButton)) {
+                        viewerArea.dragging = false
+                        return
+                    }
                     mainShell.viewerPanX += mouse.x - viewerArea.lastX
                     mainShell.viewerPanY += mouse.y - viewerArea.lastY
                     viewerArea.lastX = mouse.x
@@ -1561,13 +1845,50 @@ Item {
             color: "#CC1D1D1F"
             Text {
                 anchors.centerIn: parent
-                text: "滚轮缩放 · 拖动平移 · 双击 1:1 · R 旋转 · ←/→ 切换 · Esc 关闭"
+                text: "滚轮缩放 · 拖动平移 · 双击 1:1 · R 旋转 · 右键菜单 · ←/→ 切换 · Esc 关闭"
                 color: "#99FFFFFF"
                 font.family: theme.fontFamily
                 font.pixelSize: 11
             }
         }
     }
+
+    // image viewer context menu
+    Popup {
+        id: viewerMenu
+        width: 208
+        padding: 6
+        closePolicy: Popup.CloseOnPressOutside | Popup.CloseOnEscape
+        background: DialogSurface { radius: 12 }
+        contentItem: Column {
+            spacing: 2
+            Repeater {
+                model: mainShell.viewerMenuModel
+                delegate: Rectangle {
+                    width: 196; height: 34; radius: 8
+                    color: vmMouse.containsMouse ? theme.accent : "transparent"
+                    Text {
+                        anchors.left: parent.left; anchors.leftMargin: 12
+                        anchors.right: parent.right; anchors.rightMargin: 10
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: modelData.label
+                        color: vmMouse.containsMouse ? "#FFFFFF" : theme.text
+                        font.family: theme.fontFamily
+                        font.pixelSize: 13
+                        elide: Text.ElideRight
+                    }
+                    MouseArea {
+                        id: vmMouse
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: mainShell.handleViewerMenuAction(modelData.action)
+                    }
+                }
+            }
+        }
+    }
+
     FileDialog {
         id: viewerSaveDialog
         title: "另存为"
@@ -1579,84 +1900,369 @@ Item {
         }
     }
 
-    // -------- print dialog --------
+    // -------- print dialog (WeChat-style layout) --------
     Popup {
         id: printDlg
-        width: 640
-        height: 600
+        width: Math.min(860, mainShell.width - 60)
+        height: Math.min(620, mainShell.height - 60)
         modal: true
         x: (mainShell.width - width) / 2
         y: (mainShell.height - height) / 2
-        padding: 22
+        padding: 0
         closePolicy: Popup.CloseOnEscape
         onClosed: mainShell.printOpen = false
         Overlay.modal: Rectangle { color: "#66000000" }
-        background: Rectangle { color: theme.cardBg; border.width: 1; border.color: theme.border; radius: 18 }
-        contentItem: Column {
-            spacing: 12
-            Row {
+        background: DialogSurface {
+            radius: 14
+            fill: theme.dark ? "#1B1B1C" : "#F5F5F7"
+            edge: theme.dark ? "#2A2A2C" : "#D2D2D7"
+        }
+
+        readonly property color cardColor: theme.dark ? "#252527" : "#FFFFFF"
+        readonly property color cardEdge: theme.dark ? "#272729" : "#E0E0E0"
+        readonly property color labelColor: theme.dark ? "#E8E8EA" : "#1D1D1F"
+        readonly property color dividerColor: theme.dark ? "#272729" : "#E0E0E0"
+        readonly property color fieldColor: theme.dark ? "#272729" : "#FAFAFC"
+        readonly property color fieldEdge: theme.dark ? "#3A3A3C" : "#D2D2D7"
+        readonly property var baseMm: {
+            if (mainShell.printPaper === "A3") return [297, 420]
+            if (mainShell.printPaper === "A5") return [148, 210]
+            if (mainShell.printPaper === "B5") return [176, 250]
+            if (mainShell.printPaper === "Letter") return [216, 279]
+            return [210, 297]
+        }
+        readonly property var sheetMm: mainShell.printLandscape
+                                        ? [Math.max(baseMm[0], baseMm[1]), Math.min(baseMm[0], baseMm[1])]
+                                        : [Math.min(baseMm[0], baseMm[1]), Math.max(baseMm[0], baseMm[1])]
+
+        contentItem: Item {
+            width: printDlg.availableWidth
+            height: printDlg.availableHeight
+
+            Item {
+                id: printHeader
                 width: parent.width
-                Text { text: "打印预览"; color: theme.text; font.family: theme.fontFamily; font.pixelSize: 21; font.weight: Font.DemiBold }
-                Item { width: parent.width - 60; height: 1 }
-                IconButton { icon: "close"; iconColor: theme.subText; size: 28; iconSize: 13; onClicked: mainShell.printOpen = false }
-            }
-            Rectangle {
-                width: parent.width
-                height: 320
-                radius: 12
-                color: theme.dark ? "#0B0B0C" : "#E9E9ED"
-                Image {
-                    anchors.fill: parent
-                    anchors.margins: 14
-                    source: mainShell.printPath.length ? bridge.fileUrl(mainShell.printPath) : ""
-                    fillMode: Image.PreserveAspectFit
-                    asynchronous: true
+                height: 42
+                Text {
+                    anchors.left: parent.left; anchors.leftMargin: 16
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: "打印"
+                    color: theme.dark ? "#D2D2D7" : "#3A3A3C"
+                    font.family: theme.fontFamily
+                    font.pixelSize: 12
+                    font.weight: Font.DemiBold
+                }
+                IconButton {
+                    anchors.right: parent.right; anchors.rightMargin: 8
+                    anchors.verticalCenter: parent.verticalCenter
+                    icon: "close"; iconColor: theme.dark ? "#CCCCCC" : "#1D1D1F"
+                    size: 30; iconSize: 12
+                    hoverColor: "#D70015"
+                    onClicked: mainShell.printOpen = false
                 }
             }
+
             Row {
-                spacing: 16
-                Row {
-                    spacing: 6
-                    Text { anchors.verticalCenter: parent.verticalCenter; text: "份数"; color: theme.subText; font.family: theme.fontFamily; font.pixelSize: 13 }
-                    AppButton { height: 30; padH: 10; fontSize: 13; kind: "ghost"; text: "−"; onClicked: mainShell.printCopies = Math.max(1, mainShell.printCopies - 1) }
-                    Text { anchors.verticalCenter: parent.verticalCenter; width: 24; horizontalAlignment: Text.AlignHCenter; text: mainShell.printCopies; color: theme.text; font.family: theme.fontFamily; font.pixelSize: 14; font.weight: Font.DemiBold }
-                    AppButton { height: 30; padH: 10; fontSize: 13; kind: "ghost"; text: "+"; onClicked: mainShell.printCopies = Math.min(99, mainShell.printCopies + 1) }
-                }
-                Row {
-                    spacing: 6
-                    Text { anchors.verticalCenter: parent.verticalCenter; text: "纸张"; color: theme.subText; font.family: theme.fontFamily; font.pixelSize: 13 }
-                    Dropdown {
-                        width: 110; height: 32
-                        options: [{ id: "A4", name: "A4" }, { id: "A5", name: "A5" }, { id: "B5", name: "B5" }, { id: "Letter", name: "Letter" }]
-                        currentId: mainShell.printPaper
-                        onSelected: function(id) { mainShell.printPaper = id }
-                    }
-                }
-                Row {
-                    spacing: 6
-                    Text { anchors.verticalCenter: parent.verticalCenter; text: "方向"; color: theme.subText; font.family: theme.fontFamily; font.pixelSize: 13 }
-                    AppButton { height: 30; padH: 12; fontSize: 12; kind: mainShell.printLandscape ? "ghost" : "primary"; text: "纵向"; onClicked: mainShell.printLandscape = false }
-                    AppButton { height: 30; padH: 12; fontSize: 12; kind: mainShell.printLandscape ? "primary" : "ghost"; text: "横向"; onClicked: mainShell.printLandscape = true }
-                }
-            }
-            Row {
-                spacing: 24
-                Check { label: "自动旋转"; checked: mainShell.printAutoRotate; onToggled: function(v) { mainShell.printAutoRotate = v } }
-                Check { label: "填满页面"; checked: mainShell.printAutoFill; onToggled: function(v) { mainShell.printAutoFill = v } }
-            }
-            Row {
+                anchors.top: printHeader.bottom
+                anchors.left: parent.left
                 anchors.right: parent.right
-                spacing: 8
-                AppButton { height: 36; padH: 16; fontSize: 13; kind: "ghost"; text: "取消"; onClicked: mainShell.printOpen = false }
-                AppButton {
-                    height: 36; padH: 20; fontSize: 13; kind: "primary"; text: "打印"
-                    onClicked: {
-                        bridge.printImage(mainShell.printPath, mainShell.printCopies, mainShell.printLandscape,
-                                          mainShell.printPaper, mainShell.printAutoFill, mainShell.printAutoRotate)
-                        mainShell.printOpen = false
+                anchors.bottom: parent.bottom
+                anchors.leftMargin: 16
+                anchors.rightMargin: 18
+                anchors.bottomMargin: 18
+                spacing: 18
+
+                // left: paper preview
+                Rectangle {
+                    id: previewPane
+                    width: Math.floor((parent.width - 18) * 5 / 12)
+                    height: parent.height
+                    radius: 10
+                    color: theme.dark ? "#1D1D1F" : "#E0E0E0"
+                    border.width: 1
+                    border.color: theme.dark ? "#2A2A2C" : "#D2D2D7"
+
+                    readonly property real availW: Math.max(10, width - 44)
+                    readonly property real availH: Math.max(10, height - 44)
+                    readonly property real scale: Math.min(availW / printDlg.sheetMm[0], availH / printDlg.sheetMm[1])
+                    readonly property real sheetW: printDlg.sheetMm[0] * scale
+                    readonly property real sheetH: printDlg.sheetMm[1] * scale
+                    readonly property real sheetX: (width - sheetW) / 2
+                    readonly property real sheetY: (height - sheetH) / 2
+
+                    Image {
+                        id: printProbe
+                        visible: false
+                        source: mainShell.printPath.length ? bridge.fileUrl(mainShell.printPath) : ""
+                        asynchronous: true
+                    }
+                    readonly property bool imgWide: printProbe.implicitWidth > printProbe.implicitHeight
+                    readonly property bool pageWide: sheetW > sheetH
+                    readonly property bool rotateImage: mainShell.printAutoRotate && (imgWide !== pageWide)
+
+                    Rectangle {
+                        x: previewPane.sheetX + 2
+                        y: previewPane.sheetY + 4
+                        width: previewPane.sheetW
+                        height: previewPane.sheetH
+                        color: theme.dark ? "#60000000" : "#22000000"
+                    }
+                    Rectangle {
+                        x: previewPane.sheetX
+                        y: previewPane.sheetY
+                        width: previewPane.sheetW
+                        height: previewPane.sheetH
+                        color: "#FFFFFF"
+                        clip: true
+
+                        Item {
+                            anchors.fill: parent
+                            anchors.margins: mainShell.printAutoFill ? 0 : Math.min(parent.width, parent.height) * 0.045
+                            clip: true
+                            Image {
+                                anchors.centerIn: parent
+                                width: previewPane.rotateImage ? parent.height : parent.width
+                                height: previewPane.rotateImage ? parent.width : parent.height
+                                source: mainShell.printPath.length ? bridge.fileUrl(mainShell.printPath) : ""
+                                fillMode: mainShell.printAutoFill ? Image.PreserveAspectCrop : Image.PreserveAspectFit
+                                rotation: previewPane.rotateImage ? 90 : 0
+                                transformOrigin: Item.Center
+                                smooth: true
+                                asynchronous: true
+                            }
+                        }
+                    }
+                }
+
+                // right: settings cards + action buttons
+                Item {
+                    width: parent.width - previewPane.width - 18
+                    height: parent.height
+
+                    Column {
+                        width: parent.width
+                        spacing: 12
+
+                        // printer
+                        Rectangle {
+                            width: parent.width; height: 52; radius: 10
+                            color: printDlg.cardColor
+                            border.width: 1; border.color: printDlg.cardEdge
+                            Text {
+                                anchors.left: parent.left; anchors.leftMargin: 16
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: "打印机"
+                                color: printDlg.labelColor
+                                font.family: theme.fontFamily
+                                font.pixelSize: 14
+                                font.weight: Font.DemiBold
+                            }
+                            Dropdown {
+                                anchors.right: parent.right; anchors.rightMargin: 16
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: Math.min(220, parent.width * 0.56); height: 32
+                                options: mainShell.printPrinterOptions
+                                currentId: mainShell.printPrinter
+                                placeholder: "选择打印机"
+                                fillColor: printDlg.fieldColor
+                                edgeColor: printDlg.fieldEdge
+                                textColor: theme.text
+                                boxRadius: 11
+                                fontSize: 13
+                                onSelected: function(id) { mainShell.printPrinter = id }
+                            }
+                        }
+
+                        // copies
+                        Rectangle {
+                            width: parent.width; height: 52; radius: 10
+                            color: printDlg.cardColor
+                            border.width: 1; border.color: printDlg.cardEdge
+                            Text {
+                                anchors.left: parent.left; anchors.leftMargin: 16
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: "份数"
+                                color: printDlg.labelColor
+                                font.family: theme.fontFamily
+                                font.pixelSize: 14
+                                font.weight: Font.DemiBold
+                            }
+                            Rectangle {
+                                anchors.right: parent.right; anchors.rightMargin: 16
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: 96; height: 32; radius: 11
+                                color: printDlg.fieldColor
+                                border.width: 1; border.color: printDlg.fieldEdge
+                                Text {
+                                    anchors.left: parent.left; anchors.leftMargin: 10
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: String(mainShell.printCopies)
+                                    color: theme.text
+                                    font.family: theme.fontFamily
+                                    font.pixelSize: 13
+                                }
+                                Column {
+                                    anchors.right: parent.right; anchors.rightMargin: 4
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    spacing: 1
+                                    Item {
+                                        width: 20; height: 12
+                                        Icon { anchors.centerIn: parent; name: "arrow-down"; rotation: 180; color: theme.muted; size: 10 }
+                                        MouseArea {
+                                            anchors.fill: parent
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: mainShell.printCopies = Math.min(99, mainShell.printCopies + 1)
+                                        }
+                                    }
+                                    Item {
+                                        width: 20; height: 12
+                                        Icon { anchors.centerIn: parent; name: "arrow-down"; color: theme.muted; size: 10 }
+                                        MouseArea {
+                                            anchors.fill: parent
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: mainShell.printCopies = Math.max(1, mainShell.printCopies - 1)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // paper size + orientation
+                        Rectangle {
+                            width: parent.width; height: 96; radius: 10
+                            color: printDlg.cardColor
+                            border.width: 1; border.color: printDlg.cardEdge
+                            Item {
+                                width: parent.width; height: 47
+                                Text {
+                                    anchors.left: parent.left; anchors.leftMargin: 16
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: "纸张大小"
+                                    color: printDlg.labelColor
+                                    font.family: theme.fontFamily
+                                    font.pixelSize: 14
+                                    font.weight: Font.DemiBold
+                                }
+                                Dropdown {
+                                    anchors.right: parent.right; anchors.rightMargin: 16
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    width: Math.min(220, parent.width * 0.56); height: 32
+                                    options: [
+                                        { id: "A4", name: "A4 (210 x 297mm)" },
+                                        { id: "A3", name: "A3 (297 x 420mm)" },
+                                        { id: "A5", name: "A5 (148 x 210mm)" },
+                                        { id: "B5", name: "B5 (176 x 250mm)" },
+                                        { id: "Letter", name: "Letter (216 x 279mm)" }
+                                    ]
+                                    currentId: mainShell.printPaper
+                                    fillColor: printDlg.fieldColor
+                                    edgeColor: printDlg.fieldEdge
+                                    textColor: theme.text
+                                    boxRadius: 11
+                                    fontSize: 13
+                                    onSelected: function(id) { mainShell.printPaper = id }
+                                }
+                            }
+                            Rectangle { y: 47; x: 16; width: parent.width - 32; height: 1; color: printDlg.dividerColor }
+                            Item {
+                                y: 48; width: parent.width; height: 47
+                                Text {
+                                    anchors.left: parent.left; anchors.leftMargin: 16
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: "纸张方向"
+                                    color: printDlg.labelColor
+                                    font.family: theme.fontFamily
+                                    font.pixelSize: 14
+                                    font.weight: Font.DemiBold
+                                }
+                                Dropdown {
+                                    anchors.right: parent.right; anchors.rightMargin: 16
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    width: Math.min(220, parent.width * 0.56); height: 32
+                                    options: [{ id: "portrait", name: "竖排" }, { id: "landscape", name: "横排" }]
+                                    currentId: mainShell.printLandscape ? "landscape" : "portrait"
+                                    fillColor: printDlg.fieldColor
+                                    edgeColor: printDlg.fieldEdge
+                                    textColor: theme.text
+                                    boxRadius: 11
+                                    fontSize: 13
+                                    onSelected: function(id) { mainShell.printLandscape = (id === "landscape") }
+                                }
+                            }
+                        }
+
+                        // auto fill + auto rotate
+                        Rectangle {
+                            width: parent.width; height: 96; radius: 10
+                            color: printDlg.cardColor
+                            border.width: 1; border.color: printDlg.cardEdge
+                            Item {
+                                width: parent.width; height: 47
+                                Text {
+                                    anchors.left: parent.left; anchors.leftMargin: 16
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: "自动填充"
+                                    color: printDlg.labelColor
+                                    font.family: theme.fontFamily
+                                    font.pixelSize: 14
+                                    font.weight: Font.DemiBold
+                                }
+                                ToggleSwitch {
+                                    anchors.right: parent.right; anchors.rightMargin: 16
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    checked: mainShell.printAutoFill
+                                    onToggled: function(v) { mainShell.printAutoFill = v }
+                                }
+                            }
+                            Rectangle { y: 47; x: 16; width: parent.width - 32; height: 1; color: printDlg.dividerColor }
+                            Item {
+                                y: 48; width: parent.width; height: 47
+                                Text {
+                                    anchors.left: parent.left; anchors.leftMargin: 16
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: "自动旋转"
+                                    color: printDlg.labelColor
+                                    font.family: theme.fontFamily
+                                    font.pixelSize: 14
+                                    font.weight: Font.DemiBold
+                                }
+                                ToggleSwitch {
+                                    anchors.right: parent.right; anchors.rightMargin: 16
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    checked: mainShell.printAutoRotate
+                                    onToggled: function(v) { mainShell.printAutoRotate = v }
+                                }
+                            }
+                        }
+                    }
+
+                    Row {
+                        anchors.right: parent.right
+                        anchors.bottom: parent.bottom
+                        spacing: 10
+                        AppButton { width: 94; height: 34; fontSize: 13; kind: "ghost"; text: "取消"; onClicked: mainShell.printOpen = false }
+                        AppButton {
+                            width: 94; height: 34; fontSize: 13; kind: "primary"
+                            text: mainShell.printPrinter === "__EXPORT_PDF__" ? "导出" : "打印"
+                            onClicked: mainShell.runPrintOrExport()
+                        }
                     }
                 }
             }
+        }
+    }
+
+    FileDialog {
+        id: printPdfDialog
+        title: "导出为 PDF"
+        fileMode: FileDialog.SaveFile
+        nameFilters: ["PDF 文件 (*.pdf)"]
+        defaultSuffix: "pdf"
+        onAccepted: {
+            if (mainShell.printPath.length > 0 &&
+                bridge.exportImagePdf(mainShell.printPath, selectedFile, mainShell.printPaper,
+                                      mainShell.printLandscape, mainShell.printAutoFill, mainShell.printAutoRotate))
+                mainShell.printOpen = false
         }
     }
 
@@ -1687,7 +2293,9 @@ Item {
             mainShell.page = 0
         }
         function onActivateWindowRequested() {
-            Window.window.show()
+            if (!Window.window) return
+            if (Window.window.visibility === Window.Minimized) Window.window.showNormal()
+            else Window.window.show()
             Window.window.raise()
             Window.window.requestActivate()
         }

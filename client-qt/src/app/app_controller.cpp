@@ -8,6 +8,8 @@
 
 #include <QClipboard>
 #include <algorithm>
+#include <QAction>
+#include <QMenu>
 #include <QCoreApplication>
 #include <QCursor>
 #include <QPainter>
@@ -19,6 +21,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QGuiApplication>
+#include <QHostAddress>
 #include <QImageReader>
 #include <QKeyEvent>
 #include <QMimeData>
@@ -36,6 +39,7 @@
 #include <QPageLayout>
 #include <QPageSize>
 #include <QPainter>
+#include <QPdfWriter>
 #include <QPrinter>
 #include <QPrinterInfo>
 #endif
@@ -99,9 +103,19 @@ AppController::AppController(ipc::IpcClient* ipc, ThemeBridge* theme, QObject* p
             trayBlinkOn_ = !trayBlinkOn_;
             tray_->setIcon(trayBlinkOn_ ? unreadTrayIcon() : appLogoIcon());
         });
+        auto* trayMenu = new QMenu();
+        connect(qApp, &QCoreApplication::aboutToQuit, trayMenu, &QObject::deleteLater);
+        QAction* showAction = trayMenu->addAction(QStringLiteral("显示主窗口"));
+        trayMenu->addSeparator();
+        QAction* quitAction = trayMenu->addAction(QStringLiteral("退出"));
+        tray_->setContextMenu(trayMenu);
+        connect(showAction, &QAction::triggered, this, [this]() {
+            emit activateWindowRequested();
+            stopTaskbarFlash();
+        });
+        connect(quitAction, &QAction::triggered, this, [this]() { quitApp(); });
         connect(tray_, &QSystemTrayIcon::activated, this, [this](QSystemTrayIcon::ActivationReason r) {
-            if (r == QSystemTrayIcon::Trigger || r == QSystemTrayIcon::DoubleClick ||
-                r == QSystemTrayIcon::Context) {
+            if (r == QSystemTrayIcon::Trigger || r == QSystemTrayIcon::DoubleClick) {
                 emit activateWindowRequested();
                 if (!lastNotifyConvId_.isEmpty() && conversations_->totalUnread() > 0)
                     emit openConversationRequested(lastNotifyConvId_, QString());
@@ -112,6 +126,7 @@ AppController::AppController(ipc::IpcClient* ipc, ThemeBridge* theme, QObject* p
             if (!lastNotifyConvId_.isEmpty())
                 emit openConversationRequested(lastNotifyConvId_, QString());
         });
+        tray_->show();
     }
     lastAvatarRevision_ = avatarRevision();
 }
@@ -146,7 +161,10 @@ void AppController::attachWindow(QObject* window) {
     connect(w, &QWindow::widthChanged, this, [this]() { updateWindowMask(); });
     connect(w, &QWindow::heightChanged, this, [this]() { updateWindowMask(); });
     connect(w, &QWindow::visibilityChanged, this, [this]() { updateWindowMask(); });
-    if (qApp) qApp->installEventFilter(this);
+    if (qApp) {
+        qApp->removeEventFilter(this);
+        qApp->installEventFilter(this);
+    }
     connect(w, &QQuickWindow::activeFocusItemChanged, this, [this, w]() {
         QQuickItem* fi = w->activeFocusItem();
         if (keyFilterItem_ && keyFilterItem_ != fi) keyFilterItem_->removeEventFilter(this);
@@ -175,6 +193,10 @@ bool AppController::eventFilter(QObject* watched, QEvent* event) {
                 !(ke->modifiers() & Qt::ControlModifier) &&
                 !(ke->modifiers() & Qt::AltModifier) &&
                 (isChatInput || focusIsChat())) {
+                QObject* focusObj = isChatInput ? watched : (window_ ? window_->activeFocusItem() : nullptr);
+                if (focusObj && !focusObj->property("preeditText").toString().isEmpty()) {
+                    return QObject::eventFilter(watched, event);
+                }
                 emit sendFromComposerRequested();
                 return true;
             }
@@ -248,7 +270,10 @@ void AppController::minimizeWindow() {
 }
 
 void AppController::quitApp() {
+    if (quitting_) return;
     quitting_ = true;
+    emit quittingChanged();
+    if (tray_) tray_->hide();
     if (ipc_) ipc_->requestShutdown(QStringLiteral("ui_quit"));
     QTimer::singleShot(120, qApp, &QCoreApplication::quit);
 }
@@ -259,6 +284,16 @@ QString AppController::fileUrl(const QString& path) const {
         path.startsWith(QStringLiteral("qrc:")))
         return path;
     return QUrl::fromLocalFile(QFileInfo(path).absoluteFilePath()).toString();
+}
+
+QString AppController::defaultSaveUrl(const QString& fileName) const {
+    QString clean = QFileInfo(fileName.trimmed()).fileName();
+    if (clean.isEmpty()) clean = QStringLiteral("file");
+    QString base = QStandardPaths::writableLocation(QStandardPaths::DownloadLocation);
+    if (base.isEmpty()) base = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation);
+    if (base.isEmpty()) base = QStandardPaths::writableLocation(QStandardPaths::HomeLocation);
+    if (base.isEmpty()) base = QDir::homePath();
+    return QUrl::fromLocalFile(QDir(base).filePath(clean)).toString();
 }
 
 QString AppController::localPath(const QString& urlOrPath) const {
@@ -449,11 +484,16 @@ void AppController::setServerManual(const QString& addr) {
     const QStringList parts = text.split(':');
     bool okPort = false;
     const int port = parts.at(1).toInt(&okPort);
-    if (parts.at(0).trimmed().isEmpty() || !okPort || port <= 0 || port > 65535) {
-        setLoginError(QStringLiteral("服务器地址格式不正确，例如 192.168.1.10:8443"));
+    QHostAddress ipv4;
+    if (!ipv4.setAddress(parts.at(0).trimmed()) || ipv4.protocol() != QAbstractSocket::IPv4Protocol) {
+        setLoginError(QStringLiteral("仅支持有效的 IPv4 地址，例如 192.168.1.10:8443"));
         return;
     }
-    selectedAddr_ = text;
+    if (!okPort || port <= 0 || port > 65535) {
+        setLoginError(QStringLiteral("服务器端口不正确（1-65535），例如 192.168.1.10:8443"));
+        return;
+    }
+    selectedAddr_ = ipv4.toString() + QLatin1Char(':') + QString::number(port);
     selectedFp_.clear();
     selectedName_.clear();
     discoveryStatus_ = QStringLiteral("已选择手动服务器：%1").arg(selectedAddr_);
@@ -633,17 +673,18 @@ void AppController::logout() {
 }
 
 void AppController::handleLoggedOut() {
+    pendingOpenImages_.clear();
     loggedIn_ = false;
     emit loggedInChanged();
     stopTaskbarFlash();
     lastNotifyConvId_.clear();
-    if (tray_) tray_->hide();
     currentConvId_.clear();
     currentConvTitle_.clear();
     currentConvSubtitle_.clear();
     currentIsGroup_ = false;
     messages_->clear();
     emit currentConversationChanged();
+    emit conversationSwitched(QString());
     selectedAddr_ = serverAddr_;
     selectedFp_ = serverFp_;
     discoveryStatus_ = selectedAddr_.isEmpty()
@@ -766,7 +807,7 @@ void AppController::persistSettings() {
     if (!loggedIn_) return;
     AppRequest req;
     req.kind = AppRequest::Kind::SetSettings;
-    req.text1 = ss(theme_->name());
+    req.text1 = ss(theme_->themeSpec());
     req.flag1 = enterSends_;
     req.flag2 = closeToTray_;
     req.flag3 = notifications_;
@@ -781,6 +822,12 @@ void AppController::applyTheme(const QString& name) {
 void AppController::toggleTheme() {
     theme_->toggle();
     persistSettings();
+}
+
+void AppController::applyAccentColor(const QString& id) {
+    theme_->setAccent(id);
+    persistSettings();
+    emit settingsChanged();
 }
 
 void AppController::setEnterSends(bool value) {
@@ -1241,6 +1288,7 @@ void AppController::selectConversation(const QString& convId, const QString& msg
         return;
     }
 
+    const bool switched = (currentConvId_ != convId);
     currentConvId_ = convId;
     currentConvTitle_ = convTitle(conv);
     currentIsGroup_ = conv.conv_type == "group";
@@ -1258,6 +1306,11 @@ void AppController::selectConversation(const QString& convId, const QString& msg
     messages_->clear();
     messages_->setGroup(currentIsGroup_);
     emit currentConversationChanged();
+    if (switched) {
+        emit conversationSwitched(convId);
+        const QString draft = qs(conv.draft);
+        if (!draft.isEmpty()) emit restoreComposerTextRequested(convId, draft);
+    }
 
     AppRequest req;
     req.kind = AppRequest::Kind::ListMessages;
@@ -1478,6 +1531,7 @@ void AppController::removeConversationLocal(const QString& convId) {
         currentIsGroup_ = false;
         messages_->clear();
         emit currentConversationChanged();
+        emit conversationSwitched(QString());
     }
 }
 
@@ -1527,19 +1581,24 @@ void AppController::sendText(const QString& text, const QString& replyUuid) {
 
 void AppController::saveDraft(const QString& text) {
     if (currentConvId_.isEmpty() || !loggedIn_) return;
-    if (text.trimmed().isEmpty()) {
-        for (auto& c : allConversations_) {
-            if (qs(c.conv_id) == currentConvId_) {
-                c.draft.clear();
-                break;
+    const QString convId = currentConvId_;
+    const QString normalized = text.trimmed().isEmpty() ? QString() : text;
+    bool updated = false;
+    for (auto& c : allConversations_) {
+        if (qs(c.conv_id) == convId) {
+            const std::string nextDraft = ss(normalized);
+            if (c.draft != nextDraft) {
+                c.draft = nextDraft;
+                updated = true;
             }
+            break;
         }
-        applySessionFilter();
     }
+    if (updated) applySessionFilter();
     AppRequest req;
     req.kind = AppRequest::Kind::SaveDraft;
-    req.text1 = ss(currentConvId_);
-    req.text2 = ss(text);
+    req.text1 = ss(convId);
+    req.text2 = ss(normalized);
     ipc_->request(req, [](const AppResponse&) {});
 }
 
@@ -1547,6 +1606,20 @@ bool AppController::clipboardHasImage() const {
     if (!QGuiApplication::clipboard()) return false;
     const QMimeData* mime = QGuiApplication::clipboard()->mimeData();
     return mime && mime->hasImage() && !mime->hasUrls();
+}
+
+QVariantList AppController::clipboardFiles() const {
+    QVariantList files;
+    if (!QGuiApplication::clipboard()) return files;
+    const QMimeData* mime = QGuiApplication::clipboard()->mimeData();
+    if (!mime || !mime->hasUrls()) return files;
+    const QList<QUrl> urls = mime->urls();
+    for (const QUrl& url : urls) {
+        if (!url.isLocalFile()) continue;
+        const QString path = url.toLocalFile();
+        if (!path.isEmpty() && QFileInfo::exists(path)) files.append(path);
+    }
+    return files;
 }
 
 bool AppController::sendImageFromClipboard() {
@@ -1722,65 +1795,77 @@ void AppController::deleteMessage(const QString& uuid) {
     });
 }
 
-const Attachment* AppController::findAttachment(const QString& attachmentId) const {
-    if (attachmentId.isEmpty()) return nullptr;
+std::optional<Attachment> AppController::findAttachment(const QString& attachmentId) const {
+    if (attachmentId.isEmpty()) return std::nullopt;
     for (const auto& m : messages_->messages()) {
         if (m.has_attachment && qs(m.attachment.attachment_id) == attachmentId)
-            return &m.attachment;
+            return m.attachment;
     }
     for (const auto& a : allFiles_)
-        if (qs(a.attachment_id) == attachmentId) return &a;
+        if (qs(a.attachment_id) == attachmentId) return a;
     for (const auto& a : chatFilesAll_)
-        if (qs(a.attachment_id) == attachmentId) return &a;
+        if (qs(a.attachment_id) == attachmentId) return a;
     for (const auto& a : matchedSearchFiles_)
-        if (qs(a.attachment_id) == attachmentId) return &a;
-    return nullptr;
+        if (qs(a.attachment_id) == attachmentId) return a;
+    return std::nullopt;
 }
 
 QString AppController::attachmentFileName(const QString& attachmentId) const {
-    const auto* a = findAttachment(attachmentId);
+    const auto a = findAttachment(attachmentId);
     return a ? qs(a->file_name) : QString();
 }
 
 void AppController::openAttachmentById(const QString& attachmentId) {
-    const auto* a = findAttachment(attachmentId);
+    const auto a = findAttachment(attachmentId);
     if (!a) return;
+    openAttachment(*a, false, currentConvId_);
+}
+
+void AppController::tryOpenPendingImage(const QString& attachmentId) {
+    if (attachmentId.isEmpty() || !pendingOpenImages_.contains(attachmentId)) return;
+    const auto a = findAttachment(attachmentId);
+    if (!a) return;
+    const QString state = qs(a->transfer_state).toLower();
+    if (state == QStringLiteral("failed")) {
+        pendingOpenImages_.remove(attachmentId);
+        emit toast(QStringLiteral("图片加载失败：") + qs(a->error), 1);
+        return;
+    }
+    const QString full = qs(a->local_path);
+    const QString thumb = qs(a->thumb_path);
+    const bool available = (!full.isEmpty() && QFileInfo::exists(full)) ||
+                           (!thumb.isEmpty() && QFileInfo::exists(thumb));
+    if (!available) return;
+    pendingOpenImages_.remove(attachmentId);
     openAttachment(*a, false, currentConvId_);
 }
 
 void AppController::openAttachment(const Attachment& att, bool saveAs, const QString& knownConvId) {
     Q_UNUSED(saveAs);
+    const QString attachmentId = qs(att.attachment_id);
     const QString fullPath = qs(att.local_path);
     const QString thumbPath = qs(att.thumb_path);
     const bool fullExists = !fullPath.isEmpty() && QFileInfo::exists(fullPath);
     const bool thumbExists = !thumbPath.isEmpty() && QFileInfo::exists(thumbPath);
     const bool thumbOnly = att.is_image && !fullExists && thumbExists;
-    QString path = fullExists ? fullPath : (thumbExists ? thumbPath : fullPath);
+    const QString path = fullExists ? fullPath : (thumbExists ? thumbPath : fullPath);
     const QString st = qs(att.transfer_state).toLower();
     const bool active = st == QStringLiteral("preparing") || st == QStringLiteral("active") ||
                         st == QStringLiteral("pending");
     const bool paused = st == QStringLiteral("paused");
     const bool failed = st == QStringLiteral("failed");
-    if (!thumbOnly) {
-        if (active) {
-            attachmentAction(qs(att.attachment_id), QStringLiteral("pause"));
-            return;
-        }
-        if (paused || failed) {
-            attachmentAction(qs(att.attachment_id),
-                             failed ? QStringLiteral("retry") : QStringLiteral("resume"));
-            emit toast(QStringLiteral("正在继续传输…"), 0);
-            return;
-        }
-    }
-    if (thumbOnly) {
-        attachmentAction(qs(att.attachment_id), QStringLiteral("resume"));
-    }
+    const bool completed = st.isEmpty() || st == QStringLiteral("completed") ||
+                           st == QStringLiteral("done");
+
     if (!path.isEmpty() && QFileInfo::exists(path)) {
+        if (thumbOnly) {
+            // Show the thumbnail immediately and fetch the full image in the background.
+            attachmentAction(attachmentId, QStringLiteral("resume"));
+        }
         if (att.is_image) {
             QVariantList items;
             int current = -1;
-            const QString targetAid = qs(att.attachment_id);
+            const QString targetAid = attachmentId;
             const QString targetUuid = qs(att.msg_uuid);
             const QString resolvedConv = !knownConvId.isEmpty() ? knownConvId : currentConvId_;
             for (const auto& m : messages_->messages()) {
@@ -1818,7 +1903,52 @@ void AppController::openAttachment(const Attachment& att, bool saveAs, const QSt
         }
         return;
     }
-    attachmentAction(qs(att.attachment_id), QStringLiteral("resume"));
+
+    if (att.is_image) {
+        // The local copy is missing (for example a sent image whose temporary
+        // source was cleaned up). Ask the core to fetch/re-sync it and open the
+        // viewer automatically once the transfer completes.
+        QString action;
+        if (active) {
+            action.clear();
+        } else if (paused) {
+            action = QStringLiteral("resume");
+        } else if (failed) {
+            if (att.is_mine && qs(att.blob_id).isEmpty()) {
+                emit toast(QStringLiteral("原图片文件已不存在，无法预览"), 1);
+                return;
+            }
+            action = (att.is_mine && !qs(att.blob_id).isEmpty()) ? QStringLiteral("resume")
+                                                                 : QStringLiteral("retry");
+        } else if (completed) {
+            if (qs(att.blob_id).isEmpty()) {
+                emit toast(QStringLiteral("图片文件不存在，无法预览"), 1);
+                return;
+            }
+            action = QStringLiteral("resume");
+        } else {
+            action = QStringLiteral("resume");
+        }
+        pendingOpenImages_.insert(attachmentId);
+        if (!action.isEmpty()) attachmentAction(attachmentId, action);
+        emit toast(QStringLiteral("正在加载图片…"), 0);
+        QTimer::singleShot(350, this, [this, attachmentId]() { tryOpenPendingImage(attachmentId); });
+        return;
+    }
+
+    if (!thumbOnly) {
+        if (active) {
+            attachmentAction(attachmentId, QStringLiteral("pause"));
+            return;
+        }
+        if (paused || failed) {
+            attachmentAction(attachmentId,
+                             failed ? QStringLiteral("retry") : QStringLiteral("resume"));
+            emit toast(QStringLiteral("正在继续传输…"), 0);
+            return;
+        }
+    }
+    attachmentAction(attachmentId, QStringLiteral("resume"));
     emit toast(QStringLiteral("正在下载文件…"), 0);
 }
 
@@ -1852,7 +1982,11 @@ bool AppController::copyImageFile(const QString& path) {
 
 void AppController::openWithSystem(const QString& path) {
     const QString p = localPath(path);
-    if (!p.isEmpty() && QFileInfo::exists(p)) QDesktopServices::openUrl(QUrl::fromLocalFile(p));
+    if (p.isEmpty() || !QFileInfo::exists(p)) {
+        emit toast(QStringLiteral("文件不存在或已被移动"), 1);
+        return;
+    }
+    QDesktopServices::openUrl(QUrl::fromLocalFile(p));
 }
 
 void AppController::openInFolder(const QString& path) {
@@ -2003,6 +2137,8 @@ void AppController::handleMessageUpdated(const Message& msg) {
             if (qs(a.attachment_id) == qs(msg.attachment.attachment_id)) a = msg.attachment;
         rebuildFiles();
         rebuildChatFiles();
+        if (msg.has_attachment)
+            tryOpenPendingImage(qs(msg.attachment.attachment_id));
     }
 }
 
@@ -2028,10 +2164,16 @@ void AppController::handleTransferEvent(const ipc::TransferProgressEvent& e) {
     if (state == QStringLiteral("Completed") || state == QStringLiteral("Failed")) {
         loadFiles();
         if (!chatFilesConvId_.isEmpty()) loadChatFiles(chatFilesConvId_, chatFilesCurrentOnly_);
-        if (state == QStringLiteral("Completed"))
+        if (state == QStringLiteral("Completed")) {
             emit toast(QStringLiteral("文件传输完成"), 0);
-        else
+            if (pendingOpenImages_.contains(aid))
+                QTimer::singleShot(180, this, [this, aid]() { tryOpenPendingImage(aid); });
+        } else if (pendingOpenImages_.contains(aid)) {
+            pendingOpenImages_.remove(aid);
+            emit toast(QStringLiteral("图片加载失败：") + qs(e.error), 1);
+        } else {
             emit toast(QStringLiteral("文件传输失败：") + qs(e.error), 1);
+        }
     }
 }
 
@@ -2142,7 +2284,7 @@ void AppController::onDisconnected() {
 void AppController::onThemeChanged() {
     updateAvatarRevision();
     messages_->refreshAll();
-    conversations_->setConversations(conversations_->conversations());
+    conversations_->refreshAll();
     if (!selectedContactId_.isEmpty()) selectContact(selectedContactId_);
     emit profileChanged();
 }
@@ -2773,7 +2915,7 @@ void AppController::saveProfile(const QString& nickname, const QString& avatarSp
             updateAvatarRevision();
             emit profileChanged();
             rebuildContacts();
-            conversations_->setConversations(conversations_->conversations());
+            conversations_->refreshAll();
             messages_->refreshAll();
             emit toast(QStringLiteral("个人资料已更新"), 0);
         });
@@ -2816,56 +2958,150 @@ void AppController::saveProfile(const QString& nickname, const QString& avatarSp
 
 // ---------------- viewer / print / screenshot ----------------
 
-bool AppController::printImage(const QString& path, int copies, bool landscape,
-                               const QString& paperSize, bool autoFill, bool autoRotate) {
-#ifndef LANWECHAT_HAS_PRINTSUPPORT
-    Q_UNUSED(path);
-    Q_UNUSED(copies);
-    Q_UNUSED(landscape);
-    Q_UNUSED(paperSize);
-    Q_UNUSED(autoFill);
-    Q_UNUSED(autoRotate);
-    emit toast(QStringLiteral("当前构建未启用打印支持"), 1);
-    return false;
+#ifdef LANWECHAT_HAS_PRINTSUPPORT
+static void drawPrintPageImage(QPainter& p, const QRectF& pageRect, const QImage& srcImg,
+                               bool autoFill, bool autoRotate) {
+    if (srcImg.isNull() || pageRect.width() <= 0 || pageRect.height() <= 0) return;
+    QImage img = srcImg;
+    const bool pageWide = pageRect.width() > pageRect.height();
+    const bool imgWide = img.width() > img.height();
+    if (autoRotate && (pageWide != imgWide)) {
+        QTransform tr;
+        tr.rotate(90);
+        img = img.transformed(tr, Qt::SmoothTransformation);
+    }
+    const qreal margin = autoFill ? 0.0 : qMin(pageRect.width(), pageRect.height()) * 0.045;
+    const QRectF targetArea = pageRect.adjusted(margin, margin, -margin, -margin);
+    if (targetArea.width() <= 0 || targetArea.height() <= 0) return;
+    p.save();
+    p.setRenderHint(QPainter::SmoothPixmapTransform, true);
+    p.setRenderHint(QPainter::Antialiasing, true);
+    p.setClipRect(targetArea);
+    QSizeF drawSize(img.size());
+    drawSize.scale(targetArea.size(), autoFill ? Qt::KeepAspectRatioByExpanding : Qt::KeepAspectRatio);
+    const QRectF dest(targetArea.center().x() - drawSize.width() / 2.0,
+                      targetArea.center().y() - drawSize.height() / 2.0,
+                      drawSize.width(), drawSize.height());
+    p.drawImage(dest, img);
+    p.restore();
+}
+
+static QPageSize printPageSizeFromKey(const QString& key) {
+    if (key == QStringLiteral("A3")) return QPageSize(QPageSize::A3);
+    if (key == QStringLiteral("A5")) return QPageSize(QPageSize::A5);
+    if (key == QStringLiteral("B5")) return QPageSize(QPageSize::JisB5);
+    if (key == QStringLiteral("Letter")) return QPageSize(QPageSize::Letter);
+    return QPageSize(QPageSize::A4);
+}
+#endif
+
+QVariantList AppController::printers() const {
+    QVariantList out;
+#ifdef LANWECHAT_HAS_PRINTSUPPORT
+    const auto list = QPrinterInfo::availablePrinters();
+    for (const auto& pi : list) {
+        out.append(QVariantMap{{QStringLiteral("id"), pi.printerName()},
+                               {QStringLiteral("name"), pi.printerName()},
+                               {QStringLiteral("isDefault"), pi.isDefault()}});
+    }
 #else
-    QImage img(localPath(path));
+    Q_UNUSED(out);
+#endif
+    return out;
+}
+
+QString AppController::defaultPrinterName() const {
+#ifdef LANWECHAT_HAS_PRINTSUPPORT
+    return QPrinterInfo::defaultPrinterName();
+#else
+    return {};
+#endif
+}
+
+bool AppController::printImage(const QString& path, const QString& printerName, int copies,
+                               const QString& paperSize, bool landscape, bool autoFill,
+                               bool autoRotate) {
+#ifdef LANWECHAT_HAS_PRINTSUPPORT
+    const QImage img(localPath(path));
     if (img.isNull()) {
         emit toast(QStringLiteral("无法读取图片"), 1);
         return false;
     }
-    const QPrinterInfo info = QPrinterInfo::defaultPrinter();
+    QPrinterInfo info;
+    if (!printerName.isEmpty() && printerName != QStringLiteral("__SYSTEM_PRINT__"))
+        info = QPrinterInfo::printerInfo(printerName);
+    if (info.isNull()) info = QPrinterInfo::defaultPrinter();
     if (info.isNull()) {
         emit toast(QStringLiteral("未找到可用打印机"), 1);
         return false;
     }
     QPrinter printer(info, QPrinter::HighResolution);
+    printer.setDocName(QFileInfo(path).completeBaseName().isEmpty()
+                           ? QStringLiteral("邻犀图片")
+                           : QFileInfo(path).completeBaseName());
     printer.setCopyCount(qMax(1, copies));
-    QPageSize::PageSizeId ps = QPageSize::A4;
-    if (paperSize == QStringLiteral("A5")) ps = QPageSize::A5;
-    else if (paperSize == QStringLiteral("B5")) ps = QPageSize::B5;
-    else if (paperSize == QStringLiteral("Letter")) ps = QPageSize::Letter;
-    printer.setPageSize(QPageSize(ps));
-    bool orientLandscape = landscape;
-    if (autoRotate) {
-        const bool imgLandscape = img.width() > img.height();
-        orientLandscape = imgLandscape;
-    }
-    printer.setPageOrientation(orientLandscape ? QPageLayout::Landscape
-                                               : QPageLayout::Portrait);
+    printer.setPageSize(printPageSizeFromKey(paperSize));
+    printer.setPageOrientation(landscape ? QPageLayout::Landscape : QPageLayout::Portrait);
+    printer.setFullPage(autoFill);
     QPainter painter;
     if (!painter.begin(&printer)) {
-        emit toast(QStringLiteral("打印失败：无法初始化打印机"), 1);
+        emit toast(QStringLiteral("无法连接所选打印机"), 1);
         return false;
     }
-    const QRect page = painter.viewport();
-    const QSize target = autoFill ? img.size().scaled(page.size(), Qt::KeepAspectRatioByExpanding)
-                                  : img.size().scaled(page.size(), Qt::KeepAspectRatio);
-    QRect dest(0, 0, target.width(), target.height());
-    dest.moveCenter(page.center());
-    painter.drawImage(dest, img);
+    drawPrintPageImage(painter, QRectF(painter.viewport()), img, autoFill, autoRotate);
     painter.end();
     emit toast(QStringLiteral("已发送到打印机"), 0);
     return true;
+#else
+    Q_UNUSED(path);
+    Q_UNUSED(printerName);
+    Q_UNUSED(copies);
+    Q_UNUSED(paperSize);
+    Q_UNUSED(landscape);
+    Q_UNUSED(autoFill);
+    Q_UNUSED(autoRotate);
+    emit toast(QStringLiteral("当前构建未启用打印支持"), 1);
+    return false;
+#endif
+}
+
+bool AppController::exportImagePdf(const QString& path, const QString& targetUrl,
+                                   const QString& paperSize, bool landscape, bool autoFill,
+                                   bool autoRotate) {
+#ifdef LANWECHAT_HAS_PRINTSUPPORT
+    const QImage img(localPath(path));
+    if (img.isNull()) {
+        emit toast(QStringLiteral("无法读取图片"), 1);
+        return false;
+    }
+    const QString target = localPath(targetUrl);
+    if (target.isEmpty()) {
+        emit toast(QStringLiteral("请选择 PDF 保存位置"), 1);
+        return false;
+    }
+    QPdfWriter writer(target);
+    writer.setTitle(QStringLiteral("邻犀打印"));
+    writer.setPageSize(printPageSizeFromKey(paperSize));
+    writer.setPageOrientation(landscape ? QPageLayout::Landscape : QPageLayout::Portrait);
+    if (autoFill) writer.setPageMargins(QMarginsF(0, 0, 0, 0));
+    QPainter painter(&writer);
+    if (!painter.isActive()) {
+        emit toast(QStringLiteral("无法创建 PDF 文件"), 1);
+        return false;
+    }
+    drawPrintPageImage(painter, QRectF(painter.viewport()), img, autoFill, autoRotate);
+    painter.end();
+    emit toast(QStringLiteral("已导出 PDF 文件"), 0);
+    return true;
+#else
+    Q_UNUSED(path);
+    Q_UNUSED(targetUrl);
+    Q_UNUSED(paperSize);
+    Q_UNUSED(landscape);
+    Q_UNUSED(autoFill);
+    Q_UNUSED(autoRotate);
+    emit toast(QStringLiteral("当前构建未启用 PDF 导出"), 1);
+    return false;
 #endif
 }
 
@@ -2935,6 +3171,26 @@ bool AppController::copyFileTo(const QString& sourcePath, const QString& targetU
     return QFile::copy(src, dst);
 }
 
+QString AppController::prepareScreenshotMosaic(const QString& sourcePath, int logicalW,
+                                               int logicalH, int blockSize) {
+    const QString src = localPath(sourcePath);
+    QImage img(src);
+    if (img.isNull()) return {};
+    const int targetW = logicalW > 0 ? logicalW : img.width();
+    const int targetH = logicalH > 0 ? logicalH : img.height();
+    const int blk = qMax(4, blockSize);
+    const int smallW = qMax(1, targetW / blk);
+    const int smallH = qMax(1, targetH / blk);
+    const QImage tiny =
+        img.scaled(smallW, smallH, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+    const QImage mosaic =
+        tiny.scaled(targetW, targetH, Qt::IgnoreAspectRatio, Qt::FastTransformation);
+    const QString outPath = QDir::tempPath() + QStringLiteral("/lanwechat_shot_mosaic_%1.png")
+                                                   .arg(QDateTime::currentMSecsSinceEpoch());
+    if (!mosaic.save(outPath, "PNG")) return {};
+    return outPath;
+}
+
 QString AppController::renderScreenshot(const QString& sourcePath, int sx, int sy, int sw, int sh,
                                         double logicalW, double logicalH, const QVariantList& marks) {
     QImage img(localPath(sourcePath));
@@ -2946,6 +3202,19 @@ QString AppController::renderScreenshot(const QString& sourcePath, int sx, int s
     sw = qBound(1, int(qRound(sw * scaleX)), img.width() - sx);
     sh = qBound(1, int(qRound(sh * scaleY)), img.height() - sy);
     QImage out = img.copy(sx, sy, sw, sh).convertToFormat(QImage::Format_ARGB32);
+    QImage mosaicCrop;
+    auto ensureMosaicCrop = [&]() {
+        if (!mosaicCrop.isNull()) return;
+        const int baseW = logicalW > 0 ? qRound(logicalW) : img.width();
+        const int baseH = logicalH > 0 ? qRound(logicalH) : img.height();
+        const int smallW = qMax(1, baseW / 12);
+        const int smallH = qMax(1, baseH / 12);
+        const QImage tiny =
+            img.scaled(smallW, smallH, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+        const QImage fullMosaic =
+            tiny.scaled(img.size(), Qt::IgnoreAspectRatio, Qt::FastTransformation);
+        mosaicCrop = fullMosaic.copy(sx, sy, sw, sh).convertToFormat(QImage::Format_ARGB32);
+    };
     QPainter p(&out);
     p.setRenderHint(QPainter::Antialiasing, true);
     auto tx = [&](double x) { return x * scaleX - sx; };
@@ -2958,12 +3227,29 @@ QString AppController::renderScreenshot(const QString& sourcePath, int sx, int s
             p.setPen(pen);
             const QVariantList pts = m.value(QStringLiteral("points")).toList();
             QPainterPath path;
+            bool started = false;
             for (int i = 0; i < pts.size(); ++i) {
-                const QVariantList pt = pts.at(i).toList();
-                if (pt.size() < 2) continue;
-                const QPointF q(tx(pt.at(0).toDouble()), ty(pt.at(1).toDouble()));
-                if (i == 0) path.moveTo(q);
-                else path.lineTo(q);
+                double px = 0.0;
+                double py = 0.0;
+                const QVariant& pv = pts.at(i);
+                if (pv.typeId() == QMetaType::QVariantMap) {
+                    const QVariantMap pm = pv.toMap();
+                    if (!pm.contains(QStringLiteral("x")) || !pm.contains(QStringLiteral("y"))) continue;
+                    px = pm.value(QStringLiteral("x")).toDouble();
+                    py = pm.value(QStringLiteral("y")).toDouble();
+                } else {
+                    const QVariantList pt = pv.toList();
+                    if (pt.size() < 2) continue;
+                    px = pt.at(0).toDouble();
+                    py = pt.at(1).toDouble();
+                }
+                const QPointF q(tx(px), ty(py));
+                if (!started) {
+                    path.moveTo(q);
+                    started = true;
+                } else {
+                    path.lineTo(q);
+                }
             }
             p.setBrush(Qt::NoBrush);
             p.drawPath(path);
@@ -2998,15 +3284,9 @@ QString AppController::renderScreenshot(const QString& sourcePath, int sx, int s
             const double y2 = ty(m.value(QStringLiteral("y2")).toDouble());
             const QRect r = QRectF(QPointF(x1, y1), QPointF(x2, y2)).normalized().toAlignedRect();
             const QRect clipped = r.intersected(out.rect());
-            if (clipped.width() > 4 && clipped.height() > 4) {
-                const int block = 10;
-                const QImage region = out.copy(clipped);
-                const QImage tiny = region.scaled(qMax(1, clipped.width() / block),
-                                                 qMax(1, clipped.height() / block),
-                                                 Qt::IgnoreAspectRatio, Qt::FastTransformation);
-                const QImage pixelated = tiny.scaled(clipped.size(), Qt::IgnoreAspectRatio,
-                                                     Qt::FastTransformation);
-                p.drawImage(clipped.topLeft(), pixelated);
+            if (clipped.width() >= 1 && clipped.height() >= 1) {
+                ensureMosaicCrop();
+                p.drawImage(clipped, mosaicCrop, clipped);
             }
         }
     }

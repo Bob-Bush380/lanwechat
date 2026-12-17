@@ -50,13 +50,14 @@ public:
     QHash<int, QByteArray> roleNames() const override;
 
     void setConversations(const QVector<ipc::Conversation>& rows);
+    void refreshAll();
     void upsert(const ipc::Conversation& conv);
     void remove(const QString& convId);
     int indexOf(const QString& convId) const;
     bool contains(const QString& convId) const;
     const ipc::Conversation* at(int row) const;
     const ipc::Conversation* find(const QString& convId) const;
-    QVector<ipc::Conversation> conversations() const { return rows_; }
+    const QVector<ipc::Conversation>& conversations() const { return rows_; }
     int totalUnread() const;
 
 private:
@@ -79,7 +80,10 @@ public:
         SystemRole,
         SendingRole,
         FailedRole,
+        ReplyToUuidRole,
         ReplyPreviewRole,
+        ReplySenderNameRole,
+        ReplyImageUrlRole,
         HasReplyRole,
         HasAttachmentRole,
         IsImageRole,
@@ -126,7 +130,7 @@ public:
     int indexOfUuid(const QString& uuid) const;
     bool hasMessage(const QString& uuid) const;
     qint64 firstLocalId() const;
-    QVector<ipc::Message> messages() const { return rows_; }
+    const QVector<ipc::Message>& messages() const { return rows_; }
 
 private:
     QVariant roleFor(const ipc::Message& msg, int row, int role) const;
@@ -205,7 +209,7 @@ public:
     void upsert(const ipc::Attachment& a);
     void clear();
     const ipc::Attachment* at(int row) const;
-    QVector<ipc::Attachment> attachments() const { return rows_; }
+    const QVector<ipc::Attachment>& attachments() const { return rows_; }
 
 private:
     QVector<ipc::Attachment> rows_;

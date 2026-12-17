@@ -11,7 +11,7 @@ set(CMAKE_AUTORCC ON)
 find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets Network Qml Quick QuickControls2)
 find_package(Qt6 QUIET COMPONENTS PrintSupport)
 
-file(GLOB QML_SOURCES RELATIVE ${CMAKE_CURRENT_SOURCE_DIR}
+file(GLOB QML_SOURCES CONFIGURE_DEPENDS RELATIVE ${CMAKE_CURRENT_SOURCE_DIR}
     qml/*.qml
     qml/components/*.qml
 )

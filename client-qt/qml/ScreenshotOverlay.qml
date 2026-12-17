@@ -9,6 +9,7 @@ Window {
     color: "black"
     property string shotPath: ""
     property string shotUrl: ""
+    property string mosaicUrl: ""
     property bool hasSelection: false
     property real selX: 0
     property real selY: 0
@@ -19,6 +20,7 @@ Window {
     property var liveMark: null
     property bool drawing: false
     property bool selecting: false
+    readonly property bool activeRegion: (hasSelection || selecting) && selW > 0 && selH > 0
     property real pressX: 0
     property real pressY: 0
     signal captured(string path)
@@ -26,7 +28,11 @@ Window {
     function open(path, gx, gy, gw, gh) {
         shotPath = path
         shotUrl = bridge.fileUrl(path)
+        var mp = bridge.prepareScreenshotMosaic(path, gw, gh, 12)
+        mosaicUrl = mp && mp.length > 0 ? bridge.fileUrl(mp) : ""
         hasSelection = false
+        selecting = false
+        selX = 0; selY = 0; selW = 0; selH = 0
         marks = []
         liveMark = null
         tool = "rect"
@@ -37,7 +43,14 @@ Window {
         show()
         raise()
         requestActivate()
+        shotContent.forceActiveFocus()
+        if (mosaicUrl.length > 0) canvas.loadImage(mosaicUrl)
         canvas.requestPaint()
+    }
+
+    onClosing: function(close) {
+        close.accepted = false
+        shotRoot.closeShot()
     }
 
     function closeShot() {
@@ -61,6 +74,21 @@ Window {
         if (out && out.length > 0) captured(out)
     }
 
+    Item {
+        id: shotContent
+        anchors.fill: parent
+        focus: true
+
+        Keys.onPressed: function(event) {
+            if (event.key === Qt.Key_Escape) {
+                shotRoot.closeShot()
+                event.accepted = true
+            } else if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && shotRoot.hasSelection) {
+                shotRoot.finishCapture()
+                event.accepted = true
+            }
+        }
+
     Image {
         anchors.fill: parent
         source: shotRoot.shotUrl
@@ -68,17 +96,18 @@ Window {
         cache: false
     }
 
-    // dim outside selection
-    Rectangle { anchors.fill: parent; visible: !shotRoot.hasSelection; color: "#66000000" }
-    Rectangle { x: 0; y: 0; width: parent.width; height: shotRoot.hasSelection ? shotRoot.selY : 0; color: "#66000000"; visible: shotRoot.hasSelection }
-    Rectangle { x: 0; y: shotRoot.selY + shotRoot.selH; width: parent.width; height: parent.height - y; color: "#66000000"; visible: shotRoot.hasSelection }
-    Rectangle { x: 0; y: shotRoot.selY; width: shotRoot.selX; height: shotRoot.selH; color: "#66000000"; visible: shotRoot.hasSelection }
-    Rectangle { x: shotRoot.selX + shotRoot.selW; y: shotRoot.selY; width: parent.width - x; height: shotRoot.selH; color: "#66000000"; visible: shotRoot.hasSelection }
+    // dim outside selection (also live during drag!)
+    Rectangle { anchors.fill: parent; visible: !shotRoot.activeRegion; color: "#66000000" }
+    Rectangle { x: 0; y: 0; width: parent.width; height: Math.max(0, shotRoot.selY); color: "#66000000"; visible: shotRoot.activeRegion }
+    Rectangle { x: 0; y: shotRoot.selY + shotRoot.selH; width: parent.width; height: Math.max(0, parent.height - y); color: "#66000000"; visible: shotRoot.activeRegion }
+    Rectangle { x: 0; y: shotRoot.selY; width: Math.max(0, shotRoot.selX); height: Math.max(0, shotRoot.selH); color: "#66000000"; visible: shotRoot.activeRegion }
+    Rectangle { x: shotRoot.selX + shotRoot.selW; y: shotRoot.selY; width: Math.max(0, parent.width - x); height: Math.max(0, shotRoot.selH); color: "#66000000"; visible: shotRoot.activeRegion }
 
     Canvas {
         id: canvas
         anchors.fill: parent
         visible: shotRoot.hasSelection
+        onImageLoaded: requestPaint()
         onPaint: {
             var ctx = getContext("2d")
             ctx.reset()
@@ -124,14 +153,22 @@ Window {
                 } else if (m.tool === "mosaic") {
                     var mx = Math.min(m.x1, m.x2), my = Math.min(m.y1, m.y2)
                     var mw = Math.abs(m.x2 - m.x1), mh = Math.abs(m.y2 - m.y1)
-                    ctx.fillStyle = "rgba(29,29,31,0.72)"
-                    var bs = 10
-                    for (var by = my; by < my + mh; by += bs) {
-                        for (var bx = mx; bx < mx + mw; bx += bs) {
-                            ctx.fillRect(bx, by, Math.min(bs, mx + mw - bx), Math.min(bs, my + mh - by))
+                    if (mw >= 1 && mh >= 1) {
+                        var sx = Math.max(0, Math.min(shotRoot.width - 1, mx))
+                        var sy = Math.max(0, Math.min(shotRoot.height - 1, my))
+                        var sw = Math.min(mw, shotRoot.width - sx)
+                        var sh = Math.min(mh, shotRoot.height - sy)
+                        if (sw >= 1 && sh >= 1 && shotRoot.mosaicUrl.length > 0 && canvas.isImageLoaded(shotRoot.mosaicUrl)) {
+                            ctx.drawImage(shotRoot.mosaicUrl, sx, sy, sw, sh, sx, sy, sw, sh)
+                        }
+                        if (shotRoot.drawing && shotRoot.liveMark === m) {
+                            ctx.save()
+                            ctx.lineWidth = 1
+                            ctx.strokeStyle = "rgba(10,132,255,0.85)"
+                            ctx.strokeRect(sx + 0.5, sy + 0.5, Math.max(0, sw - 1), Math.max(0, sh - 1))
+                            ctx.restore()
                         }
                     }
-                    ctx.fillStyle = "#FF453A"
                 }
             }
             ctx.restore()
@@ -139,12 +176,33 @@ Window {
     }
 
     Rectangle {
-        visible: shotRoot.hasSelection
+        visible: shotRoot.activeRegion
         x: shotRoot.selX; y: shotRoot.selY
         width: shotRoot.selW; height: shotRoot.selH
         color: "transparent"
         border.width: 2
         border.color: "#0A84FF"
+    }
+
+    // Live selection size badge
+    Rectangle {
+        visible: shotRoot.activeRegion
+        x: Math.max(8, Math.min(shotRoot.width - width - 8, shotRoot.selX))
+        y: shotRoot.selY >= 32 ? (shotRoot.selY - 28) : (shotRoot.selY + 8)
+        width: sizeLabel.implicitWidth + 16
+        height: 22
+        radius: 6
+        color: "#CC1D1D1F"
+        z: 6
+        Text {
+            id: sizeLabel
+            anchors.centerIn: parent
+            text: Math.round(shotRoot.selW) + " × " + Math.round(shotRoot.selH)
+            color: "#FFFFFF"
+            font.family: theme.fontFamily
+            font.pixelSize: 11
+            font.weight: Font.DemiBold
+        }
     }
 
     MouseArea {
@@ -214,7 +272,7 @@ Window {
 
     // instructions
     Rectangle {
-        visible: !shotRoot.hasSelection
+        visible: !shotRoot.hasSelection && !shotRoot.selecting
         anchors.horizontalCenter: parent.horizontalCenter
         y: 24
         width: hintText.implicitWidth + 28
@@ -234,7 +292,7 @@ Window {
     // toolbar
     Rectangle {
         id: toolbar
-        visible: shotRoot.hasSelection
+        visible: shotRoot.hasSelection && !shotRoot.selecting
         width: toolRow.width + 16
         height: 44
         radius: 14
@@ -294,13 +352,5 @@ Window {
         }
     }
 
-    Keys.onPressed: function(event) {
-        if (event.key === Qt.Key_Escape) {
-            shotRoot.closeShot()
-            event.accepted = true
-        } else if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && shotRoot.hasSelection) {
-            shotRoot.finishCapture()
-            event.accepted = true
-        }
     }
 }

@@ -21,6 +21,7 @@ using namespace lw;
 int main(int argc, char** argv) {
     // QApplication is used for QSystemTrayIcon only; all visible UI is QML/Qt Quick.
     QApplication app(argc, argv);
+    app.setQuitOnLastWindowClosed(false);
     QApplication::setApplicationName(QStringLiteral("邻犀"));
     QApplication::setApplicationDisplayName(QStringLiteral("邻犀"));
     QApplication::setOrganizationName(QStringLiteral("LanWeChat"));

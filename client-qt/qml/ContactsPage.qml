@@ -19,6 +19,14 @@ Item {
             height: parent.height
             color: theme.panelBg
 
+            Rectangle {
+                anchors.right: parent.right
+                width: 1
+                height: parent.height
+                color: theme.divider
+                z: 2
+            }
+
             Column {
                 x: 16
                 y: 24
@@ -69,7 +77,7 @@ Item {
                             onTextChanged: bridge.setContactSearch(text)
                         }
                         Text {
-                            visible: contactSearch.text.length === 0
+                            visible: contactSearch.text.length === 0 && contactSearch.preeditText.length === 0
                             anchors.left: parent.left
                             anchors.leftMargin: 32
                             anchors.verticalCenter: parent.verticalCenter
@@ -110,6 +118,7 @@ Item {
                 clip: true
                 model: bridge.contactsModel
                 boundsBehavior: Flickable.StopAtBounds
+                WheelFix {}
 
                 delegate: Item {
                     id: contactRow
@@ -144,7 +153,7 @@ Item {
                             anchors.verticalCenter: parent.verticalCenter
                             width: 40; height: 40
                             sourceSize.width: 40; sourceSize.height: 40
-                            source: bridge.avatarUrl(model.avatarKey, false) + "?v=" + bridge.avatarRevision
+                            source: !isHeader ? (bridge.avatarUrl(model.avatarKey, false) + "?v=" + bridge.avatarRevision) : ""
                         }
                         Column {
                             anchors.left: cAvatar.right
@@ -326,12 +335,7 @@ Item {
         width: 210
         padding: 6
         closePolicy: Popup.CloseOnPressOutside | Popup.CloseOnEscape
-        background: Rectangle {
-            color: theme.cardBg
-            border.width: 1
-            border.color: theme.border
-            radius: 12
-        }
+        background: DialogSurface { radius: 12 }
         contentItem: Column {
             spacing: 2
             Rectangle {
@@ -386,12 +390,7 @@ Item {
         width: 176
         padding: 6
         closePolicy: Popup.CloseOnPressOutside | Popup.CloseOnEscape
-        background: Rectangle {
-            color: theme.cardBg
-            border.width: 1
-            border.color: theme.border
-            radius: 12
-        }
+        background: DialogSurface { radius: 12 }
         contentItem: Column {
             spacing: 2
             Repeater {

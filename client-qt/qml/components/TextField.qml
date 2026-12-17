@@ -27,7 +27,7 @@ Rectangle {
         anchors.right: parent.right
         anchors.rightMargin: root.roundPill ? 16 : 12
         anchors.verticalCenter: parent.verticalCenter
-        visible: input.text.length === 0
+        visible: input.text.length === 0 && input.preeditText.length === 0
         text: root.placeholder
         color: theme.muted
         font.pixelSize: root.fontSize

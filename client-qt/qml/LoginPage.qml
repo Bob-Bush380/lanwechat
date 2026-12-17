@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Window
 import "components"
 
 Item {
@@ -28,17 +29,42 @@ Item {
         color: theme.windowBg
     }
 
-    // ---- Left brand panel ----
+    // Drag anywhere on the login window background outside interactive inputs/buttons
+    MouseArea {
+        anchors.fill: parent
+        acceptedButtons: Qt.LeftButton
+        onPressed: { if (Window.window) Window.window.startSystemMove() }
+    }
+
+    // ---- Left brand panel (WeChat-style half-screen accent panel) ----
     Rectangle {
         id: brand
-        width: 400
+        width: root.width / 2
         height: parent.height
-        color: theme.windowBg
+        color: theme.accent
+        clip: true
+
+        Rectangle {
+            width: parent.width * 0.9
+            height: width
+            radius: width / 2
+            x: parent.width - width * 0.58
+            y: -height * 0.34
+            color: "#12FFFFFF"
+        }
+        Rectangle {
+            width: parent.width * 0.64
+            height: width
+            radius: width / 2
+            x: -width * 0.36
+            y: parent.height - height * 0.62
+            color: "#0EFFFFFF"
+        }
 
         Item {
             anchors.fill: parent
-            anchors.leftMargin: 52
-            anchors.rightMargin: 36
+            anchors.leftMargin: 56
+            anchors.rightMargin: 52
 
             Rectangle {
                 x: 0
@@ -46,13 +72,13 @@ Item {
                 width: 54
                 height: 54
                 radius: 15
-                color: theme.accent
-                Icon { anchors.centerIn: parent; name: "chat"; color: "#FFFFFF"; size: 30 }
+                color: "#FFFFFF"
+                Icon { anchors.centerIn: parent; name: "chat"; color: theme.accent; size: 30 }
             }
             Text {
                 x: 0; y: 140
                 text: "LAN WECHAT"
-                color: theme.muted
+                color: "#C7FFFFFF"
                 font.family: theme.fontFamily
                 font.pixelSize: 11
                 font.weight: Font.DemiBold
@@ -61,7 +87,7 @@ Item {
             Text {
                 x: 0; y: 164
                 text: "邻犀"
-                color: theme.text
+                color: "#FFFFFF"
                 font.family: theme.fontFamily
                 font.pixelSize: 44
                 font.weight: Font.DemiBold
@@ -69,18 +95,18 @@ Item {
             }
             Text {
                 x: 0; y: 236
-                width: brand.width - 88
+                width: brand.width - 108
                 text: "局域网里的私密对话。"
-                color: theme.text
+                color: "#F5FFFFFF"
                 font.family: theme.fontFamily
                 font.pixelSize: 23
                 wrapMode: Text.WordWrap
             }
             Text {
                 x: 0; y: 302
-                width: brand.width - 100
+                width: brand.width - 116
                 text: "消息与文件端到端加密，只在本机与可信设备之间流动。同一局域网内自动发现中继服务器，不依赖公网账号。"
-                color: theme.muted
+                color: "#D1FFFFFF"
                 font.family: theme.fontFamily
                 font.pixelSize: 14
                 lineHeight: 1.35
@@ -90,7 +116,7 @@ Item {
             Column {
                 x: 0
                 y: 400
-                width: brand.width - 88
+                width: brand.width - 108
                 spacing: 14
                 Repeater {
                     model: [
@@ -104,7 +130,7 @@ Item {
                         Text {
                             x: 0; y: 2
                             text: modelData[0]
-                            color: theme.text
+                            color: "#FFFFFF"
                             font.family: theme.fontFamily
                             font.pixelSize: 15
                             font.weight: Font.DemiBold
@@ -112,7 +138,7 @@ Item {
                         Text {
                             x: 0; y: 24
                             text: modelData[1]
-                            color: theme.muted
+                            color: "#BFFFFFFF"
                             font.family: theme.fontFamily
                             font.pixelSize: 12
                         }
@@ -120,7 +146,7 @@ Item {
                             x: 0; y: 50
                             width: parent.width - 8
                             height: 1
-                            color: theme.border
+                            color: "#30FFFFFF"
                         }
                     }
                 }
@@ -131,7 +157,7 @@ Item {
                 anchors.bottom: parent.bottom
                 anchors.bottomMargin: 38
                 text: "LAN WECHAT 0.1.0 · 本地优先"
-                color: theme.muted
+                color: "#A6FFFFFF"
                 font.family: theme.fontFamily
                 font.pixelSize: 11
             }
@@ -140,7 +166,7 @@ Item {
 
     // explicit hairline split between brand and form panels
     Rectangle {
-        x: 400
+        x: root.width / 2
         width: 1
         height: parent.height
         color: theme.border
@@ -149,8 +175,8 @@ Item {
     // ---- Right form panel ----
     Rectangle {
         id: formPanel
-        x: 401
-        width: parent.width - 401
+        x: root.width / 2 + 1
+        width: parent.width - root.width / 2 - 1
         height: parent.height
         color: theme.sidebarBg
 
@@ -184,7 +210,7 @@ Item {
                 iconSize: 16
                 size: 36
                 hoverColor: theme.danger
-                onClicked: bridge.quitApp()
+                onClicked: { if (Window.window) Window.window.close() }
             }
         }
 
@@ -268,6 +294,7 @@ Item {
             Item { width: 1; height: 12 }
 
             Text { visible: root.registerMode; text: "确认密码"; color: theme.subText; font.pixelSize: 12; font.weight: Font.DemiBold; font.family: theme.fontFamily }
+            Item { visible: root.registerMode; width: 1; height: 6 }
             TextField {
                 id: confirmField
                 visible: root.registerMode
@@ -358,8 +385,8 @@ Item {
     // ---- Server dialog ----
     Popup {
         id: serverDialog
-        width: Math.min(440, root.width - 48)
-        height: 330
+        width: Math.min(460, root.width - 48)
+        height: Math.max(330, serverCol.implicitHeight + 52)
         x: (root.width - width) / 2
         y: (root.height - height) / 2
         modal: true
@@ -367,16 +394,15 @@ Item {
         padding: 26
 
         Overlay.modal: Rectangle { color: "#66000000" }
-        background: Rectangle {
-            color: theme.cardBg
-            border.color: theme.border
-            border.width: 1
-            radius: 18
-        }
+        background: DialogSurface { radius: 18 }
 
         contentItem: Item {
+            width: serverDialog.availableWidth
+            implicitWidth: serverDialog.availableWidth
+            implicitHeight: serverCol.implicitHeight
             Column {
-                anchors.fill: parent
+                id: serverCol
+                width: parent.width
                 spacing: 10
 
                 Text {
@@ -421,9 +447,13 @@ Item {
                     visible: text.length > 0
                     wrapMode: Text.WordWrap
                 }
-                Row {
-                    spacing: 10
+                Item {
+                    width: parent.width
+                    height: 38
                     AppButton {
+                        anchors.left: parent.left
+                        anchors.verticalCenter: parent.verticalCenter
+                        height: 36; padH: 14; fontSize: 13
                         kind: "ghost"
                         text: "重新搜索"
                         onClicked: {
@@ -431,18 +461,24 @@ Item {
                             bridge.discoverServers()
                         }
                     }
-                    Item { width: 130; height: 1 }
-                    AppButton {
-                        kind: "ghost"
-                        text: "取消"
-                        onClicked: serverDialog.close()
-                    }
-                    AppButton {
-                        kind: "primary"
-                        text: "使用此地址"
-                        onClicked: {
-                            bridge.setServerManual(serverAddrField.text)
-                            if (bridge.loginError.length === 0) serverDialog.close()
+                    Row {
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        spacing: 8
+                        AppButton {
+                            height: 36; padH: 14; fontSize: 13
+                            kind: "ghost"
+                            text: "取消"
+                            onClicked: serverDialog.close()
+                        }
+                        AppButton {
+                            height: 36; padH: 16; fontSize: 13
+                            kind: "primary"
+                            text: "使用此地址"
+                            onClicked: {
+                                bridge.setServerManual(serverAddrField.text)
+                                if (bridge.loginError.length === 0) serverDialog.close()
+                            }
                         }
                     }
                 }

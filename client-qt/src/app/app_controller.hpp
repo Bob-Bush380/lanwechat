@@ -6,11 +6,13 @@
 
 #include <QObject>
 #include <QPointer>
+#include <QSet>
 #include <QSystemTrayIcon>
 #include <QTimer>
 #include <QVariantList>
 #include <QVariantMap>
 #include <QVector>
+#include <optional>
 
 class QQuickWindow;
 
@@ -67,6 +69,7 @@ class AppController : public QObject {
     Q_PROPERTY(bool closeToTray READ closeToTray NOTIFY settingsChanged)
     Q_PROPERTY(bool notifications READ notifications NOTIFY settingsChanged)
     Q_PROPERTY(bool trayAvailable READ trayAvailable NOTIFY trayChanged)
+    Q_PROPERTY(bool quitting READ quitting NOTIFY quittingChanged)
     Q_PROPERTY(bool alwaysOnTop READ alwaysOnTop NOTIFY alwaysOnTopChanged)
     Q_PROPERTY(int totalUnread READ totalUnread NOTIFY unreadChanged)
 
@@ -138,6 +141,7 @@ public:
     bool closeToTray() const { return closeToTray_; }
     bool notifications() const { return notifications_; }
     bool trayAvailable() const;
+    bool quitting() const { return quitting_; }
     bool alwaysOnTop() const { return alwaysOnTop_; }
     int totalUnread() const { return totalUnread_; }
 
@@ -160,6 +164,7 @@ public:
     Q_INVOKABLE void minimizeWindow();
     Q_INVOKABLE void quitApp();
     Q_INVOKABLE QString fileUrl(const QString& path) const;
+    Q_INVOKABLE QString defaultSaveUrl(const QString& fileName) const;
     Q_INVOKABLE QString localPath(const QString& urlOrPath) const;
     Q_INVOKABLE QString avatarUrl(const QString& key, bool group) const;
     Q_INVOKABLE QString iconUrl(const QString& name, const QString& colorHex) const;
@@ -183,6 +188,7 @@ public:
     Q_INVOKABLE void sendText(const QString& text, const QString& replyUuid = {});
     Q_INVOKABLE void saveDraft(const QString& text);
     Q_INVOKABLE bool clipboardHasImage() const;
+    Q_INVOKABLE QVariantList clipboardFiles() const;
     Q_INVOKABLE bool sendImageFromClipboard();
     Q_INVOKABLE void sendFilesFromUrls(const QVariantList& urls);
     Q_INVOKABLE void sendLocalPaths(const QVariantList& paths);
@@ -230,6 +236,7 @@ public:
                                  const QString& groupId);
     Q_INVOKABLE void applyTheme(const QString& name);
     Q_INVOKABLE void toggleTheme();
+    Q_INVOKABLE void applyAccentColor(const QString& id);
     Q_INVOKABLE void setEnterSends(bool value);
     Q_INVOKABLE void setCloseToTray(bool value);
     Q_INVOKABLE void setNotifications(bool value);
@@ -244,14 +251,22 @@ public:
     Q_INVOKABLE void openInFolder(const QString& path);
     Q_INVOKABLE void forwardImage(const QString& path, const QString& targetConvId);
     Q_INVOKABLE void prepareForwardTargets();
-    Q_INVOKABLE bool printImage(const QString& path, int copies, bool landscape,
-                                const QString& paperSize, bool autoFill, bool autoRotate);
+    Q_INVOKABLE QVariantList printers() const;
+    Q_INVOKABLE QString defaultPrinterName() const;
+    Q_INVOKABLE bool printImage(const QString& path, const QString& printerName, int copies,
+                                const QString& paperSize, bool landscape, bool autoFill,
+                                bool autoRotate);
+    Q_INVOKABLE bool exportImagePdf(const QString& path, const QString& targetUrl,
+                                    const QString& paperSize, bool landscape, bool autoFill,
+                                    bool autoRotate);
     Q_INVOKABLE QString startScreenshot();
     Q_INVOKABLE void endScreenshot();
     Q_INVOKABLE void sendToast(const QString& text, int level = 0);
     Q_INVOKABLE int messageRow(const QString& uuid) const;
     Q_INVOKABLE void clearMessageHighlight();
     Q_INVOKABLE bool copyFileTo(const QString& sourcePath, const QString& targetUrl);
+    Q_INVOKABLE QString prepareScreenshotMosaic(const QString& sourcePath, int logicalW,
+                                                int logicalH, int blockSize = 12);
     Q_INVOKABLE QString renderScreenshot(const QString& sourcePath, int sx, int sy, int sw, int sh,
                                          double logicalW, double logicalH,
                                          const QVariantList& marks);
@@ -267,11 +282,13 @@ signals:
     void connectionChanged();
     void windowActiveChanged();
     void currentConversationChanged();
+    void conversationSwitched(const QString& convId);
     void chatFilesChanged();
     void selectedContactChanged();
     void contactGroupsChanged();
     void settingsChanged();
     void trayChanged();
+    void quittingChanged();
     void alwaysOnTopChanged();
     void unreadChanged();
     void searchResultsChanged();
@@ -337,7 +354,8 @@ private:
     void notify(const QString& title, const QString& body);
     void startTaskbarFlash();
     void stopTaskbarFlash();
-    const ipc::Attachment* findAttachment(const QString& attachmentId) const;
+    std::optional<ipc::Attachment> findAttachment(const QString& attachmentId) const;
+    void tryOpenPendingImage(const QString& attachmentId);
     void sendAttachmentPath(const QString& convId, const QString& path);
     void openAttachment(const ipc::Attachment& att, bool saveAs, const QString& knownConvId = {});
     void setGroupInfoFrom(const ipc::Group& g);
@@ -388,6 +406,7 @@ private:
 
     QString sessionSearch_;
     bool screenshotActive_ = false;
+    QSet<QString> pendingOpenImages_;
     ipc::SearchResult searchCoreResult_;
     bool searchCoreOk_ = false;
     bool searchFilesOk_ = false;

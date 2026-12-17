@@ -273,6 +273,8 @@ struct Message {
     std::string text;
     std::string reply_to_uuid;
     std::string reply_preview;
+    std::string reply_sender_name;
+    std::string reply_image_path;
     std::string send_status;
     int64_t created_at_ms = 0;
     bool is_revoked = false;
@@ -795,7 +797,10 @@ inline std::optional<Message> decodeMessage(const uint8_t* d, size_t n) {
             if (!a) return std::nullopt;
             m.attachment = std::move(*a);
             m.has_attachment = true;
-        } else if (!rd.skipField(wt)) return std::nullopt;
+        }
+        else if (f == 17 && wt == 2) { if (!rd.readString(m.reply_sender_name)) return std::nullopt; }
+        else if (f == 18 && wt == 2) { if (!rd.readString(m.reply_image_path)) return std::nullopt; }
+        else if (!rd.skipField(wt)) return std::nullopt;
     }
     return m;
 }

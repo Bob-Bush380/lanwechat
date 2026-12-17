@@ -5,17 +5,21 @@ Rectangle {
     default property alias content: body.data
 
     width: parent ? parent.width : 600
-    height: col.height + 42
+    height: col.implicitHeight + 42
     radius: 18
     color: theme.cardBg
     border.width: 1
     border.color: theme.border
+    clip: true
 
     Column {
         id: col
-        x: 24
-        y: 20
-        width: parent.width - 48
+        anchors.top: parent.top
+        anchors.topMargin: 20
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.leftMargin: 24
+        anchors.rightMargin: 24
         spacing: 12
 
         Text {

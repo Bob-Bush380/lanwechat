@@ -8,17 +8,18 @@ Rectangle {
     property bool ready: true
     property int fontSize: 14
     property int padH: 18
+    property int minWidth: 0
     property bool loading: false
     signal clicked()
 
     implicitHeight: 40
-    implicitWidth: label.implicitWidth + padH * 2
+    implicitWidth: Math.max(minWidth, label.implicitWidth + padH * 2)
     radius: height / 2
     opacity: enabled ? 1.0 : 0.55
 
     color: {
-        if (kind === "primary") return mouse.pressed ? "#0055B3" : (mouse.containsMouse ? theme.accentHover : theme.accent)
-        if (kind === "send") return ready ? (mouse.pressed ? "#0055B3" : (mouse.containsMouse ? theme.accentHover : theme.accent)) : theme.hoverBg
+        if (kind === "primary") return mouse.pressed ? Qt.darker(theme.accent, 1.15) : (mouse.containsMouse ? theme.accentHover : theme.accent)
+        if (kind === "send") return ready ? (mouse.pressed ? Qt.darker(theme.accent, 1.15) : (mouse.containsMouse ? theme.accentHover : theme.accent)) : theme.hoverBg
         if (kind === "danger") return mouse.containsMouse ? (theme.dark ? "#3A1E1E" : "#FDECEC") : "transparent"
         if (kind === "ghost") return mouse.containsMouse ? theme.hoverBg : theme.cardBg
         return "transparent"

@@ -40,7 +40,7 @@ Item {
             spacing: 8
 
             Rectangle {
-                width: Math.min(340, parent.width - 430)
+                width: Math.max(160, Math.min(340, parent.width - 430))
                 height: 34
                 radius: 17
                 color: theme.searchBg
@@ -65,7 +65,7 @@ Item {
                     }
                 }
                 Text {
-                    visible: fileSearch.text.length === 0
+                    visible: fileSearch.text.length === 0 && fileSearch.preeditText.length === 0
                     anchors.left: parent.left; anchors.leftMargin: 32
                     anchors.verticalCenter: parent.verticalCenter
                     text: "搜索文件名"
@@ -125,12 +125,14 @@ Item {
         }
 
         ListView {
+            id: filesList
             width: parent.width
             height: parent.height - 150
             clip: true
             model: bridge.filesModel
             spacing: 8
             boundsBehavior: Flickable.StopAtBounds
+            WheelFix {}
 
             delegate: Rectangle {
                 width: filesList.width
@@ -228,7 +230,7 @@ Item {
                         height: 32; padH: 14; fontSize: 12; kind: "ghost"; text: "另存为"
                         onClicked: {
                             filesPage.saveAid = model.attachmentId
-                            saveDialog.currentFile = bridge.fileUrl(model.fileName)
+                            saveDialog.currentFile = bridge.defaultSaveUrl(model.fileName)
                             saveDialog.open()
                         }
                     }
@@ -241,7 +243,6 @@ Item {
                     onDoubleClicked: bridge.openAttachmentById(model.attachmentId)
                 }
             }
-            id: filesList
         }
 
         Item { width: 1; height: 1 }

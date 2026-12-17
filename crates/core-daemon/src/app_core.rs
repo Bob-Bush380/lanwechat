@@ -1679,26 +1679,59 @@ impl AppCore {
             None
         };
 
-        let reply_preview = match &m.reply_to_msg_uuid {
-            Some(uuid) => self
-                .db
-                .lock()
-                .unwrap()
-                .get_message(uuid)
-                .ok()
-                .flatten()
-                .map(|orig| {
-                    let p: ContentPayload =
-                        serde_json::from_str(&orig.content_json).unwrap_or_default();
-                    let s = p.preview();
-                    if s.chars().count() > 40 {
-                        format!("{}…", s.chars().take(40).collect::<String>())
-                    } else {
-                        s
-                    }
-                })
-                .unwrap_or_default(),
-            None => String::new(),
+        let (reply_preview, reply_sender_name, reply_image_path) = match &m.reply_to_msg_uuid {
+            Some(uuid) => {
+                let orig_opt = { self.db.lock().unwrap().get_message(uuid).ok().flatten() };
+                orig_opt
+                    .map(|orig| {
+                        let p: ContentPayload =
+                            serde_json::from_str(&orig.content_json).unwrap_or_default();
+                        let s = p.preview();
+                        let preview = if s.chars().count() > 40 {
+                            format!("{}…", s.chars().take(40).collect::<String>())
+                        } else {
+                            s
+                        };
+                        let sender = if orig.sender_id == acc_id {
+                            self.account_summary()
+                                .map(|(_, n)| if n.is_empty() { acc_id.clone() } else { n })
+                                .unwrap_or_else(|| acc_id.clone())
+                        } else {
+                            self.display_name(&orig.sender_id)
+                        };
+                        let img_path = if let Some(aid) = &orig.attachment_id {
+                            let att_opt = {
+                                self.db
+                                    .lock()
+                                    .unwrap()
+                                    .get_attachment(aid)
+                                    .ok()
+                                    .flatten()
+                            };
+                            att_opt
+                                .filter(|a| a.is_image)
+                                .and_then(|a| {
+                                    if !a.local_path.is_empty()
+                                        && Path::new(&a.local_path).is_file()
+                                    {
+                                        Some(a.local_path)
+                                    } else if !a.thumb_path.is_empty()
+                                        && Path::new(&a.thumb_path).is_file()
+                                    {
+                                        Some(a.thumb_path)
+                                    } else {
+                                        None
+                                    }
+                                })
+                                .unwrap_or_default()
+                        } else {
+                            String::new()
+                        };
+                        (preview, sender, img_path)
+                    })
+                    .unwrap_or_default()
+            }
+            None => (String::new(), String::new(), String::new()),
         };
 
         Ok(ipc::Message {
@@ -1715,6 +1748,8 @@ impl AppCore {
             text,
             reply_to_uuid: m.reply_to_msg_uuid.clone().unwrap_or_default(),
             reply_preview,
+            reply_sender_name,
+            reply_image_path,
             send_status: m.send_status.clone(),
             created_at_ms: m.created_at_ms,
             is_revoked: m.is_revoked,
@@ -3345,12 +3380,18 @@ impl AppCore {
         let attachment_id = Uuid::new_v4().to_string();
         let mut stored_local_path = path.clone();
         let temp_dir = std::env::temp_dir();
-        if path.starts_with(&temp_dir) {
+        let canon_temp = std::fs::canonicalize(&temp_dir).unwrap_or_else(|_| temp_dir.clone());
+        let canon_path = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
+        let in_temp = path.starts_with(&temp_dir) || canon_path.starts_with(&canon_temp);
+        let should_copy_image = req.kind == "image" && meta.len() <= 50 * 1024 * 1024;
+        if in_temp || should_copy_image {
             let files_dir = self.chat_files_dir();
             if std::fs::create_dir_all(&files_dir).is_ok() {
                 let safe_name = sanitize_file_name(&file_name);
                 let dst = files_dir.join(format!("{}_{}", &attachment_id[..8], safe_name));
-                if std::fs::copy(&path, &dst).is_ok() {
+                if canon_path == std::fs::canonicalize(&dst).unwrap_or_else(|_| dst.clone()) {
+                    stored_local_path = dst;
+                } else if std::fs::copy(&path, &dst).is_ok() {
                     stored_local_path = dst;
                 }
             }
@@ -3358,7 +3399,8 @@ impl AppCore {
         let mut stored_thumb_path = req.thumb_path.clone();
         if !req.thumb_path.is_empty() {
             let tpath = PathBuf::from(&req.thumb_path);
-            if tpath.is_file() && tpath.starts_with(&temp_dir) {
+            let canon_tpath = std::fs::canonicalize(&tpath).unwrap_or_else(|_| tpath.clone());
+            if tpath.is_file() && (tpath.starts_with(&temp_dir) || canon_tpath.starts_with(&canon_temp)) {
                 let thumbs_dir = self.chat_files_dir().join("thumbs");
                 if std::fs::create_dir_all(&thumbs_dir).is_ok() {
                     let dst = thumbs_dir.join(format!("{attachment_id}.png"));
@@ -4117,7 +4159,11 @@ impl AppCore {
                     .lock()
                     .unwrap()
                     .update_attachment_state(attachment_id, "Active", "")?;
-                if record.is_mine {
+                if !record.blob_id.is_empty()
+                    && (!record.is_mine || !Path::new(&record.local_path).is_file())
+                {
+                    self.spawn_download(attachment_id);
+                } else if record.is_mine {
                     self.spawn_upload(attachment_id);
                 } else {
                     self.spawn_download(attachment_id);

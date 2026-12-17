@@ -43,7 +43,6 @@ Item {
         promptError.text = ""
         promptCallback = cb
         promptDlg.open()
-        promptInput.input.forceActiveFocus()
     }
 
     Rectangle { anchors.fill: parent; color: theme.windowBg }
@@ -55,6 +54,7 @@ Item {
         contentWidth: width
         contentHeight: contentCol.height + 70
         boundsBehavior: Flickable.StopAtBounds
+        WheelFix { stepPx: 110 }
         ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 
         Column {
@@ -138,6 +138,7 @@ Item {
 
                         Row {
                             width: parent.width
+                            height: 40
                             spacing: 8
                             Text {
                                 width: 44
@@ -148,8 +149,9 @@ Item {
                                 font.pixelSize: 13
                             }
                             Dropdown {
-                                width: parent.width - 44 - 110
-                                height: 44
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: Math.max(120, parent.width - 44 - newGroupBtn.width - 16)
+                                height: 38
                                 options: bridge.profileGroups
                                 currentId: settingsPage.draftGroupId
                                 onSelected: function(id) {
@@ -158,8 +160,9 @@ Item {
                                 }
                             }
                             AppButton {
-                                height: 44
-                                padH: 16
+                                id: newGroupBtn
+                                anchors.verticalCenter: parent.verticalCenter
+                                height: 36; padH: 16; minWidth: 108; fontSize: 13
                                 kind: "ghost"
                                 text: "新建分组"
                                 onClicked: settingsPage.openPrompt("新建分组", "分组名称", "", false, function(t) {
@@ -172,27 +175,32 @@ Item {
                     }
                 }
 
-                Row {
+                Item {
                     width: parent.width
-                    spacing: 8
+                    height: 36
                     Text {
+                        anchors.left: parent.left
                         anchors.verticalCenter: parent.verticalCenter
                         text: "选择头像"
                         color: theme.subText
                         font.family: theme.fontFamily
                         font.pixelSize: 14
                     }
-                    Item { width: parent.width - 240; height: 1 }
-                    AppButton {
-                        height: 34; padH: 14; fontSize: 13; kind: "ghost"; text: "上传图片…"
-                        onClicked: avatarDialog.open()
-                    }
-                    AppButton {
-                        height: 34; padH: 14; fontSize: 13; kind: "ghost"; text: "恢复默认"
-                        onClicked: {
-                            settingsPage.draftAvatar = ""
-                            settingsPage.dirty = true
-                            settingsPage.updatePreview()
+                    Row {
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        spacing: 8
+                        AppButton {
+                            height: 36; padH: 16; minWidth: 108; fontSize: 13; kind: "ghost"; text: "上传图片…"
+                            onClicked: avatarDialog.open()
+                        }
+                        AppButton {
+                            height: 36; padH: 16; minWidth: 108; fontSize: 13; kind: "ghost"; text: "恢复默认"
+                            onClicked: {
+                                settingsPage.draftAvatar = ""
+                                settingsPage.dirty = true
+                                settingsPage.updatePreview()
+                            }
                         }
                     }
                 }
@@ -228,11 +236,13 @@ Item {
                     }
                 }
 
-                Row {
+                Item {
                     width: parent.width
-                    Item { width: parent.width - 140; height: 1 }
+                    height: 38
                     AppButton {
-                        height: 40; padH: 20; kind: "primary"; text: "保存个人资料"
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        height: 36; padH: 18; minWidth: 120; fontSize: 13; kind: "primary"; text: "保存个人资料"
                         onClicked: {
                             if (settingsPage.draftNick.trim().length === 0) {
                                 bridge.sendToast("昵称不能为空", 1)
@@ -249,30 +259,33 @@ Item {
             SettingsCard {
                 title: "外观"
 
-                Row {
+                Item {
                     width: parent.width
+                    height: 38
                     Text {
+                        anchors.left: parent.left
                         anchors.verticalCenter: parent.verticalCenter
                         text: "外观模式"
                         color: theme.text
                         font.family: theme.fontFamily
                         font.pixelSize: 14
                     }
-                    Item { width: parent.width - 190; height: 1 }
 
                     Rectangle {
-                        width: 180; height: 38; radius: 19
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 176; height: 36; radius: 18
                         color: theme.panelBg
                         border.width: 1
                         border.color: theme.border
 
                         Row {
-                            x: 3; y: 3
-                            spacing: 3
+                            anchors.centerIn: parent
+                            spacing: 4
                             Repeater {
                                 model: [{ id: "light", label: "浅色" }, { id: "dark", label: "深色" }]
                                 delegate: Rectangle {
-                                    width: 85; height: 30; radius: 15
+                                    width: 82; height: 28; radius: 14
                                     readonly property bool active: (modelData.id === "dark") === theme.dark
                                     color: active ? theme.cardBg : "transparent"
                                     border.width: active ? 1 : 0
@@ -290,6 +303,73 @@ Item {
                                         cursorShape: Qt.PointingHandCursor
                                         onClicked: bridge.applyTheme(modelData.id)
                                     }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Item {
+                    width: parent.width
+                    height: 62
+                    Text {
+                        anchors.left: parent.left
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: "主题色"
+                        color: theme.text
+                        font.family: theme.fontFamily
+                        font.pixelSize: 14
+                    }
+                    Row {
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        spacing: 10
+                        Repeater {
+                            model: [
+                                { id: "green", name: "微信绿", color: "#07C160" },
+                                { id: "blue", name: "经典蓝", color: "#0066CC" },
+                                { id: "purple", name: "暮光紫", color: "#7C5CFF" },
+                                { id: "orange", name: "活力橙", color: "#F5732C" },
+                                { id: "rose", name: "玫瑰红", color: "#E94F86" }
+                            ]
+                            delegate: Item {
+                                id: accentOption
+                                width: 50
+                                height: 56
+                                readonly property bool selected: theme.accentId === modelData.id
+                                Rectangle {
+                                    anchors.horizontalCenter: parent.horizontalCenter
+                                    y: 2
+                                    width: 32; height: 32; radius: 16
+                                    color: "transparent"
+                                    border.width: accentOption.selected ? 2 : 0
+                                    border.color: modelData.color
+                                    Rectangle {
+                                        anchors.centerIn: parent
+                                        width: 24; height: 24; radius: 12
+                                        color: modelData.color
+                                        Icon {
+                                            visible: accentOption.selected
+                                            anchors.centerIn: parent
+                                            name: "check"
+                                            color: "#FFFFFF"
+                                            size: 13
+                                        }
+                                    }
+                                }
+                                Text {
+                                    anchors.horizontalCenter: parent.horizontalCenter
+                                    y: 38
+                                    text: modelData.name
+                                    color: accentOption.selected ? theme.accent : theme.muted
+                                    font.family: theme.fontFamily
+                                    font.pixelSize: 11
+                                    font.weight: accentOption.selected ? Font.DemiBold : Font.Normal
+                                }
+                                MouseArea {
+                                    anchors.fill: parent
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: bridge.applyAccentColor(modelData.id)
                                 }
                             }
                         }
@@ -331,7 +411,7 @@ Item {
                     wrapMode: Text.WrapAnywhere
                 }
                 AppButton {
-                    height: 36; padH: 16; fontSize: 13; kind: "ghost"; text: "切换服务器"
+                    height: 36; padH: 16; minWidth: 108; fontSize: 13; kind: "ghost"; text: "切换服务器"
                     onClicked: bridge.sendToast("请退出登录后，在登录页选择新服务器", 0)
                 }
             }
@@ -350,9 +430,9 @@ Item {
                 }
                 Row {
                     spacing: 8
-                    AppButton { height: 34; padH: 14; fontSize: 13; kind: "ghost"; text: "打开数据目录"; onClicked: bridge.openDataDir() }
-                    AppButton { height: 34; padH: 14; fontSize: 13; kind: "ghost"; text: "导出聊天备份"; onClicked: exportDialog.open() }
-                    AppButton { height: 34; padH: 14; fontSize: 13; kind: "ghost"; text: "导入备份"; onClicked: importDialog.open() }
+                    AppButton { height: 36; padH: 16; minWidth: 112; fontSize: 13; kind: "ghost"; text: "打开数据目录"; onClicked: bridge.openDataDir() }
+                    AppButton { height: 36; padH: 16; minWidth: 112; fontSize: 13; kind: "ghost"; text: "导出聊天备份"; onClicked: exportDialog.open() }
+                    AppButton { height: 36; padH: 16; minWidth: 112; fontSize: 13; kind: "ghost"; text: "导入备份"; onClicked: importDialog.open() }
                 }
                 Text {
                     width: parent.width
@@ -368,7 +448,7 @@ Item {
             SettingsCard {
                 title: "账号"
                 AppButton {
-                    height: 36; padH: 18; kind: "danger"; text: "退出登录"
+                    height: 36; padH: 16; minWidth: 108; fontSize: 13; kind: "danger"; text: "退出登录"
                     onClicked: bridge.logout()
                 }
             }
@@ -407,8 +487,9 @@ Item {
         y: (settingsPage.height - height) / 2
         padding: 24
         closePolicy: Popup.CloseOnEscape
+        onOpened: promptInput.input.forceActiveFocus()
         Overlay.modal: Rectangle { color: "#66000000" }
-        background: Rectangle { color: theme.cardBg; border.color: theme.border; border.width: 1; radius: 18 }
+        background: DialogSurface { radius: 18 }
 
         contentItem: Column {
             spacing: 10

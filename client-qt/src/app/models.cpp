@@ -147,6 +147,11 @@ void ConversationModel::setConversations(const QVector<Conversation>& rows) {
     endResetModel();
 }
 
+void ConversationModel::refreshAll() {
+    beginResetModel();
+    endResetModel();
+}
+
 void ConversationModel::upsert(const Conversation& conv) {
     const QString id = QString::fromStdString(conv.conv_id);
     for (int i = 0; i < rows_.size(); ++i) {
@@ -219,7 +224,10 @@ QHash<int, QByteArray> MessageModel::roleNames() const {
             {TextRole, "text"},             {TimeTextRole, "timeText"},
             {ShowTimeRole, "showTime"},     {IsMineRole, "isMine"},
             {SystemRole, "isSystem"},       {SendingRole, "sending"},
-            {FailedRole, "failed"},         {ReplyPreviewRole, "replyPreview"},
+            {FailedRole, "failed"},         {ReplyToUuidRole, "replyToUuid"},
+            {ReplyPreviewRole, "replyPreview"},
+            {ReplySenderNameRole, "replySenderName"},
+            {ReplyImageUrlRole, "replyImageUrl"},
             {HasReplyRole, "hasReply"},     {HasAttachmentRole, "hasAttachment"},
             {IsImageRole, "isImage"},       {ImageUrlRole, "imageUrl"},
             {ImageWRole, "imageW"},         {ImageHRole, "imageH"},
@@ -260,7 +268,33 @@ QVariant MessageModel::roleFor(const Message& msg, int row, int role) const {
         case SystemRole: return system;
         case SendingRole: return msg.send_status == "sending";
         case FailedRole: return msg.send_status == "failed";
+        case ReplyToUuidRole: return QString::fromStdString(msg.reply_to_uuid);
         case ReplyPreviewRole: return QString::fromStdString(msg.reply_preview);
+        case ReplySenderNameRole: {
+            if (!msg.reply_sender_name.empty())
+                return QString::fromStdString(msg.reply_sender_name);
+            if (!msg.reply_to_uuid.empty()) {
+                const int idx = indexOfUuid(QString::fromStdString(msg.reply_to_uuid));
+                if (idx >= 0) return QString::fromStdString(rows_[idx].sender_name);
+            }
+            return QString();
+        }
+        case ReplyImageUrlRole: {
+            if (!msg.reply_image_path.empty()) {
+                const QString u = fileUrl(msg.reply_image_path);
+                if (!u.isEmpty()) return u;
+            }
+            if (!msg.reply_to_uuid.empty()) {
+                const int idx = indexOfUuid(QString::fromStdString(msg.reply_to_uuid));
+                if (idx >= 0 && rows_[idx].has_attachment && rows_[idx].attachment.is_image) {
+                    QString p = QString::fromStdString(rows_[idx].attachment.local_path);
+                    if (p.isEmpty() || !QFileInfo::exists(p))
+                        p = QString::fromStdString(rows_[idx].attachment.thumb_path);
+                    return fileUrl(p.toStdString());
+                }
+            }
+            return QString();
+        }
         case HasReplyRole: return !msg.reply_to_uuid.empty();
         case HasAttachmentRole: return msg.has_attachment;
         case HighlightedRole: return !highlightUuid_.isEmpty() && uuid == highlightUuid_;
@@ -377,6 +411,14 @@ bool MessageModel::updateMessage(const Message& msg) {
         if (QString::fromStdString(rows_[i].msg_uuid) == uuid) {
             rows_[i] = msg;
             emit dataChanged(index(i), index(i));
+            if (!msg.msg_uuid.empty()) {
+                for (int j = 0; j < rows_.size(); ++j) {
+                    if (rows_[j].reply_to_uuid == msg.msg_uuid) {
+                        emit dataChanged(index(j), index(j),
+                                         {ReplyPreviewRole, ReplySenderNameRole, ReplyImageUrlRole});
+                    }
+                }
+            }
             return true;
         }
     }
@@ -475,8 +517,9 @@ QVariant ContactModel::data(const QModelIndex& index, int role) const {
     const auto& r = rows_[index.row()];
     if (r.header) {
         if (role == HeaderRole) return true;
+        if (role == IsSelfRole) return false;
         if (role == TitleRole) return r.headerTitle;
-        if (role == UserIdRole) return QString();
+        if (role == UserIdRole || role == AvatarKeyRole) return QString();
         return {};
     }
     const QString uid = QString::fromStdString(r.contact.user_id);

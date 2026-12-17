@@ -17,6 +17,6 @@ Item {
         fillMode: Image.PreserveAspectFit
         smooth: true
         asynchronous: false
-        source: bridge.iconUrl(root.name, root.color)
+        source: root.name.length > 0 ? bridge.iconUrl(root.name, root.color) : ""
     }
 }

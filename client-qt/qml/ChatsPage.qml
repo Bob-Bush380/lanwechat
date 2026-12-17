@@ -24,6 +24,14 @@ Item {
             border.width: 0
 
             Rectangle {
+                anchors.right: parent.right
+                width: 1
+                height: parent.height
+                color: theme.divider
+                z: 2
+            }
+
+            Rectangle {
                 id: sessionHeader
                 width: parent.width
                 height: 106
@@ -79,7 +87,7 @@ Item {
                                 onTextChanged: bridge.setSessionSearch(text)
                             }
                             Text {
-                                visible: sessionSearch.text.length === 0
+                                visible: sessionSearch.text.length === 0 && sessionSearch.preeditText.length === 0
                                 anchors.left: parent.left
                                 anchors.leftMargin: 32
                                 anchors.verticalCenter: parent.verticalCenter
@@ -106,12 +114,7 @@ Item {
                                 width: 180
                                 padding: 6
                                 closePolicy: Popup.CloseOnPressOutside | Popup.CloseOnEscape
-                                background: Rectangle {
-                                    color: theme.cardBg
-                                    border.width: 1
-                                    border.color: theme.border
-                                    radius: 12
-                                }
+                                background: DialogSurface { radius: 12 }
                                 contentItem: Column {
                                     spacing: 2
                                     Repeater {
@@ -174,6 +177,7 @@ Item {
                 model: bridge.conversationsModel
                 spacing: 2
                 boundsBehavior: Flickable.StopAtBounds
+                WheelFix {}
 
                 delegate: Item {
                     id: sessRow
@@ -248,6 +252,7 @@ Item {
                                 width: parent.width
                                 spacing: 4
                                 Text {
+                                    id: draftTag
                                     visible: model.draft.length > 0
                                     text: "[草稿]"
                                     color: theme.danger
@@ -255,7 +260,7 @@ Item {
                                     font.pixelSize: 12
                                 }
                                 Text {
-                                    width: Math.min(implicitWidth, parent.width - (model.draft.length > 0 ? 38 : 0) - (model.muted ? 16 : 0))
+                                    width: Math.max(0, Math.min(implicitWidth, parent.width - (draftTag.visible ? draftTag.implicitWidth + 4 : 0) - (muteIcon.visible ? muteIcon.width + 4 : 0)))
                                     text: model.draft.length > 0 ? model.draft : model.preview
                                     color: model.draft.length > 0 ? theme.danger : theme.subText
                                     font.family: theme.fontFamily
@@ -263,6 +268,7 @@ Item {
                                     elide: Text.ElideRight
                                 }
                                 Icon {
+                                    id: muteIcon
                                     visible: model.muted
                                     name: "bell-off"
                                     color: theme.muted
@@ -332,12 +338,7 @@ Item {
         width: 176
         padding: 6
         closePolicy: Popup.CloseOnPressOutside | Popup.CloseOnEscape
-        background: Rectangle {
-            color: theme.cardBg
-            border.width: 1
-            border.color: theme.border
-            radius: 12
-        }
+        background: DialogSurface { radius: 12 }
         contentItem: Column {
             spacing: 2
             Repeater {

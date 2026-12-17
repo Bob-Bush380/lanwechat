@@ -7,6 +7,12 @@ Item {
     property string currentId: ""
     property string placeholder: ""
     property bool open: false
+    property color fillColor: theme.cardBg
+    property color edgeColor: theme.controlBorder
+    property color textColor: theme.text
+    property color mutedColor: theme.muted
+    property real boxRadius: height / 2
+    property int fontSize: 14
     implicitHeight: 40
     signal selected(string id)
 
@@ -20,10 +26,10 @@ Item {
     Rectangle {
         id: box
         anchors.fill: parent
-        radius: height / 2
-        color: theme.cardBg
+        radius: root.boxRadius
+        color: root.fillColor
         border.width: 1
-        border.color: root.open ? theme.accent : theme.controlBorder
+        border.color: root.open ? theme.accent : root.edgeColor
 
         Text {
             anchors.left: parent.left
@@ -32,8 +38,8 @@ Item {
             anchors.rightMargin: 8
             anchors.verticalCenter: parent.verticalCenter
             text: root.currentName()
-            color: root.currentName() === root.placeholder ? theme.muted : theme.text
-            font.pixelSize: 14
+            color: root.currentName() === root.placeholder ? root.mutedColor : root.textColor
+            font.pixelSize: root.fontSize
             font.family: theme.fontFamily
             elide: Text.ElideRight
         }
@@ -43,7 +49,7 @@ Item {
             anchors.rightMargin: 12
             anchors.verticalCenter: parent.verticalCenter
             name: "arrow-down"
-            color: theme.muted
+            color: root.mutedColor
             size: 14
         }
     }
@@ -64,18 +70,15 @@ Item {
         width: box.width
         padding: 6
         closePolicy: Popup.CloseOnPressOutside | Popup.CloseOnEscape
-        background: Rectangle {
-            color: theme.cardBg
-            border.width: 1
-            border.color: theme.border
-            radius: 12
-        }
+        background: DialogSurface { radius: 12 }
         onClosed: root.open = false
 
         contentItem: ListView {
             clip: true
             implicitHeight: Math.min(300, contentHeight)
             model: root.options
+            boundsBehavior: Flickable.StopAtBounds
+            WheelFix {}
             delegate: Rectangle {
                 width: pop.width - 12
                 height: 36

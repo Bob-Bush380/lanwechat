@@ -7,6 +7,11 @@ Item {
     id: chatPanel
     clip: true
 
+    Rectangle {
+        anchors.fill: parent
+        color: theme.chatBg
+    }
+
     property var host: null
     property var replyTarget: null
     property var staged: []
@@ -24,12 +29,43 @@ Item {
     ]
     property int emojiCategory: 0
 
-    function setReply(uuid, name, preview) {
-        replyTarget = { uuid: uuid, name: name, preview: preview }
+    function setReply(uuid, name, preview, imageUrl) {
+        if (!uuid) return
+        if (replyTarget && replyTarget.uuid === uuid) {
+            inputArea.forceActiveFocus()
+            return
+        }
+        replyTarget = { uuid: uuid, name: name, preview: preview, imageUrl: imageUrl || "" }
         inputArea.forceActiveFocus()
     }
 
     function clearReply() { replyTarget = null }
+
+    function openStagedAt(index) {
+        var item = staged[index]
+        if (!item || !item.path) return
+        if (item.isImage) {
+            var items = []
+            var current = 0
+            for (var i = 0; i < staged.length; ++i) {
+                var s = staged[i]
+                if (!s.isImage) continue
+                if (i === index) current = items.length
+                items.push({
+                    path: s.path,
+                    url: bridge.fileUrl(s.path),
+                    title: s.name,
+                    convId: "",
+                    msgUuid: "",
+                    attachmentId: ""
+                })
+            }
+            if (host && host.openViewer) host.openViewer(items, current, item.name)
+            else bridge.openWithSystem(item.path)
+        } else {
+            bridge.openWithSystem(item.path)
+        }
+    }
 
     function addStagedPaths(paths) {
         var list = staged.slice()
@@ -97,9 +133,12 @@ Item {
     function openMessageMenu(msg, gx, gy) {
         menuMessage = msg
         var items = []
+        if (msg.hasAttachment && msg.isImage)
+            items.push({ label: "复制图片", action: "copyImage", danger: false })
         if (msg.text && msg.text.length > 0)
-            items.push({ label: "复制", action: "copy", danger: false })
-        items.push({ label: "回复", action: "reply", danger: false })
+            items.push({ label: msg.hasAttachment && msg.isImage ? "复制文字" : "复制", action: "copy", danger: false })
+        if (!msg.hasReply)
+            items.push({ label: "引用", action: "reply", danger: false })
         if (msg.hasAttachment) {
             items.push({ label: msg.isImage ? "查看图片" : "打开文件", action: "open", danger: false })
             items.push({ label: "另存为…", action: "save", danger: false })
@@ -126,11 +165,21 @@ Item {
         msgMenu.close()
         if (!m) return
         if (action === "copy") bridge.copyText(m.text)
-        else if (action === "reply") setReply(m.msgUuid, m.senderName || "对方", m.text && m.text.length ? m.text : (m.hasAttachment ? (m.isImage ? "[图片]" : "[文件]") : "[消息]"))
+        else if (action === "copyImage") {
+            var src = (m.imageUrl && m.imageUrl.length > 0) ? bridge.localPath(m.imageUrl) : (m.localPath || "")
+            if (src.length > 0 && bridge.copyImageFile(src))
+                bridge.sendToast("已复制图片到剪贴板", 0)
+            else
+                bridge.sendToast("无法复制图片", 1)
+        }
+        else if (action === "reply") {
+            if (m.hasReply) return
+            setReply(m.msgUuid, m.senderName || "对方", m.text && m.text.length ? m.text : (m.hasAttachment ? (m.isImage ? "[图片]" : "[文件]") : "[消息]"), m.isImage ? (m.imageUrl || "") : "")
+        }
         else if (action === "open") bridge.openAttachmentById(m.attachmentId)
         else if (action === "save") {
             saveAid = m.attachmentId
-            saveDialog.currentFile = bridge.fileUrl(bridge.attachmentFileName(m.attachmentId))
+            saveDialog.currentFile = bridge.defaultSaveUrl(bridge.attachmentFileName(m.attachmentId))
             saveDialog.open()
         } else if (action === "reveal") bridge.openInFolder(m.localPath)
         else if (action === "pause" || action === "resume" || action === "retry" || action === "cancelFile") {
@@ -148,18 +197,20 @@ Item {
     }
 
     property string saveAid: ""
+    property bool suppressDraft: false
 
     Connections {
         target: bridge
-        function onCurrentConversationChanged() {
+        function onConversationSwitched(convId) {
+            draftTimer.stop()
             replyTarget = null
             staged = []
             emojiPop.close()
             msgMenu.close()
-            if (bridge.hasConversation) {
-                inputArea.text = ""
-                inputArea.forceActiveFocus()
-            }
+            suppressDraft = true
+            inputArea.text = ""
+            suppressDraft = false
+            if (bridge.hasConversation) inputArea.forceActiveFocus()
         }
         function onScrollToBottomRequested() {
             Qt.callLater(function() { messageList.positionViewAtEnd() })
@@ -168,8 +219,13 @@ Item {
             Qt.callLater(function() { chatPanel.scrollToUuid(uuid) })
         }
         function onRestoreComposerTextRequested(convId, text) {
-            if (convId === bridge.currentConvId && inputArea.text.length === 0)
+            if (convId === bridge.currentConvId && inputArea.text.length === 0) {
+                draftTimer.stop()
+                suppressDraft = true
                 inputArea.text = text
+                inputArea.cursorPosition = inputArea.length
+                suppressDraft = false
+            }
         }
         function onFocusComposerRequested() {
             if (bridge.hasConversation) inputArea.forceActiveFocus()
@@ -299,7 +355,29 @@ Item {
                 model: bridge.messagesModel
                 spacing: 0
                 boundsBehavior: Flickable.StopAtBounds
+                WheelFix { targetFlick: messageList; stepPx: 110 }
                 cacheBuffer: 600
+                property real prevContentH: 0
+                property real prevContentY: 0
+                property bool prependingOlder: false
+                Connections {
+                    target: bridge.messagesModel
+                    function onRowsAboutToBeInserted(parent, first, last) {
+                        if (first === 0 && messageList.count > 0 && !chatPanel.atBottom) {
+                            messageList.prevContentH = messageList.contentHeight
+                            messageList.prevContentY = messageList.contentY
+                            messageList.prependingOlder = true
+                        }
+                    }
+                    function onRowsInserted(parent, first, last) {
+                        if (messageList.prependingOlder) {
+                            Qt.callLater(function() {
+                                messageList.contentY = Math.max(0, messageList.prevContentY + (messageList.contentHeight - messageList.prevContentH))
+                                messageList.prependingOlder = false
+                            })
+                        }
+                    }
+                }
                 onAtYBeginningChanged: {
                     if (atYBeginning && bridge.hasConversation) bridge.loadMoreMessages()
                 }
@@ -307,7 +385,7 @@ Item {
                     chatPanel.atBottom = (contentY + height >= contentHeight - 40)
                 }
                 onContentHeightChanged: {
-                    if (chatPanel.atBottom) Qt.callLater(function() { messageList.positionViewAtEnd() })
+                    if (chatPanel.atBottom && !prependingOlder) Qt.callLater(function() { messageList.positionViewAtEnd() })
                 }
 
                 delegate: Item {
@@ -321,13 +399,14 @@ Item {
                     readonly property bool standaloneImage: model.hasAttachment && model.isImage && !model.hasReply && (!model.text || model.text.length === 0)
                     readonly property bool standaloneFile: model.hasAttachment && !model.isImage && !model.hasReply && (!model.text || model.text.length === 0)
                     readonly property real measuredTextW: Math.min(Math.max(24, textMetrics.advanceWidth + 2), Math.max(24, maxBubble - 24))
-                    readonly property real replyW: model.hasReply ? Math.min(maxBubble - 24, 170) : 0
+                    readonly property real quoteW: model.hasReply ? Math.min(maxBubble, model.replyImageUrl.length > 0 ? 200 : 260) : 0
                     readonly property real embedImgW: (model.hasAttachment && model.isImage && !standaloneImage) ? Math.min(220, maxBubble - 20) : 0
                     readonly property real embedFileW: (model.hasAttachment && !model.isImage && !standaloneFile) ? Math.min(250, maxBubble - 20) : 0
-                    readonly property real contentW: Math.max(measuredTextW, Math.max(replyW, Math.max(embedImgW, embedFileW)))
+                    readonly property real contentW: Math.max(measuredTextW, Math.max(embedImgW, embedFileW))
                     readonly property real bubbleW: standaloneImage ? Math.min(model.imageW, maxBubble)
                         : standaloneFile ? Math.min(250, maxBubble)
                         : Math.min(maxBubble, Math.max(42, contentW + 24))
+                    readonly property real rowW: Math.max(bubbleW, quoteW)
                     readonly property real displayImageW: Math.min(model.imageW, maxBubble)
                     readonly property real displayImageH: model.imageW > 0 ? displayImageW * model.imageH / model.imageW : 150
                     readonly property real bubbleBodyH: standaloneImage ? displayImageH
@@ -353,6 +432,15 @@ Item {
                         font.pixelSize: 11
                     }
 
+                    Rectangle {
+                        anchors.fill: outer
+                        anchors.leftMargin: 8
+                        anchors.rightMargin: 8
+                        radius: 10
+                        visible: model.highlighted
+                        color: theme.accentSoft
+                    }
+
                     Item {
                         id: outer
                         y: (model.showTime ? 26 : 6)
@@ -368,26 +456,26 @@ Item {
                             width: 36; height: 36
                             sourceSize.width: 36; sourceSize.height: 36
                             source: bridge.avatarUrl(msgDelegate.mine ? bridge.myId : model.senderId, false) + "?v=" + bridge.avatarRevision
-                        }
-                        MouseArea {
-                            anchors.fill: parent
-                            visible: !msgDelegate.system && !msgDelegate.mine
-                            acceptedButtons: Qt.LeftButton
-                            z: msgAvatar.z + 1
-                            onClicked: {
-                                if (model.senderId && model.senderId !== bridge.myId)
-                                    bridge.openDirectChat(model.senderId, model.senderName || model.senderId)
+                            MouseArea {
+                                anchors.fill: parent
+                                enabled: !msgDelegate.system && !msgDelegate.mine
+                                acceptedButtons: Qt.LeftButton
+                                cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                                onClicked: {
+                                    if (model.senderId && model.senderId !== bridge.myId)
+                                        bridge.openDirectChat(model.senderId, model.senderName || model.senderId)
+                                }
                             }
                         }
 
                         Column {
                             id: mainColumn
                             x: msgDelegate.system ? 0
-                               : (msgDelegate.mine ? outer.width - 20 - 36 - 10 - msgDelegate.bubbleW
+                               : (msgDelegate.mine ? outer.width - 20 - 36 - 10 - msgDelegate.rowW
                                                    : 20 + 36 + 10)
                             y: 0
-                            width: msgDelegate.system ? outer.width : msgDelegate.bubbleW
-                            spacing: 3
+                            width: msgDelegate.system ? outer.width : msgDelegate.rowW
+                            spacing: 5
 
                             // system pill
                             Rectangle {
@@ -419,8 +507,14 @@ Item {
 
                             // bubble area
                             Item {
-                                id: bubbleHost
+                                id: bubbleWrapper
                                 visible: !msgDelegate.system
+                                width: parent.width
+                                height: bubbleHost.height
+
+                            Item {
+                                id: bubbleHost
+                                x: msgDelegate.mine ? parent.width - width : 0
                                 width: msgDelegate.bubbleW
                                 height: msgDelegate.bubbleBodyH
 
@@ -475,7 +569,10 @@ Item {
                                             else
                                                 bridge.openAttachmentById(model.attachmentId)
                                         }
-                                        onDoubleClicked: chatPanel.setReply(model.msgUuid, model.senderName || "对方", "[图片]")
+                                        onDoubleClicked: {
+                                            if (model.hasReply) return
+                                            chatPanel.setReply(model.msgUuid, model.senderName || "对方", "[图片]", model.imageUrl)
+                                        }
                                     }
                                 }
 
@@ -501,13 +598,21 @@ Item {
                                 // regular bubble
                                 Rectangle {
                                     visible: !msgDelegate.standaloneImage && !msgDelegate.standaloneFile
+                                    x: 0; y: 2
+                                    width: parent.width; height: parent.height
+                                    radius: 18
+                                    color: theme.dark ? "#40000000" : "#12000000"
+                                }
+
+                                Rectangle {
+                                    visible: !msgDelegate.standaloneImage && !msgDelegate.standaloneFile
                                     anchors.fill: parent
                                     radius: 18
                                     color: msgDelegate.mine ? theme.bubbleMine : theme.bubbleOther
                                     border.width: 1
                                     border.color: msgDelegate.mine
                                                  ? (theme.dark ? "#5A2997FF" : "#780055B3")
-                                                 : theme.border
+                                                 : theme.controlBorder
 
                                     Column {
                                         id: innerColumn
@@ -515,29 +620,6 @@ Item {
                                         y: 9
                                         width: parent.width - 24
                                         spacing: 6
-
-                                        Rectangle {
-                                            visible: model.hasReply
-                                            width: Math.min(parent.width, 170)
-                                            height: model.hasReply ? 32 : 0
-                                            radius: 4
-                                            color: msgDelegate.mine ? "#2EFFFFFF" : theme.cardBg
-                                            Rectangle {
-                                                x: 0; y: 4; width: 2; height: parent.height - 8
-                                                color: msgDelegate.mine ? "#D9FFFFFF" : theme.accent
-                                            }
-                                            Text {
-                                                anchors.fill: parent
-                                                anchors.leftMargin: 8
-                                                anchors.rightMargin: 6
-                                                verticalAlignment: Text.AlignVCenter
-                                                text: model.replyPreview.length ? model.replyPreview : "[消息]"
-                                                color: msgDelegate.mine ? "#DCFFFFFF" : theme.subText
-                                                font.family: theme.fontFamily
-                                                font.pixelSize: 11
-                                                elide: Text.ElideRight
-                                            }
-                                        }
 
                                         Text {
                                             visible: model.text && model.text.length > 0
@@ -596,6 +678,17 @@ Item {
                                     }
                                 }
 
+                                // WeChat-style speech bubble tail
+                                Rectangle {
+                                    visible: !msgDelegate.standaloneImage && !msgDelegate.standaloneFile
+                                    width: 9; height: 9
+                                    radius: 2
+                                    rotation: 45
+                                    x: msgDelegate.mine ? parent.width - 5 : -4
+                                    y: 14
+                                    color: msgDelegate.mine ? theme.bubbleMine : theme.bubbleOther
+                                }
+
                                 // bubble interactions
                                 MouseArea {
                                     anchors.fill: parent
@@ -608,8 +701,102 @@ Item {
                                         }
                                     }
                                     onDoubleClicked: {
-                                        if (model.hasAttachment && !model.hasReply && (!model.text || model.text.length === 0)) return
-                                        chatPanel.setReply(model.msgUuid, model.senderName || "对方", model.text && model.text.length ? model.text : (model.isImage ? "[图片]" : "[文件]"))
+                                        if (model.hasReply) return
+                                        if (model.hasAttachment && (!model.text || model.text.length === 0)) return
+                                        chatPanel.setReply(model.msgUuid, model.senderName || "对方", model.text && model.text.length ? model.text : (model.isImage ? "[图片]" : "[文件]"), model.isImage ? (model.imageUrl || "") : "")
+                                    }
+                                }
+                            }
+                            }
+
+                            // WeChat-style quoted message preview (below the bubble)
+                            Item {
+                                visible: model.hasReply && !msgDelegate.system
+                                width: parent.width
+                                height: visible ? quoteBlock.height : 0
+
+                                Item {
+                                    id: quoteBlock
+                                    x: msgDelegate.mine ? parent.width - width : 0
+                                    width: msgDelegate.quoteW
+                                    height: visible ? (model.replyImageUrl.length > 0 ? 74 : 30) : 0
+                                    readonly property bool hasImg: model.replyImageUrl.length > 0
+                                    readonly property string senderLabel: (model.replySenderName && model.replySenderName.length > 0 ? model.replySenderName : (msgDelegate.mine ? "我" : "对方")) + "："
+
+                                    Rectangle {
+                                        width: 2
+                                        height: parent.height - 2
+                                        y: 1
+                                        radius: 1
+                                        x: msgDelegate.mine ? parent.width - 2 : 0
+                                        color: theme.dark ? "#4A4A4D" : "#C6C9CF"
+                                    }
+
+                                    Text {
+                                        visible: quoteBlock.hasImg
+                                        anchors.left: parent.left
+                                        anchors.leftMargin: msgDelegate.mine ? 2 : 12
+                                        anchors.right: quoteThumb.left
+                                        anchors.rightMargin: 8
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        text: quoteBlock.senderLabel + (model.replyPreview.length > 0 && model.replyPreview !== "[图片]" ? model.replyPreview : "")
+                                        horizontalAlignment: msgDelegate.mine ? Text.AlignRight : Text.AlignLeft
+                                        color: theme.muted
+                                        font.family: theme.fontFamily
+                                        font.pixelSize: 13
+                                        elide: Text.ElideRight
+                                    }
+
+                                    Rectangle {
+                                        id: quoteThumb
+                                        visible: quoteBlock.hasImg
+                                        anchors.right: parent.right
+                                        anchors.rightMargin: msgDelegate.mine ? 12 : 2
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        width: visible ? 52 : 0
+                                        height: visible ? 68 : 0
+                                        radius: 4
+                                        clip: true
+                                        color: theme.dark ? "#2A2A2C" : "#E0E0E3"
+                                        Image {
+                                            anchors.fill: parent
+                                            source: quoteThumb.visible ? model.replyImageUrl : ""
+                                            fillMode: Image.PreserveAspectCrop
+                                            asynchronous: true
+                                            cache: true
+                                        }
+                                    }
+
+                                    Text {
+                                        visible: !quoteBlock.hasImg
+                                        anchors.left: parent.left
+                                        anchors.leftMargin: msgDelegate.mine ? 2 : 12
+                                        anchors.right: parent.right
+                                        anchors.rightMargin: msgDelegate.mine ? 12 : 2
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        text: quoteBlock.senderLabel + (model.replyPreview.length > 0 ? model.replyPreview : "[消息]")
+                                        horizontalAlignment: msgDelegate.mine ? Text.AlignRight : Text.AlignLeft
+                                        color: theme.muted
+                                        font.family: theme.fontFamily
+                                        font.pixelSize: 13
+                                        elide: Text.ElideRight
+                                    }
+
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        acceptedButtons: Qt.LeftButton | Qt.RightButton
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: function(mouse) {
+                                            if (mouse.button === Qt.RightButton) {
+                                                var mp = mapToItem(chatPanel, mouse.x, mouse.y)
+                                                chatPanel.openMessageMenu(model, mp.x, mp.y)
+                                            } else if (model.replyToUuid && model.replyToUuid.length > 0) {
+                                                bridge.locateMessageInChat(bridge.currentConvId, model.replyToUuid)
+                                            }
+                                        }
+                                        onDoubleClicked: function(mouse) {
+                                            mouse.accepted = true
+                                        }
                                     }
                                 }
                             }
@@ -674,6 +861,15 @@ Item {
             height: composerCard.height + 24
 
             Rectangle {
+                x: 18
+                y: 10
+                width: parent.width - 36
+                height: composerCard.height
+                radius: 20
+                color: theme.dark ? "#66000000" : "#14000000"
+            }
+
+            Rectangle {
                 id: composerCard
                 x: 16
                 y: 6
@@ -682,7 +878,7 @@ Item {
                 radius: 18
                 color: theme.inputBg
                 border.width: 1
-                border.color: theme.border
+                border.color: theme.controlBorder
 
                 Column {
                     id: composerCol
@@ -693,26 +889,62 @@ Item {
 
                     // reply banner
                     Rectangle {
+                        id: replyBanner
                         visible: chatPanel.replyTarget !== null
+                        readonly property bool hasThumb: chatPanel.replyTarget !== null &&
+                                                         (chatPanel.replyTarget.imageUrl || "").length > 0
                         width: parent.width
-                        height: visible ? 30 : 0
-                        radius: 8
-                        color: theme.accentSoft
-                        Rectangle { width: 3; height: parent.height - 8; y: 4; color: theme.accent; radius: 1.5 }
+                        height: visible ? (hasThumb ? 46 : 28) : 0
+                        radius: 6
+                        color: theme.dark ? "#1AFFFFFF" : "#0A000000"
+
+                        Rectangle {
+                            width: 2.5
+                            height: parent.height - 8
+                            y: 4; x: 0
+                            color: theme.accent
+                            radius: 1.2
+                        }
                         Text {
-                            anchors.left: parent.left; anchors.leftMargin: 10
-                            anchors.right: closeReply.left; anchors.rightMargin: 6
+                            anchors.left: parent.left; anchors.leftMargin: 11
+                            anchors.right: replyThumb.visible ? replyThumb.left : closeReply.left
+                            anchors.rightMargin: 8
                             anchors.verticalCenter: parent.verticalCenter
-                            text: chatPanel.replyTarget ? ("回复 " + chatPanel.replyTarget.name + "：" + chatPanel.replyTarget.preview) : ""
-                            color: theme.text
+                            text: chatPanel.replyTarget
+                                  ? (chatPanel.replyTarget.name + "：" + chatPanel.replyTarget.preview)
+                                  : ""
+                            color: theme.muted
                             font.family: theme.fontFamily
                             font.pixelSize: 12
                             elide: Text.ElideRight
                         }
+                        Rectangle {
+                            id: replyThumb
+                            visible: replyBanner.hasThumb
+                            anchors.right: closeReply.left
+                            anchors.rightMargin: 6
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: visible ? 34 : 0
+                            height: visible ? 34 : 0
+                            radius: 4
+                            clip: true
+                            color: theme.dark ? "#2A2A2C" : "#FFFFFF"
+                            border.width: visible ? 1 : 0
+                            border.color: theme.border
+                            Image {
+                                anchors.fill: parent
+                                source: replyThumb.visible ? chatPanel.replyTarget.imageUrl : ""
+                                fillMode: Image.PreserveAspectCrop
+                                asynchronous: true
+                                cache: true
+                                sourceSize.width: 68
+                                sourceSize.height: 68
+                            }
+                        }
                         IconButton {
                             id: closeReply
                             anchors.right: parent.right
-                            anchors.rightMargin: 4
+                            anchors.rightMargin: 2
                             anchors.verticalCenter: parent.verticalCenter
                             icon: "close"; size: 22; iconSize: 12; iconColor: theme.muted
                             onClicked: chatPanel.clearReply()
@@ -725,19 +957,21 @@ Item {
                         width: parent.width
                         height: visible ? 112 : 0
 
-                        Row {
+                        Item {
                             id: stagedHead
                             width: parent.width
-                            height: 20
+                            height: 22
                             Text {
+                                anchors.left: parent.left
                                 anchors.verticalCenter: parent.verticalCenter
                                 text: "待发送 " + chatPanel.staged.length + " 个文件"
                                 color: theme.muted
                                 font.family: theme.fontFamily
                                 font.pixelSize: 12
                             }
-                            Item { width: parent.width - 170; height: 1 }
                             AppButton {
+                                anchors.right: parent.right
+                                anchors.verticalCenter: parent.verticalCenter
                                 height: 22; padH: 10; fontSize: 11; kind: "link"; text: "清空"
                                 onClicked: chatPanel.clearStaged()
                             }
@@ -757,7 +991,16 @@ Item {
                                 radius: 11
                                 color: theme.cardBg
                                 border.width: 1
-                                border.color: theme.border
+                                border.color: stageMouse.containsMouse ? theme.accent : theme.controlBorder
+
+                                MouseArea {
+                                    id: stageMouse
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    acceptedButtons: Qt.LeftButton
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: chatPanel.openStagedAt(index)
+                                }
 
                                 Image {
                                     visible: modelData.isImage
@@ -805,7 +1048,7 @@ Item {
                         height: Math.min(112, Math.max(26, inputArea.contentHeight))
 
                         Text {
-                            visible: inputArea.text.length === 0
+                            visible: inputArea.text.length === 0 && inputArea.preeditText.length === 0
                             x: 2; y: 2
                             text: chatPanel.replyTarget ? "输入回复内容…" : "输入消息…"
                             color: theme.muted
@@ -825,13 +1068,23 @@ Item {
                             textFormat: TextEdit.PlainText
                             clip: true
                             onTextChanged: {
-                                if (!bridge.hasConversation) return
+                                if (!bridge.hasConversation || chatPanel.suppressDraft) return
                                 draftTimer.restart()
                             }
                             Keys.onPressed: function(event) {
-                                if (event.key === Qt.Key_V && (event.modifiers & Qt.ControlModifier) &&
-                                    bridge.clipboardHasImage()) {
-                                    if (bridge.sendImageFromClipboard()) event.accepted = true
+                                var isPaste = (event.key === Qt.Key_V && (event.modifiers & Qt.ControlModifier))
+                                           || (event.key === Qt.Key_Insert && (event.modifiers & Qt.ShiftModifier))
+                                if (isPaste) {
+                                    var files = bridge.clipboardFiles()
+                                    if (files && files.length > 0) {
+                                        chatPanel.addStagedPaths(files)
+                                        event.accepted = true
+                                        return
+                                    }
+                                    if (bridge.clipboardHasImage() && bridge.sendImageFromClipboard()) {
+                                        event.accepted = true
+                                        return
+                                    }
                                 } else if (event.key === Qt.Key_Escape && chatPanel.replyTarget !== null) {
                                     chatPanel.clearReply()
                                     event.accepted = true
@@ -883,24 +1136,25 @@ Item {
         y: chatPanel.height - height - 156
         padding: 0
         closePolicy: Popup.CloseOnPressOutside | Popup.CloseOnEscape
-        background: Rectangle {
-            color: theme.cardBg
-            border.width: 1
-            border.color: theme.border
-            radius: 18
-        }
+        background: DialogSurface { radius: 18 }
         contentItem: Item {
             Column {
                 anchors.fill: parent
                 anchors.margins: 1
                 spacing: 0
 
-                ScrollView {
+                Flickable {
                     width: parent.width
                     height: parent.height - 42
                     clip: true
+                    contentWidth: width
+                    contentHeight: emojiCol.height + 16
+                    boundsBehavior: Flickable.StopAtBounds
+                    WheelFix { stepPx: 84 }
+                    ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 
                     Column {
+                        id: emojiCol
                         width: emojiPop.width - 26
                         x: 14
                         spacing: 6
@@ -968,12 +1222,7 @@ Item {
         padding: 6
         closePolicy: Popup.CloseOnPressOutside | Popup.CloseOnEscape
         property var model: []
-        background: Rectangle {
-            color: theme.cardBg
-            border.width: 1
-            border.color: theme.border
-            radius: 12
-        }
+        background: DialogSurface { radius: 12 }
         contentItem: Column {
             spacing: 2
             Repeater {
