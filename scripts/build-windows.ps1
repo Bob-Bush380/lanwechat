@@ -36,7 +36,7 @@ function Find-Qt {
     $candidates = @()
     if ($Hint) { $candidates += $Hint }
     if ($env:QTDIR) { $candidates += $env:QTDIR }
-    $candidates += "D:\Qt\6.8.3\msvc2022_64"
+    $candidates += "D:\Qt\6.12.1\msvc2022_64"
     foreach ($c in $candidates) {
         if ($c -and (Test-Path (Join-Path $c "bin\windeployqt.exe"))) { return (Resolve-Path $c).Path }
     }
@@ -112,8 +112,15 @@ foreach ($doc in @("README.md", "ARCHITECTURE.md", "PROGRESS.md", "OPTIMIZATION.
 $cfgFlag = if ($Configuration -eq "Release") { "--release" } else { "--debug" }
 $Windeploy = Join-Path $Qt "bin\windeployqt.exe"
 Write-Host "==> windeployqt client ($cfgFlag)" -ForegroundColor Cyan
+# Native tools (e.g. windeployqt's optional dxcompiler warning) can write to
+# stderr; treat only the process exit code as failure instead of letting
+# $ErrorActionPreference = "Stop" abort the deployment.
+$prevEap = $ErrorActionPreference
+$ErrorActionPreference = "Continue"
 & $Windeploy $cfgFlag --no-translations --compiler-runtime --qmldir (Join-Path $Root "client-qt\qml") --dir $ClientDir (Join-Path $ClientDir "wechat-ui.exe")
-if ($LASTEXITCODE -ne 0) { throw "windeployqt failed" }
+$wdeployExit = $LASTEXITCODE
+$ErrorActionPreference = $prevEap
+if ($wdeployExit -ne 0) { throw "windeployqt failed ($wdeployExit)" }
 
 $ClientInfo = [ordered]@{
     product = "LAN WECHAT"
@@ -135,7 +142,7 @@ if (Test-Path $ServerDir) {
     # Keep the live data directory; replace only program files and docs.
     Get-ChildItem -LiteralPath $ServerDir -Force |
         Where-Object { $_.Name -ne "server-data" } |
-        Remove-Item -Recurse -Force
+        ForEach-Object { Remove-Item -LiteralPath $_.FullName -Recurse -Force }
 } else {
     New-Item -ItemType Directory -Force -Path $ServerDir | Out-Null
 }

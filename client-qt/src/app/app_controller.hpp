@@ -242,7 +242,10 @@ public:
     Q_INVOKABLE void setNotifications(bool value);
     Q_INVOKABLE void openDataDir();
     Q_INVOKABLE void exportBackup(const QString& passphrase, const QString& url);
+    Q_INVOKABLE void exportMigrationBackup(const QString& passphrase, const QString& url);
     Q_INVOKABLE void importBackup(const QString& url, const QString& passphrase);
+    Q_INVOKABLE void uploadMigrationBackup(const QString& passphrase, bool overwrite = true);
+    Q_INVOKABLE void restoreMigrationBackupFromServer(const QString& userId, const QString& passphrase);
 
     // ---- viewer / print / screenshot ----
     Q_INVOKABLE void copyText(const QString& text);
@@ -322,6 +325,7 @@ private:
     void setLoginError(const QString& error);
     void updateAvatarRevision();
     void prepareLoginFromState(const ipc::AppState& st);
+    void applyRestoredIdentity(const QString& uid, const QString& nick, const QString& avatar);
     void enterMain(const QString& uid);
     void loadAll();
     void loadConversations();

@@ -97,6 +97,8 @@ message AppRequest {
     ListContactGroups list_contact_groups = 36;
     SaveContactGroups save_contact_groups = 37;
     UpdateProfile update_profile = 38;
+    UploadMigrationBackup upload_migration_backup = 39;
+    RestoreMigrationBackupFromServer restore_migration_backup_from_server = 40;
   }
 }
 
@@ -371,8 +373,23 @@ message ListAttachments { string conv_id = 1; }
 message SearchRequest { string query = 1; }
 message GetSettings {}
 message SetSettings { string theme = 1; bool enter_sends = 2; bool close_to_tray = 3; bool notifications = 4; }
-message ExportBackup { string passphrase = 1; string path = 2; }
+message ExportBackup {
+  string passphrase = 1;
+  string path = 2;
+  // false: legacy v1 identity-key-only backup (.lanwx); true: v2 full migration backup.
+  bool full_migration = 3;
+}
 message ImportBackup { string path = 1; string passphrase = 2; }
+message UploadMigrationBackup {
+  string passphrase = 1;
+  bool overwrite = 2;
+}
+message RestoreMigrationBackupFromServer {
+  string user_id = 1;
+  string passphrase = 2;
+  string server_addr = 3;
+  string server_fingerprint = 4;
+}
 message ListContactGroups {}
 message SaveContactGroups { repeated ContactGroup groups = 1; }
 message UpdateProfile {

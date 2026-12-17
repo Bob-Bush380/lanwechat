@@ -35,7 +35,15 @@ pub struct ServerConfig {
     pub server_name: String,
     pub max_blob_size: u64,
     pub blob_ttl_hours: u64,
+    /// How often the relay runs its expired-blob cleanup pass.
+    pub cleanup_interval_secs: u64,
+    /// Global cap for stored encrypted blob bytes (ciphertext incl. chunk tags).
+    pub max_storage_bytes: u64,
+    /// Per-account cap for stored encrypted blob bytes.
+    pub max_storage_per_user_bytes: u64,
     pub max_offline_per_user: u64,
+    /// Maximum accepted size of one encrypted migration backup package.
+    pub max_backup_size: u64,
 }
 
 impl Default for ServerConfig {
@@ -48,7 +56,11 @@ impl Default for ServerConfig {
             server_name: "LanWeChat-Relay".to_string(),
             max_blob_size: 16 * 1024 * 1024 * 1024, // 16 GiB
             blob_ttl_hours: 168,                   // 7 days
+            cleanup_interval_secs: 600,
+            max_storage_bytes: 20 * 1024 * 1024 * 1024, // 20 GiB
+            max_storage_per_user_bytes: 4 * 1024 * 1024 * 1024, // 4 GiB
             max_offline_per_user: 10_000,
+            max_backup_size: 32 * 1024 * 1024, // 32 MiB encrypted package cap
         }
     }
 }
@@ -62,6 +74,9 @@ impl Default for ServerConfig {
 /// enable_mdns = true
 /// max_blob_size = 17179869184
 /// blob_ttl_hours = 168
+/// cleanup_interval_secs = 600
+/// max_storage_bytes = 21474836480
+/// max_storage_per_user_bytes = 4294967296
 /// max_offline_per_user = 10000
 /// ```
 #[derive(Debug, Default, Deserialize)]
@@ -73,7 +88,12 @@ struct FileConfig {
     enable_mdns: Option<bool>,
     max_blob_size: Option<u64>,
     blob_ttl_hours: Option<u64>,
+    blob_ttl_days: Option<u64>,
+    cleanup_interval_secs: Option<u64>,
+    max_storage_bytes: Option<u64>,
+    max_storage_per_user_bytes: Option<u64>,
     max_offline_per_user: Option<u64>,
+    max_backup_size: Option<u64>,
 }
 
 impl ServerConfig {
@@ -140,9 +160,35 @@ impl ServerConfig {
                         cfg.blob_ttl_hours = v.parse()?;
                     }
                 }
+                "--blob-ttl-days" => {
+                    if let Some(v) = next() {
+                        let days: u64 = v.parse()?;
+                        cfg.blob_ttl_hours = days.saturating_mul(24);
+                    }
+                }
+                "--cleanup-interval-secs" => {
+                    if let Some(v) = next() {
+                        cfg.cleanup_interval_secs = v.parse::<u64>()?.max(1);
+                    }
+                }
+                "--max-storage-bytes" => {
+                    if let Some(v) = next() {
+                        cfg.max_storage_bytes = v.parse()?;
+                    }
+                }
+                "--max-storage-per-user-bytes" => {
+                    if let Some(v) = next() {
+                        cfg.max_storage_per_user_bytes = v.parse()?;
+                    }
+                }
                 "--max-offline-per-user" => {
                     if let Some(v) = next() {
                         cfg.max_offline_per_user = v.parse()?;
+                    }
+                }
+                "--max-backup-size" => {
+                    if let Some(v) = next() {
+                        cfg.max_backup_size = v.parse()?;
                     }
                 }
                 "--print-fingerprint" | "--init-self-signed-cert" | "--help" | "-h" => {
@@ -179,15 +225,30 @@ impl ServerConfig {
         if let Some(v) = file.blob_ttl_hours {
             self.blob_ttl_hours = v;
         }
+        if let Some(v) = file.blob_ttl_days {
+            self.blob_ttl_hours = v.saturating_mul(24);
+        }
+        if let Some(v) = file.cleanup_interval_secs {
+            self.cleanup_interval_secs = v.max(1);
+        }
+        if let Some(v) = file.max_storage_bytes {
+            self.max_storage_bytes = v;
+        }
+        if let Some(v) = file.max_storage_per_user_bytes {
+            self.max_storage_per_user_bytes = v;
+        }
         if let Some(v) = file.max_offline_per_user {
             self.max_offline_per_user = v;
+        }
+        if let Some(v) = file.max_backup_size {
+            self.max_backup_size = v;
         }
         Ok(())
     }
 
     pub fn to_toml_string(&self) -> String {
         format!(
-            "# LanWeChat blind relay configuration\nbind = \"{}\"\ndata_dir = \"{}\"\nserver_name = \"{}\"\ndirectory_mode = \"{}\"\nenable_mdns = {}\nmax_blob_size = {}\nblob_ttl_hours = {}\nmax_offline_per_user = {}\n",
+            "# LanWeChat blind relay configuration\nbind = \"{}\"\ndata_dir = \"{}\"\nserver_name = \"{}\"\ndirectory_mode = \"{}\"\nenable_mdns = {}\nmax_blob_size = {}\nblob_ttl_hours = {}\ncleanup_interval_secs = {}\nmax_storage_bytes = {}\nmax_storage_per_user_bytes = {}\nmax_offline_per_user = {}\nmax_backup_size = {}\n",
             self.bind_addr,
             self.data_dir.to_string_lossy().replace('\\', "/"),
             self.server_name,
@@ -195,7 +256,11 @@ impl ServerConfig {
             self.enable_mdns,
             self.max_blob_size,
             self.blob_ttl_hours,
-            self.max_offline_per_user
+            self.cleanup_interval_secs,
+            self.max_storage_bytes,
+            self.max_storage_per_user_bytes,
+            self.max_offline_per_user,
+            self.max_backup_size
         )
     }
 }
@@ -227,6 +292,9 @@ mod tests {
         assert!(!cfg.enable_mdns);
         assert_eq!(cfg.blob_ttl_hours, 24);
         assert_eq!(cfg.max_blob_size, 4096);
+        assert_eq!(cfg.cleanup_interval_secs, 600);
+        assert_eq!(cfg.max_storage_bytes, 20 * 1024 * 1024 * 1024);
+        assert_eq!(cfg.max_storage_per_user_bytes, 4 * 1024 * 1024 * 1024);
     }
 
     #[test]

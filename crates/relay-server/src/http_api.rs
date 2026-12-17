@@ -1,4 +1,7 @@
+use std::path::PathBuf;
+use std::pin::Pin;
 use std::sync::Arc;
+use std::task::{Context, Poll};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use axum::body::{Body, Bytes};
@@ -10,13 +13,14 @@ use axum::{Json, Router};
 use crypto_e2ee::identity::PreKeyBundle;
 use ed25519_dalek::{Signature, Verifier, VerifyingKey};
 use serde::{Deserialize, Serialize};
-use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
+use sha2::{Digest, Sha256};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 use tokio_util::io::ReaderStream;
 use uuid::Uuid;
 
 use crate::config::DirectoryMode;
 use crate::db::BlobRecord;
-use crate::state::AppState;
+use crate::state::{AppState, BlobAccessError, BlobAccessGuard};
 
 #[derive(Deserialize)]
 pub struct RegisterReq {
@@ -75,6 +79,8 @@ pub struct BlobInitReq {
     pub chunk_size: u32,
     /// Optional: resume an existing upload session (断点续传).
     pub upload_id: Option<String>,
+    #[serde(default)]
+    pub mime_type: String,
 }
 
 #[derive(Serialize)]
@@ -89,6 +95,59 @@ pub struct BlobInitResp {
 pub struct BlobCompleteResp {
     pub blob_id: String,
     pub total_ciphertext_size: u64,
+}
+
+#[derive(Serialize)]
+struct ApiErrorBody {
+    code: &'static str,
+    message: String,
+}
+
+fn api_error(status: StatusCode, code: &'static str, message: impl Into<String>) -> Response {
+    (status, Json(ApiErrorBody { code, message: message.into() })).into_response()
+}
+
+fn internal_error<E: std::fmt::Display>(e: E) -> Response {
+    api_error(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "INTERNAL_ERROR",
+        e.to_string(),
+    )
+}
+
+fn blob_access_error(e: BlobAccessError) -> Response {
+    match e {
+        BlobAccessError::NotFound => api_error(StatusCode::NOT_FOUND, "FILE_NOT_FOUND", "blob not found"),
+        BlobAccessError::Expired => api_error(
+            StatusCode::GONE,
+            "FILE_EXPIRED",
+            "file retention period has expired",
+        ),
+        BlobAccessError::NotReady => api_error(
+            StatusCode::CONFLICT,
+            "FILE_NOT_READY",
+            "blob upload not completed",
+        ),
+        BlobAccessError::Db(msg) => api_error(StatusCode::INTERNAL_SERVER_ERROR, "INTERNAL_ERROR", msg),
+    }
+}
+
+/// Wraps the file stream so the active-transfer guard is held until the
+/// response body is fully consumed (or dropped by the client).
+struct GuardedReader<R> {
+    inner: R,
+    _guard: BlobAccessGuard,
+}
+
+impl<R: AsyncRead + Unpin> AsyncRead for GuardedReader<R> {
+    fn poll_read(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut tokio::io::ReadBuf<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        let this = self.get_mut();
+        Pin::new(&mut this.inner).poll_read(cx, buf)
+    }
 }
 
 #[derive(Deserialize, Default)]
@@ -109,7 +168,13 @@ pub fn api_router() -> Router<Arc<AppState>> {
             "/api/v1/blobs/{blob_id}",
             get(blob_download).delete(blob_delete),
         )
-        .layer(DefaultBodyLimit::max(16 * 1024 * 1024))
+        .route(
+            "/api/v1/backup",
+            get(backup_download).put(backup_upload),
+        )
+        .route("/api/v1/backup/meta", get(backup_meta))
+        .route("/api/v1/backup/versions", get(backup_versions))
+        .layer(DefaultBodyLimit::max(64 * 1024 * 1024))
 }
 
 async fn health(State(st): State<Arc<AppState>>) -> impl IntoResponse {
@@ -119,6 +184,9 @@ async fn health(State(st): State<Arc<AppState>>) -> impl IntoResponse {
         "fingerprint": st.cert_fingerprint,
         "max_blob_size": st.cfg.max_blob_size,
         "blob_ttl_hours": st.cfg.blob_ttl_hours,
+        "cleanup_interval_secs": st.cfg.cleanup_interval_secs,
+        "max_storage_bytes": st.cfg.max_storage_bytes,
+        "max_storage_per_user_bytes": st.cfg.max_storage_per_user_bytes,
     }))
 }
 
@@ -384,25 +452,27 @@ async fn blob_delete(
     State(st): State<Arc<AppState>>,
     Path(blob_id): Path<String>,
     headers: HeaderMap,
-) -> Result<StatusCode, (StatusCode, String)> {
-    let user_id = verify_blob_delete_auth(&st, &headers, &blob_id)?;
+) -> Result<StatusCode, Response> {
+    let user_id = verify_blob_delete_auth(&st, &headers, &blob_id)
+        .map_err(|(status, msg)| api_error(status, "UNAUTHORIZED", msg))?;
     let rec = st
         .db
         .get_blob(&blob_id)
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
-        .ok_or((StatusCode::NOT_FOUND, "blob not found".into()))?;
+        .map_err(internal_error)?
+        .ok_or_else(|| api_error(StatusCode::NOT_FOUND, "FILE_NOT_FOUND", "blob not found"))?;
     if rec.uploader_id != user_id {
-        return Err((
+        return Err(api_error(
             StatusCode::FORBIDDEN,
-            "only the uploader can delete this blob".into(),
+            "FORBIDDEN",
+            "only the uploader can delete this blob",
         ));
     }
-    if !rec.storage_path.is_empty() {
-        let _ = tokio::fs::remove_dir_all(&rec.storage_path).await;
-    }
     st.db
-        .delete_blob(&blob_id)
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+        .mark_blob_deleting(&blob_id)
+        .map_err(internal_error)?;
+    // Active transfers defer physical removal; the janitor retries the
+    // deleting row once the in-flight operation finishes.
+    crate::purge_blob_if_idle(&st, &rec).map_err(internal_error)?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -438,59 +508,94 @@ fn scan_existing_chunks(dir: &std::path::Path) -> Vec<u32> {
 async fn blob_init(
     State(st): State<Arc<AppState>>,
     Json(req): Json<BlobInitReq>,
-) -> Result<Json<BlobInitResp>, (StatusCode, String)> {
+) -> Result<Json<BlobInitResp>, Response> {
     if req.total_size == 0 || req.total_size > st.cfg.max_blob_size || req.chunk_size == 0 {
-        return Err(bad_request("invalid blob size"));
+        return Err(api_error(StatusCode::BAD_REQUEST, "INVALID_REQUEST", "invalid blob size"));
     }
     if req.chunk_size > 8 * 1024 * 1024 {
-        return Err(bad_request("chunk_size too large (max 8 MiB)"));
+        return Err(api_error(
+            StatusCode::BAD_REQUEST,
+            "INVALID_REQUEST",
+            "chunk_size too large (max 8 MiB)",
+        ));
     }
 
     if let Some(existing_id) = req.upload_id.as_deref() {
         if let Some(rec) = st
             .db
             .get_blob(existing_id)
-            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+            .map_err(internal_error)?
         {
-            if rec.uploader_id != req.uploader_id
-                || rec.total_size != req.total_size
-                || rec.chunk_size != req.chunk_size
-            {
-                return Err((StatusCode::CONFLICT, "resume parameters mismatch".into()));
+            // Never renew an expired or deleting upload session; fall through
+            // to a fresh object so TTL is always anchored to upload creation.
+            if !rec.deleting && rec.expires_at > now_secs() {
+                if rec.uploader_id != req.uploader_id
+                    || rec.total_size != req.total_size
+                    || rec.chunk_size != req.chunk_size
+                {
+                    return Err(api_error(
+                        StatusCode::CONFLICT,
+                        "UPLOAD_MISMATCH",
+                        "resume parameters mismatch",
+                    ));
+                }
+                let dir = std::path::PathBuf::from(&rec.storage_path);
+                let existing = if rec.completed && dir.join("blob.enc").is_file() {
+                    (0..rec.chunk_count).collect()
+                } else {
+                    scan_existing_chunks(&dir)
+                        .into_iter()
+                        .filter(|&idx| {
+                            std::fs::metadata(dir.join(format!("chunk_{idx:06}.bin")))
+                                .map(|m| m.len() == expected_chunk_len(&rec, idx))
+                                .unwrap_or(false)
+                        })
+                        .collect()
+                };
+                return Ok(Json(BlobInitResp {
+                    upload_id: rec.blob_id,
+                    chunk_count: rec.chunk_count,
+                    existing_chunks: existing,
+                    chunk_size: rec.chunk_size,
+                }));
             }
-            let dir = std::path::PathBuf::from(&rec.storage_path);
-            let existing = if rec.completed && dir.join("blob.enc").is_file() {
-                (0..rec.chunk_count).collect()
-            } else {
-                scan_existing_chunks(&dir)
-                    .into_iter()
-                    .filter(|&idx| {
-                        std::fs::metadata(dir.join(format!("chunk_{idx:06}.bin")))
-                            .map(|m| m.len() == expected_chunk_len(&rec, idx))
-                            .unwrap_or(false)
-                    })
-                    .collect()
-            };
-            return Ok(Json(BlobInitResp {
-                upload_id: rec.blob_id,
-                chunk_count: rec.chunk_count,
-                existing_chunks: existing,
-                chunk_size: rec.chunk_size,
-            }));
         }
-        // Expired/unknown upload id: fall through and start a fresh upload.
+        // Expired/unknown upload id: start a fresh upload.
     }
 
-    let upload_id = Uuid::new_v4().to_string();
     let chunk_count = req
         .total_size
         .div_ceil(req.chunk_size as u64)
         .max(1) as u32;
-    let blob_dir = st.blob_dir.join(&upload_id);
-    std::fs::create_dir_all(&blob_dir)
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    // Each ciphertext chunk carries a 16-byte Poly1305 tag.
+    let ciphertext_size = req
+        .total_size
+        .saturating_add((chunk_count as u64).saturating_mul(16));
 
-    let expires_at = now_secs() + (st.cfg.blob_ttl_hours as i64) * 3600;
+    // Serialize quota checks with new allocation so concurrent inits cannot
+    // overshoot the configured caps.
+    let _quota_guard = st.quota_lock.lock().unwrap();
+    let (used_total, used_user) = st
+        .db
+        .blob_storage_used(&req.uploader_id)
+        .map_err(internal_error)?;
+    if used_total.saturating_add(ciphertext_size) > st.cfg.max_storage_bytes
+        || used_user.saturating_add(ciphertext_size) > st.cfg.max_storage_per_user_bytes
+    {
+        return Err(api_error(
+            StatusCode::INSUFFICIENT_STORAGE,
+            "FILE_QUOTA_EXCEEDED",
+            "attachment storage quota exceeded",
+        ));
+    }
+
+    let upload_id = Uuid::new_v4().to_string();
+    let blob_dir = st.blob_dir.join(&upload_id);
+    std::fs::create_dir_all(&blob_dir).map_err(internal_error)?;
+
+    let created_at = now_secs();
+    let expires_at = created_at + (st.cfg.blob_ttl_hours as i64) * 3600;
+    let mime_type: String = req.mime_type.chars().take(128).collect();
 
     st.db
         .create_blob(&BlobRecord {
@@ -502,8 +607,12 @@ async fn blob_init(
             storage_path: blob_dir.to_string_lossy().into_owned(),
             completed: false,
             expires_at,
+            created_at,
+            mime_type,
+            ciphertext_size,
+            deleting: false,
         })
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+        .map_err(internal_error)?;
 
     Ok(Json(BlobInitResp {
         upload_id,
@@ -517,55 +626,58 @@ async fn blob_put_chunk(
     State(st): State<Arc<AppState>>,
     Path((upload_id, index)): Path<(String, u32)>,
     body: Bytes,
-) -> Result<StatusCode, (StatusCode, String)> {
-    let rec = st
-        .db
-        .get_blob(&upload_id)
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
-        .ok_or((StatusCode::NOT_FOUND, "upload_id not found".into()))?;
+) -> Result<StatusCode, Response> {
+    let (rec, _guard) = st
+        .acquire_blob_access(&upload_id, false)
+        .map_err(blob_access_error)?;
     if rec.completed {
-        return Err((StatusCode::CONFLICT, "upload already completed".into()));
+        return Err(api_error(
+            StatusCode::CONFLICT,
+            "UPLOAD_COMPLETED",
+            "upload already completed",
+        ));
     }
     if index >= rec.chunk_count {
-        return Err(bad_request("chunk index out of range"));
+        return Err(api_error(
+            StatusCode::BAD_REQUEST,
+            "INVALID_REQUEST",
+            "chunk index out of range",
+        ));
     }
     let expected = expected_chunk_len(&rec, index);
     if body.len() as u64 != expected {
-        return Err(bad_request(format!(
-            "chunk {index} size mismatch: got {}, expected {expected}",
-            body.len()
-        )));
+        return Err(api_error(
+            StatusCode::BAD_REQUEST,
+            "INVALID_REQUEST",
+            format!(
+                "chunk {index} size mismatch: got {}, expected {expected}",
+                body.len()
+            ),
+        ));
     }
-    let chunk_path =
-        std::path::PathBuf::from(&rec.storage_path).join(format!("chunk_{index:06}.bin"));
+    let chunk_path = PathBuf::from(&rec.storage_path).join(format!("chunk_{index:06}.bin"));
     let tmp_path = chunk_path.with_extension("bin.tmp");
     let mut file = tokio::fs::File::create(&tmp_path)
         .await
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
-    file.write_all(&body)
-        .await
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
-    file.flush()
-        .await
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+        .map_err(internal_error)?;
+    file.write_all(&body).await.map_err(internal_error)?;
+    file.flush().await.map_err(internal_error)?;
     drop(file);
     tokio::fs::rename(&tmp_path, &chunk_path)
         .await
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+        .map_err(internal_error)?;
     Ok(StatusCode::NO_CONTENT)
 }
 
 async fn blob_complete(
     State(st): State<Arc<AppState>>,
     Path(upload_id): Path<String>,
-) -> Result<Json<BlobCompleteResp>, (StatusCode, String)> {
-    let rec = st
-        .db
-        .get_blob(&upload_id)
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
-        .ok_or((StatusCode::NOT_FOUND, "upload_id not found".into()))?;
+) -> Result<Json<BlobCompleteResp>, Response> {
+    let (rec, _guard) = st
+        .acquire_blob_access(&upload_id, false)
+        .map_err(blob_access_error)?;
 
-    let dir = std::path::PathBuf::from(&rec.storage_path);
+    let dir = PathBuf::from(&rec.storage_path);
     let merged_path = dir.join("blob.enc");
     if rec.completed {
         if let Ok(meta) = tokio::fs::metadata(&merged_path).await {
@@ -580,39 +692,49 @@ async fn blob_complete(
         let missing: Vec<u32> = (0..rec.chunk_count)
             .filter(|i| !existing.contains(i))
             .collect();
-        return Err(bad_request(format!("missing chunks: {missing:?}")));
+        return Err(api_error(
+            StatusCode::BAD_REQUEST,
+            "INVALID_REQUEST",
+            format!("missing chunks: {missing:?}"),
+        ));
     }
 
     let mut out = tokio::fs::File::create(&merged_path)
         .await
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+        .map_err(internal_error)?;
 
     let mut total_written = 0u64;
     for idx in 0..rec.chunk_count {
         let cp = dir.join(format!("chunk_{idx:06}.bin"));
         let meta = tokio::fs::metadata(&cp)
             .await
-            .map_err(|_| bad_request(format!("missing chunk {idx}")))?;
+            .map_err(|_| {
+                api_error(
+                    StatusCode::BAD_REQUEST,
+                    "INVALID_REQUEST",
+                    format!("missing chunk {idx}"),
+                )
+            })?;
         if meta.len() != expected_chunk_len(&rec, idx) {
-            return Err(bad_request(format!("chunk {idx} size mismatch")));
+            return Err(api_error(
+                StatusCode::BAD_REQUEST,
+                "INVALID_REQUEST",
+                format!("chunk {idx} size mismatch"),
+            ));
         }
-        let mut chunk_file = tokio::fs::File::open(&cp)
-            .await
-            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+        let mut chunk_file = tokio::fs::File::open(&cp).await.map_err(internal_error)?;
         let copied = tokio::io::copy(&mut chunk_file, &mut out)
             .await
-            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+            .map_err(internal_error)?;
         total_written += copied;
         drop(chunk_file);
         let _ = tokio::fs::remove_file(&cp).await;
     }
-    out.flush()
-        .await
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    out.flush().await.map_err(internal_error)?;
 
     st.db
         .mark_blob_completed(&upload_id)
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+        .map_err(internal_error)?;
 
     Ok(Json(BlobCompleteResp {
         blob_id: upload_id,
@@ -624,24 +746,26 @@ async fn blob_download(
     State(st): State<Arc<AppState>>,
     Path(blob_id): Path<String>,
     headers: HeaderMap,
-) -> Result<Response, (StatusCode, String)> {
-    let rec = st
-        .db
-        .get_blob(&blob_id)
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
-        .ok_or((StatusCode::NOT_FOUND, "blob not found".into()))?;
-    if !rec.completed {
-        return Err((StatusCode::CONFLICT, "blob upload not completed".into()));
-    }
+) -> Result<Response, Response> {
+    // Lazy TTL check runs on every download using server time, regardless of
+    // whether the background janitor has already removed expired ciphertext.
+    let (rec, guard) = st
+        .acquire_blob_access(&blob_id, true)
+        .map_err(blob_access_error)?;
 
-    let path = std::path::PathBuf::from(&rec.storage_path).join("blob.enc");
-    let mut file = tokio::fs::File::open(&path)
-        .await
-        .map_err(|e| (StatusCode::NOT_FOUND, e.to_string()))?;
-    let meta = file
-        .metadata()
-        .await
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    let path = PathBuf::from(&rec.storage_path).join("blob.enc");
+    let mut file = match tokio::fs::File::open(&path).await {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Err(api_error(
+                StatusCode::NOT_FOUND,
+                "FILE_NOT_FOUND",
+                "blob file missing",
+            ));
+        }
+        Err(e) => return Err(internal_error(e)),
+    };
+    let meta = file.metadata().await.map_err(internal_error)?;
     let total = meta.len();
 
     let range = headers
@@ -669,28 +793,394 @@ async fn blob_download(
         }
         file.seek(std::io::SeekFrom::Start(start))
             .await
-            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+            .map_err(internal_error)?;
         let len = end - start + 1;
-        let stream = ReaderStream::new(file.take(len));
+        let reader = GuardedReader {
+            inner: file.take(len),
+            _guard: guard,
+        };
+        let stream = ReaderStream::new(reader);
         return Response::builder()
             .status(StatusCode::PARTIAL_CONTENT)
             .header(header::CONTENT_TYPE, "application/octet-stream")
             .header(header::CONTENT_LENGTH, len)
-            .header(
-                header::CONTENT_RANGE,
-                format!("bytes {start}-{end}/{total}"),
-            )
+            .header(header::CONTENT_RANGE, format!("bytes {start}-{end}/{total}"))
             .header(header::ACCEPT_RANGES, "bytes")
             .body(Body::from_stream(stream))
-            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()));
+            .map_err(internal_error);
     }
 
-    let stream = ReaderStream::new(file);
+    let reader = GuardedReader {
+        inner: file,
+        _guard: guard,
+    };
+    let stream = ReaderStream::new(reader);
     Response::builder()
         .status(StatusCode::OK)
         .header(header::CONTENT_TYPE, "application/octet-stream")
         .header(header::CONTENT_LENGTH, total)
         .header(header::ACCEPT_RANGES, "bytes")
         .body(Body::from_stream(stream))
+        .map_err(internal_error)
+}
+
+// ---------------------------------------------------------------------------
+// Encrypted full-migration backup storage
+// ---------------------------------------------------------------------------
+//
+// The relay only stores opaque client-encrypted packages. Upload/auth use the
+// account's Ed25519 identity key; a brand-new device without the identity
+// private key may authenticate a download with a second Ed25519 key derived
+// from the user's backup password. The relay stores only that key's public
+// half, so the password and plaintext key material never reach the server.
+
+#[derive(Deserialize, Default)]
+pub struct BackupMetaQuery {
+    pub user_id: Option<String>,
+}
+
+#[derive(Deserialize, Default)]
+pub struct BackupDownloadQuery {
+    pub version: Option<i64>,
+}
+
+#[derive(Serialize)]
+pub struct BackupPutResp {
+    pub ok: bool,
+    pub version: i64,
+    pub size: i64,
+    pub sha256: String,
+    pub updated_at_ms: i64,
+    pub duplicate: bool,
+}
+
+fn hdr(headers: &HeaderMap, name: &str) -> Option<String> {
+    headers
+        .get(name)
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+fn verify_pubkey_sig(
+    pubkey_bytes: &[u8],
+    canonical: &str,
+    sig_hex: &str,
+) -> Result<(), (StatusCode, String)> {
+    let key: [u8; 32] = pubkey_bytes
+        .try_into()
+        .map_err(|_| (StatusCode::UNAUTHORIZED, "corrupt stored key".into()))?;
+    let vk = VerifyingKey::from_bytes(&key)
+        .map_err(|_| (StatusCode::UNAUTHORIZED, "invalid public key".into()))?;
+    let sig_bytes = hex::decode(sig_hex)
+        .map_err(|_| (StatusCode::UNAUTHORIZED, "bad signature hex".into()))?;
+    let sig = Signature::from_slice(&sig_bytes)
+        .map_err(|_| (StatusCode::UNAUTHORIZED, "bad signature".into()))?;
+    vk.verify(canonical.as_bytes(), &sig)
+        .map_err(|_| (StatusCode::UNAUTHORIZED, "signature verification failed".into()))
+}
+
+fn require_fresh_ts(ts: i64) -> Result<(), (StatusCode, String)> {
+    const WINDOW_MS: i64 = 5 * 60 * 1000;
+    if (now_ms() - ts).abs() > WINDOW_MS {
+        return Err((StatusCode::UNAUTHORIZED, "timestamp out of window".into()));
+    }
+    Ok(())
+}
+
+fn backup_dir_name(user_id: &str) -> String {
+    hex::encode(Sha256::digest(user_id.as_bytes()))
+}
+
+async fn backup_meta(
+    State(st): State<Arc<AppState>>,
+    Query(q): Query<BackupMetaQuery>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let user_id = q.user_id.unwrap_or_default().trim().to_string();
+    if user_id.is_empty() || user_id.len() > 64 {
+        return Err(bad_request("invalid user_id"));
+    }
+    match st
+        .db
+        .get_backup_meta(&user_id)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+    {
+        Some(meta) => Ok(Json(serde_json::json!({
+            "exists": true,
+            "user_id": meta.user_id,
+            "version": meta.current_version,
+            "size": meta.size,
+            "sha256": meta.sha256,
+            "updated_at": meta.updated_at,
+            "recovery_pub_hex": hex::encode(&meta.recovery_pub),
+            "kdf": {
+                "algorithm": meta.kdf_algo,
+                "iterations": meta.kdf_iterations,
+                "salt_hex": hex::encode(&meta.salt),
+            }
+        }))),
+        None => Ok(Json(serde_json::json!({ "exists": false }))),
+    }
+}
+
+async fn backup_upload(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Json<BackupPutResp>, (StatusCode, String)> {
+    let user_id = hdr(&headers, "x-user-id")
+        .ok_or((StatusCode::UNAUTHORIZED, "missing X-User-Id".into()))?;
+    let ts: i64 = hdr(&headers, "x-timestamp")
+        .and_then(|s| s.parse().ok())
+        .ok_or((StatusCode::UNAUTHORIZED, "missing X-Timestamp".into()))?;
+    let sig_hex = hdr(&headers, "x-signature")
+        .ok_or((StatusCode::UNAUTHORIZED, "missing X-Signature".into()))?;
+    require_fresh_ts(ts)?;
+
+    if body.is_empty() {
+        return Err(bad_request("backup package is empty"));
+    }
+    if body.len() as u64 > st.cfg.max_backup_size {
+        return Err((
+            StatusCode::PAYLOAD_TOO_LARGE,
+            format!(
+                "backup package too large ({} bytes > {} bytes)",
+                body.len(),
+                st.cfg.max_backup_size
+            ),
+        ));
+    }
+
+    let recovery_pub_hex = hdr(&headers, "x-backup-recovery-pub")
+        .ok_or_else(|| bad_request("missing X-Backup-Recovery-Pub"))?
+        .to_lowercase();
+    let recovery_pub = hex::decode(&recovery_pub_hex)
+        .map_err(|_| bad_request("invalid X-Backup-Recovery-Pub"))?;
+    if recovery_pub.len() != 32 {
+        return Err(bad_request("X-Backup-Recovery-Pub must be 32 bytes"));
+    }
+    let kdf_algo = hdr(&headers, "x-backup-kdf-algo")
+        .ok_or_else(|| bad_request("missing X-Backup-Kdf-Algo"))?;
+    if kdf_algo != "PBKDF2-HMAC-SHA256" {
+        return Err(bad_request("unsupported backup KDF algorithm"));
+    }
+    let kdf_iterations: i64 = hdr(&headers, "x-backup-kdf-iterations")
+        .and_then(|s| s.parse().ok())
+        .ok_or_else(|| bad_request("invalid X-Backup-Kdf-Iterations"))?;
+    if !(100_000..=1_000_000).contains(&kdf_iterations) {
+        return Err(bad_request("backup KDF iterations out of range"));
+    }
+    let salt_hex = hdr(&headers, "x-backup-salt")
+        .ok_or_else(|| bad_request("missing X-Backup-Salt"))?
+        .to_lowercase();
+    let salt = hex::decode(&salt_hex).map_err(|_| bad_request("invalid X-Backup-Salt"))?;
+    if salt.len() != 16 {
+        return Err(bad_request("X-Backup-Salt must be 16 bytes"));
+    }
+    let overwrite = match hdr(&headers, "x-backup-overwrite").as_deref() {
+        None | Some("0") | Some("false") => false,
+        Some("1") | Some("true") => true,
+        _ => return Err(bad_request("invalid X-Backup-Overwrite")),
+    };
+
+    let user = st
+        .db
+        .get_user(&user_id)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .ok_or((StatusCode::UNAUTHORIZED, "unknown user".into()))?;
+    let sha256_hex = hex::encode(Sha256::digest(&body));
+    let canonical = shared_proto::signing::backup_put_payload(
+        &user_id,
+        ts,
+        &sha256_hex,
+        overwrite,
+        &recovery_pub_hex,
+    );
+    verify_pubkey_sig(&user.ik_sign_pub, &canonical, &sig_hex)?;
+
+    let _guard = st.backup_lock.lock().await;
+    let existing = st
+        .db
+        .get_backup_meta(&user_id)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+
+    if let Some(meta) = &existing {
+        if meta.sha256 == sha256_hex && meta.size == body.len() as i64 {
+            // Idempotent duplicate upload: do not allocate a new version.
+            return Ok(Json(BackupPutResp {
+                ok: true,
+                version: meta.current_version,
+                size: meta.size,
+                sha256: meta.sha256.clone(),
+                updated_at_ms: meta.updated_at * 1000,
+                duplicate: true,
+            }));
+        }
+        if !overwrite {
+            return Err((
+                StatusCode::CONFLICT,
+                format!(
+                    "backup already exists at version {}; set overwrite=1 to replace",
+                    meta.current_version
+                ),
+            ));
+        }
+    }
+
+    let version = existing
+        .as_ref()
+        .map(|m| m.current_version + 1)
+        .unwrap_or(1);
+    let dir = st
+        .cfg
+        .data_dir
+        .join("backups")
+        .join(backup_dir_name(&user_id));
+    tokio::fs::create_dir_all(&dir)
+        .await
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    let final_path = dir.join(format!("v{version:08}.lanwx"));
+    let tmp_path = dir.join(format!("v{version:08}.lanwx.tmp"));
+    tokio::fs::write(&tmp_path, &body)
+        .await
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    tokio::fs::rename(&tmp_path, &final_path)
+        .await
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+
+    let updated_at = now_secs();
+    let stored_path = final_path.to_string_lossy().into_owned();
+    if let Err(e) = st.db.save_backup_version(
+        &user_id,
+        version,
+        &sha256_hex,
+        body.len() as i64,
+        &stored_path,
+        &recovery_pub,
+        &kdf_algo,
+        kdf_iterations,
+        &salt,
+        updated_at,
+    ) {
+        let _ = tokio::fs::remove_file(&final_path).await;
+        return Err((StatusCode::INTERNAL_SERVER_ERROR, e.to_string()));
+    }
+
+    // Keep the current version plus the two most recent previous versions.
+    if let Ok(versions) = st.db.list_backup_versions(&user_id) {
+        for old in versions.into_iter().filter(|v| v.version <= version - 3) {
+            let _ = st.db.delete_backup_version(&user_id, old.version);
+            let _ = tokio::fs::remove_file(&old.storage_path).await;
+        }
+    }
+
+    Ok(Json(BackupPutResp {
+        ok: true,
+        version,
+        size: body.len() as i64,
+        sha256: sha256_hex,
+        updated_at_ms: updated_at * 1000,
+        duplicate: false,
+    }))
+}
+
+async fn backup_download(
+    State(st): State<Arc<AppState>>,
+    Query(q): Query<BackupDownloadQuery>,
+    headers: HeaderMap,
+) -> Result<Response, (StatusCode, String)> {
+    let user_id = hdr(&headers, "x-user-id")
+        .ok_or((StatusCode::UNAUTHORIZED, "missing X-User-Id".into()))?;
+    let ts: i64 = hdr(&headers, "x-timestamp")
+        .and_then(|s| s.parse().ok())
+        .ok_or((StatusCode::UNAUTHORIZED, "missing X-Timestamp".into()))?;
+    let sig_hex = hdr(&headers, "x-signature")
+        .ok_or((StatusCode::UNAUTHORIZED, "missing X-Signature".into()))?;
+    require_fresh_ts(ts)?;
+
+    let meta = st
+        .db
+        .get_backup_meta(&user_id)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .ok_or((StatusCode::NOT_FOUND, "no migration backup for this account".into()))?;
+
+    let auth_mode = hdr(&headers, "x-backup-auth").unwrap_or_else(|| "identity".into());
+    if auth_mode.eq_ignore_ascii_case("recovery") {
+        let canonical = shared_proto::signing::backup_recover_payload(&user_id, ts);
+        verify_pubkey_sig(&meta.recovery_pub, &canonical, &sig_hex)?;
+    } else {
+        let user = st
+            .db
+            .get_user(&user_id)
+            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+            .ok_or((StatusCode::UNAUTHORIZED, "unknown user".into()))?;
+        let canonical = shared_proto::signing::backup_get_payload(&user_id, ts);
+        verify_pubkey_sig(&user.ik_sign_pub, &canonical, &sig_hex)?;
+    }
+
+    let version = q.version.unwrap_or(meta.current_version);
+    if version < 1 || version > meta.current_version {
+        return Err((StatusCode::NOT_FOUND, "backup version not found".into()));
+    }
+    let rec = st
+        .db
+        .get_backup_version(&user_id, version)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .ok_or((StatusCode::NOT_FOUND, "backup version expired".into()))?;
+    let bytes = tokio::fs::read(&rec.storage_path)
+        .await
+        .map_err(|_| (StatusCode::NOT_FOUND, "backup file missing".into()))?;
+    let digest = hex::encode(Sha256::digest(&bytes));
+    if digest != rec.sha256 || bytes.len() as i64 != rec.size {
+        return Err((
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "stored backup integrity check failed".into(),
+        ));
+    }
+
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, "application/octet-stream")
+        .header(header::CONTENT_LENGTH, bytes.len())
+        .header("x-backup-version", version)
+        .header("x-backup-sha256", rec.sha256)
+        .header(
+            header::CONTENT_DISPOSITION,
+            format!("attachment; filename=\"lanwechat-backup-v{version}.lanwx\""),
+        )
+        .body(Body::from(bytes))
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
+}
+
+async fn backup_versions(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let user_id = hdr(&headers, "x-user-id")
+        .ok_or((StatusCode::UNAUTHORIZED, "missing X-User-Id".into()))?;
+    let ts: i64 = hdr(&headers, "x-timestamp")
+        .and_then(|s| s.parse().ok())
+        .ok_or((StatusCode::UNAUTHORIZED, "missing X-Timestamp".into()))?;
+    let sig_hex = hdr(&headers, "x-signature")
+        .ok_or((StatusCode::UNAUTHORIZED, "missing X-Signature".into()))?;
+    require_fresh_ts(ts)?;
+    let user = st
+        .db
+        .get_user(&user_id)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .ok_or((StatusCode::UNAUTHORIZED, "unknown user".into()))?;
+    let canonical = shared_proto::signing::backup_get_payload(&user_id, ts);
+    verify_pubkey_sig(&user.ik_sign_pub, &canonical, &sig_hex)?;
+    let versions = st
+        .db
+        .list_backup_versions(&user_id)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    Ok(Json(serde_json::json!({
+        "versions": versions.into_iter().map(|v| serde_json::json!({
+            "version": v.version,
+            "size": v.size,
+            "sha256": v.sha256,
+            "created_at": v.created_at,
+        })).collect::<Vec<_>>()
+    })))
 }

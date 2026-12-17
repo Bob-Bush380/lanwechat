@@ -3,6 +3,7 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 
+use anyhow::Context;
 use bytes::Bytes;
 use crypto_e2ee::identity::IdentityKeyPair;
 use futures_util::{SinkExt, StreamExt};
@@ -15,6 +16,7 @@ use prost::Message as ProstMessage;
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use rustls::{ClientConfig, DigitallySignedStruct, Error as RustlsError, SignatureScheme};
+use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use shared_proto::relay::{
     server_envelope, AuthResponse, ServerEnvelope, TargetType,
@@ -422,6 +424,219 @@ pub async fn update_profile_http(
         );
     }
     Ok(())
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct RemoteBackupMeta {
+    pub exists: bool,
+    #[serde(default)]
+    pub user_id: String,
+    #[serde(default)]
+    pub version: i64,
+    #[serde(default)]
+    pub size: i64,
+    #[serde(default)]
+    pub sha256: String,
+    #[serde(default)]
+    pub updated_at: i64,
+    #[serde(default)]
+    pub recovery_pub_hex: String,
+    #[serde(default)]
+    pub kdf: RemoteBackupKdf,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct RemoteBackupKdf {
+    #[serde(default)]
+    pub algorithm: String,
+    #[serde(default)]
+    pub iterations: u32,
+    #[serde(default)]
+    pub salt_hex: String,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct BackupUploadResult {
+    pub version: i64,
+    pub size: i64,
+    pub sha256: String,
+    #[serde(default)]
+    pub updated_at_ms: i64,
+    #[serde(default)]
+    pub duplicate: bool,
+}
+
+pub struct DownloadedBackup {
+    pub bytes: Vec<u8>,
+    pub version: Option<i64>,
+}
+
+fn backup_query_escape(s: &str) -> String {
+    let mut out = String::new();
+    for b in s.as_bytes() {
+        if b.is_ascii_alphanumeric() || matches!(*b, b'-' | b'_' | b'.' | b'~') {
+            out.push(*b as char);
+        } else {
+            out.push_str(&format!("%{:02X}", b));
+        }
+    }
+    out
+}
+
+fn json_error(status: StatusCode, bytes: &[u8]) -> anyhow::Error {
+    let body = String::from_utf8_lossy(bytes);
+    let detail = body.trim();
+    if detail.is_empty() {
+        anyhow::anyhow!("HTTP {status}")
+    } else {
+        anyhow::anyhow!("HTTP {status}: {detail}")
+    }
+}
+
+pub async fn fetch_backup_meta(
+    addr: &str,
+    tls_cfg: Arc<ClientConfig>,
+    user_id: &str,
+) -> anyhow::Result<RemoteBackupMeta> {
+    let mut client = HttpsClient::connect(addr, tls_cfg).await?;
+    let path = format!("/api/v1/backup/meta?user_id={}", backup_query_escape(user_id));
+    let (status, bytes) = client
+        .request(Method::GET, &path, addr, &[], Vec::new())
+        .await?;
+    client.close();
+    if !status.is_success() {
+        return Err(json_error(status, &bytes));
+    }
+    let meta: RemoteBackupMeta =
+        serde_json::from_slice(&bytes).context("invalid backup metadata response")?;
+    Ok(meta)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn upload_migration_backup(
+    addr: &str,
+    tls_cfg: Arc<ClientConfig>,
+    user_id: &str,
+    identity: &IdentityKeyPair,
+    package: &[u8],
+    recovery_pub_hex: &str,
+    salt_hex: &str,
+    kdf_iterations: u32,
+    kdf_algorithm: &str,
+    overwrite: bool,
+) -> anyhow::Result<BackupUploadResult> {
+    if package.is_empty() {
+        anyhow::bail!("备份包为空");
+    }
+    let digest_hex = hex::encode(Sha256::digest(package));
+    let ts = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0);
+    let canonical = shared_proto::signing::backup_put_payload(
+        user_id,
+        ts,
+        &digest_hex,
+        overwrite,
+        recovery_pub_hex,
+    );
+    let sig_hex = hex::encode(identity.sign(canonical.as_bytes()));
+    let headers = vec![
+        ("Content-Type", "application/octet-stream".to_string()),
+        ("X-User-Id", user_id.to_string()),
+        ("X-Timestamp", ts.to_string()),
+        ("X-Signature", sig_hex),
+        ("X-Backup-Recovery-Pub", recovery_pub_hex.to_string()),
+        ("X-Backup-Kdf-Algo", kdf_algorithm.to_string()),
+        ("X-Backup-Kdf-Iterations", kdf_iterations.to_string()),
+        ("X-Backup-Salt", salt_hex.to_string()),
+        ("X-Backup-Overwrite", if overwrite { "1" } else { "0" }.to_string()),
+    ];
+    let mut client = HttpsClient::connect(addr, tls_cfg).await?;
+    let (status, bytes) = client
+        .request(Method::PUT, "/api/v1/backup", addr, &headers, package.to_vec())
+        .await?;
+    client.close();
+    if !status.is_success() {
+        return Err(json_error(status, &bytes));
+    }
+    let parsed: BackupUploadResult =
+        serde_json::from_slice(&bytes).context("invalid backup upload response")?;
+    Ok(parsed)
+}
+
+pub async fn download_migration_backup_identity(
+    addr: &str,
+    tls_cfg: Arc<ClientConfig>,
+    user_id: &str,
+    identity: &IdentityKeyPair,
+    version: Option<i64>,
+) -> anyhow::Result<DownloadedBackup> {
+    let ts = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0);
+    let canonical = shared_proto::signing::backup_get_payload(user_id, ts);
+    let sig_hex = hex::encode(identity.sign(canonical.as_bytes()));
+    let path = match version {
+        Some(v) => format!("/api/v1/backup?version={v}"),
+        None => "/api/v1/backup".to_string(),
+    };
+    let headers = vec![
+        ("X-User-Id", user_id.to_string()),
+        ("X-Timestamp", ts.to_string()),
+        ("X-Signature", sig_hex),
+        ("X-Backup-Auth", "identity".to_string()),
+    ];
+    let mut client = HttpsClient::connect(addr, tls_cfg).await?;
+    let (status, bytes) = client
+        .request(Method::GET, &path, addr, &headers, Vec::new())
+        .await?;
+    client.close();
+    if !status.is_success() {
+        return Err(json_error(status, &bytes));
+    }
+    Ok(DownloadedBackup {
+        bytes: bytes.to_vec(),
+        version: None,
+    })
+}
+
+pub async fn download_migration_backup_recovery(
+    addr: &str,
+    tls_cfg: Arc<ClientConfig>,
+    user_id: &str,
+    recovery_key: &crypto_e2ee::backup::RecoveryKey,
+    version: Option<i64>,
+) -> anyhow::Result<DownloadedBackup> {
+    let ts = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0);
+    let canonical = shared_proto::signing::backup_recover_payload(user_id, ts);
+    let sig_hex = hex::encode(recovery_key.sign(canonical.as_bytes()));
+    let path = match version {
+        Some(v) => format!("/api/v1/backup?version={v}"),
+        None => "/api/v1/backup".to_string(),
+    };
+    let headers = vec![
+        ("X-User-Id", user_id.to_string()),
+        ("X-Timestamp", ts.to_string()),
+        ("X-Signature", sig_hex),
+        ("X-Backup-Auth", "recovery".to_string()),
+    ];
+    let mut client = HttpsClient::connect(addr, tls_cfg).await?;
+    let (status, bytes) = client
+        .request(Method::GET, &path, addr, &headers, Vec::new())
+        .await?;
+    client.close();
+    if !status.is_success() {
+        return Err(json_error(status, &bytes));
+    }
+    Ok(DownloadedBackup {
+        bytes: bytes.to_vec(),
+        version: None,
+    })
 }
 
 #[derive(Clone, Debug)]

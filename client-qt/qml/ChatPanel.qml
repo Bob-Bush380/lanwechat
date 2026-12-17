@@ -152,6 +152,8 @@ Item {
             } else if (msg.actionKind === "retry") {
                 items.push({ label: "重试传输", action: "retry", danger: false })
             }
+            if (msg.transferUnavailable && !msg.isMine)
+                items.push({ label: "请求对方重发", action: "requestResend", danger: false })
         }
         items.push({ label: "删除", action: "delete", danger: true })
         msgMenu.model = items
@@ -185,6 +187,12 @@ Item {
         else if (action === "pause" || action === "resume" || action === "retry" || action === "cancelFile") {
             var kind = action === "cancelFile" ? "cancel" : action
             bridge.attachmentAction(m.attachmentId, kind)
+        } else if (action === "requestResend") {
+            // Optional convenience: pre-fill a resend request; never auto-sends.
+            var rname = (m.fileName && m.fileName.length > 0) ? m.fileName : "文件"
+            inputArea.text = "「" + rname + "」已超过服务器 7 天保留期，无法下载，请重新发送一下，谢谢。"
+            inputArea.cursorPosition = inputArea.length
+            inputArea.forceActiveFocus()
         } else if (action === "delete") bridge.deleteMessage(m.msgUuid)
     }
 
@@ -553,10 +561,25 @@ Item {
                                         }
                                     }
                                     Rectangle {
-                                        visible: model.transferState === "failed"
+                                        visible: model.transferState === "failed" || model.transferUnavailable
                                         anchors.fill: parent
-                                        color: "#80000000"
-                                        Icon { anchors.centerIn: parent; name: "retry"; color: "#FFFFFF"; size: 28 }
+                                        color: "#99000000"
+                                        Icon {
+                                            visible: !model.transferUnavailable
+                                            anchors.centerIn: parent
+                                            name: "retry"
+                                            color: "#FFFFFF"
+                                            size: 28
+                                        }
+                                        Text {
+                                            visible: model.transferUnavailable
+                                            anchors.centerIn: parent
+                                            text: "已过期 · 附件不可用"
+                                            color: "#FFFFFF"
+                                            font.family: theme.fontFamily
+                                            font.pixelSize: 12
+                                            font.weight: Font.DemiBold
+                                        }
                                     }
                                     MouseArea {
                                         anchors.fill: parent
@@ -587,7 +610,8 @@ Item {
                                     showProgress: model.showProgress
                                     actionText: model.actionText
                                     actionKind: model.actionKind
-                                    failed: model.failed || model.transferState === "failed"
+                                    unavailable: model.transferUnavailable
+                                    failed: model.failed || (model.transferState === "failed" && !model.transferUnavailable)
                                     onOpenClicked: {
                                         if (model.actionKind !== "none") bridge.attachmentAction(model.attachmentId, model.actionKind)
                                         else bridge.openAttachmentById(model.attachmentId)
@@ -654,6 +678,19 @@ Item {
                                                 anchors.fill: parent
                                                 onClicked: bridge.openAttachmentById(model.attachmentId)
                                             }
+                                            Rectangle {
+                                                visible: model.transferUnavailable
+                                                anchors.fill: parent
+                                                color: "#99000000"
+                                                Text {
+                                                    anchors.centerIn: parent
+                                                    text: "已过期 · 附件不可用"
+                                                    color: "#FFFFFF"
+                                                    font.family: theme.fontFamily
+                                                    font.pixelSize: 12
+                                                    font.weight: Font.DemiBold
+                                                }
+                                            }
                                         }
 
                                         // embedded file
@@ -668,7 +705,8 @@ Item {
                                             showProgress: model.showProgress
                                             actionText: model.actionText
                                             actionKind: model.actionKind
-                                            failed: model.failed || model.transferState === "failed"
+                                            unavailable: model.transferUnavailable
+                                            failed: model.failed || (model.transferState === "failed" && !model.transferUnavailable)
                                             onOpenClicked: {
                                                 if (model.actionKind !== "none") bridge.attachmentAction(model.attachmentId, model.actionKind)
                                                 else bridge.openAttachmentById(model.attachmentId)

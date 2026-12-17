@@ -13,11 +13,12 @@ use hmac::{Hmac, Mac};
 use rand::rngs::OsRng;
 use rand::RngCore;
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
+use serde::{Deserialize, Serialize};
 use sha2::Sha256;
 
 pub use crate::vault::VaultKey;
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct StoredMessage {
     pub local_id: i64,
     pub msg_uuid: String,
@@ -34,7 +35,7 @@ pub struct StoredMessage {
     pub attachment_id: Option<String>,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct ConversationRecord {
     pub conv_id: String,
     pub conv_type: String,
@@ -50,7 +51,7 @@ pub struct ConversationRecord {
     pub member_ids: Vec<String>,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct ContactRecord {
     pub user_id: String,
     pub remark_name: String,
@@ -65,7 +66,7 @@ pub struct ContactRecord {
     pub profile_group: String,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct AttachmentRecord {
     pub attachment_id: String,
     pub msg_uuid: String,
@@ -97,7 +98,7 @@ pub struct AttachmentRecord {
     pub created_at_ms: i64,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct GroupPrefs {
     pub my_alias: String,
     pub muted: bool,
@@ -1939,6 +1940,317 @@ fn read_conversation(conn: &Connection, conv_id: &str) -> rusqlite::Result<Optio
         map_conversation_row,
     )
     .optional()
+}
+
+impl LocalDb {
+    // ---- full-migration backup snapshot export / import -----------------
+
+    pub fn export_ratchet_sessions(&self) -> anyhow::Result<Vec<(String, DoubleRatchetSession)>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare("SELECT peer_id, enc_session FROM ratchet_sessions ORDER BY peer_id")?;
+        let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?)))?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (peer_id, blob) = row?;
+            let pt = self.decrypt(format!("ratchet:{peer_id}").as_bytes(), &blob)?;
+            out.push((peer_id, serde_json::from_slice(&pt)?));
+        }
+        Ok(out)
+    }
+
+    pub fn export_my_sender_keys(&self) -> anyhow::Result<Vec<SenderKeyState>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare("SELECT group_id, enc_state FROM my_sender_keys ORDER BY group_id")?;
+        let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?)))?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (gid, blob) = row?;
+            let pt = self.decrypt(format!("mysk:{gid}").as_bytes(), &blob)?;
+            out.push(serde_json::from_slice(&pt)?);
+        }
+        Ok(out)
+    }
+
+    pub fn export_peer_sender_keys(&self) -> anyhow::Result<Vec<SenderKeyRecord>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT group_id, sender_id, enc_record FROM peer_sender_keys ORDER BY group_id, sender_id",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, Vec<u8>>(2)?,
+            ))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (gid, sid, blob) = row?;
+            let pt = self.decrypt(format!("{gid}:{sid}").as_bytes(), &blob)?;
+            out.push(serde_json::from_slice(&pt)?);
+        }
+        Ok(out)
+    }
+
+    pub fn export_profiles(&self) -> anyhow::Result<Vec<(String, String, String)>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare("SELECT user_id, nickname, avatar FROM profiles ORDER BY user_id")?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    }
+
+    pub fn export_group_prefs(&self) -> anyhow::Result<Vec<(String, GroupPrefs)>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT group_id, my_alias, muted, pinned FROM group_prefs ORDER BY group_id",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                GroupPrefs {
+                    my_alias: r.get(1)?,
+                    muted: r.get::<_, i32>(2)? != 0,
+                    pinned: r.get::<_, i32>(3)? != 0,
+                },
+            ))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    }
+
+    pub fn export_left_groups(&self) -> anyhow::Result<Vec<String>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare("SELECT key FROM settings WHERE key LIKE 'left_group:%'")?;
+        let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+        let mut out = Vec::new();
+        for row in rows {
+            if let Some(gid) = row?.strip_prefix("left_group:") {
+                out.push(gid.to_string());
+            }
+        }
+        out.sort();
+        Ok(out)
+    }
+
+    pub fn export_messages(&self) -> anyhow::Result<Vec<StoredMessage>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT local_id, msg_uuid, conv_id, sender_id, sender_name, msg_type, enc_content,
+                    reply_to_msg_uuid, send_status, created_at_ms, is_revoked, attachment_id
+             FROM messages ORDER BY local_id ASC",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
+                r.get::<_, String>(4)?,
+                r.get::<_, String>(5)?,
+                r.get::<_, Vec<u8>>(6)?,
+                r.get::<_, Option<String>>(7)?,
+                r.get::<_, String>(8)?,
+                r.get::<_, i64>(9)?,
+                r.get::<_, i32>(10)? != 0,
+                r.get::<_, Option<String>>(11)?,
+            ))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (
+                local_id,
+                msg_uuid,
+                conv_id,
+                sender_id,
+                sender_name,
+                msg_type,
+                enc,
+                reply_to,
+                status,
+                created,
+                revoked,
+                attachment_id,
+            ) = row?;
+            let content =
+                String::from_utf8(self.decrypt(format!("msg:{msg_uuid}").as_bytes(), &enc)?)?;
+            out.push(StoredMessage {
+                local_id,
+                msg_uuid,
+                conv_id,
+                sender_id,
+                sender_name,
+                msg_type,
+                content_json: content,
+                reply_to_msg_uuid: reply_to,
+                send_status: status,
+                created_at_ms: created,
+                is_revoked: revoked,
+                attachment_id,
+            });
+        }
+        Ok(out)
+    }
+
+    pub fn export_attachments(&self) -> anyhow::Result<Vec<AttachmentRecord>> {
+        self.list_attachments(None)
+    }
+
+    /// Imports a logical snapshot into a freshly opened restored database.
+    /// Every record is re-encrypted with this database's vault key.
+    #[allow(clippy::too_many_arguments)]
+    pub fn import_chat_snapshot(
+        &self,
+        contacts: &[ContactRecord],
+        profiles: &[(String, String, String)],
+        conversations: &[ConversationRecord],
+        messages: &[StoredMessage],
+        attachments: &[AttachmentRecord],
+        group_prefs: &[(String, GroupPrefs)],
+        left_groups: &[String],
+    ) -> anyhow::Result<()> {
+        {
+            let mut conn = self.conn.lock().unwrap();
+            let tx = conn.transaction()?;
+            for c in contacts {
+                tx.execute(
+                    "INSERT OR REPLACE INTO contacts
+                     (user_id, remark_name, nickname, ik_sign_pub, ik_dh_pub, safety_verified,
+                      key_changed_unacked, blocked, avatar, profile_group)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                    params![
+                        c.user_id,
+                        c.remark_name,
+                        c.nickname,
+                        c.ik_sign_pub,
+                        c.ik_dh_pub,
+                        i32::from(c.safety_verified),
+                        i32::from(c.key_changed_unacked),
+                        i32::from(c.blocked),
+                        c.avatar,
+                        c.profile_group
+                    ],
+                )?;
+            }
+            for (uid, nick, avatar) in profiles {
+                tx.execute(
+                    "INSERT OR REPLACE INTO profiles (user_id, nickname, avatar) VALUES (?1, ?2, ?3)",
+                    params![uid, nick, avatar],
+                )?;
+            }
+            for c in conversations {
+                let members_json = serde_json::to_string(&c.member_ids)?;
+                tx.execute(
+                    "INSERT OR REPLACE INTO conversations
+                     (conv_id, conv_type, peer_id, title, last_msg_preview, last_msg_at_ms,
+                      unread_count, at_me_count, draft_text, is_pinned, is_muted, member_ids_json,
+                      updated_at_ms)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+                    params![
+                        c.conv_id,
+                        c.conv_type,
+                        c.peer_id,
+                        c.title,
+                        c.last_msg_preview,
+                        c.last_msg_at_ms,
+                        c.unread_count as i64,
+                        c.at_me_count as i64,
+                        c.draft_text,
+                        i32::from(c.is_pinned),
+                        i32::from(c.is_muted),
+                        members_json,
+                        c.last_msg_at_ms
+                    ],
+                )?;
+            }
+            for m in messages {
+                let enc = self.encrypt(
+                    format!("msg:{}", m.msg_uuid).as_bytes(),
+                    m.content_json.as_bytes(),
+                )?;
+                let local_id = if m.local_id > 0 {
+                    tx.execute(
+                        "INSERT OR REPLACE INTO messages
+                         (local_id, msg_uuid, conv_id, sender_id, sender_name, msg_type,
+                          enc_content, reply_to_msg_uuid, send_status, created_at_ms,
+                          is_revoked, attachment_id)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+                        params![
+                            m.local_id,
+                            m.msg_uuid,
+                            m.conv_id,
+                            m.sender_id,
+                            m.sender_name,
+                            m.msg_type,
+                            enc,
+                            m.reply_to_msg_uuid,
+                            m.send_status,
+                            m.created_at_ms,
+                            i32::from(m.is_revoked),
+                            m.attachment_id
+                        ],
+                    )?;
+                    m.local_id
+                } else {
+                    tx.execute(
+                        "INSERT OR REPLACE INTO messages
+                         (msg_uuid, conv_id, sender_id, sender_name, msg_type, enc_content,
+                          reply_to_msg_uuid, send_status, created_at_ms, is_revoked, attachment_id)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                        params![
+                            m.msg_uuid,
+                            m.conv_id,
+                            m.sender_id,
+                            m.sender_name,
+                            m.msg_type,
+                            enc,
+                            m.reply_to_msg_uuid,
+                            m.send_status,
+                            m.created_at_ms,
+                            i32::from(m.is_revoked),
+                            m.attachment_id
+                        ],
+                    )?;
+                    tx.last_insert_rowid()
+                };
+                let text_for_index =
+                    serde_json::from_str::<serde_json::Value>(&m.content_json)
+                        .ok()
+                        .and_then(|v| v.get("text").and_then(|t| t.as_str()).map(String::from))
+                        .unwrap_or_default();
+                self.index_text_tx(&tx, local_id, &text_for_index)?;
+            }
+            for (gid, p) in group_prefs {
+                tx.execute(
+                    "INSERT OR REPLACE INTO group_prefs (group_id, my_alias, muted, pinned)
+                     VALUES (?1, ?2, ?3, ?4)",
+                    params![
+                        gid,
+                        p.my_alias,
+                        i32::from(p.muted),
+                        i32::from(p.pinned)
+                    ],
+                )?;
+            }
+            for gid in left_groups {
+                tx.execute(
+                    "INSERT OR REPLACE INTO settings (key, value) VALUES (?1, '1')",
+                    params![format!("left_group:{gid}")],
+                )?;
+            }
+            tx.commit()?;
+        }
+        for a in attachments {
+            self.insert_attachment(a)?;
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]

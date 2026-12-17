@@ -456,9 +456,30 @@ async fn handle_app_request(core: &Arc<AppCore>, req: ipc::AppRequest) -> ipc::A
             ),
             |v| R::Settings(v)
         ),
-        Op::ExportBackup(e) => wrap!(core.export_backup(&e.passphrase, &e.path), empty),
+        Op::ExportBackup(e) => {
+            let result = if e.full_migration {
+                core.export_migration_backup(&e.passphrase, &e.path)
+            } else {
+                core.export_backup(&e.passphrase, &e.path)
+            };
+            wrap!(result, empty)
+        }
         Op::ImportBackup(i) => wrap!(
             core.import_backup(&i.path, &i.passphrase).await,
+            |v| R::Account(v)
+        ),
+        Op::UploadMigrationBackup(u) => wrap!(
+            core.upload_migration_backup(&u.passphrase, u.overwrite).await,
+            empty
+        ),
+        Op::RestoreMigrationBackupFromServer(r) => wrap!(
+            core.restore_migration_backup_from_server(
+                &r.user_id,
+                &r.passphrase,
+                &r.server_addr,
+                &r.server_fingerprint
+            )
+            .await,
             |v| R::Account(v)
         ),
         Op::ListContactGroups(_) => ok_response(R::ContactGroups(core.contact_groups())),

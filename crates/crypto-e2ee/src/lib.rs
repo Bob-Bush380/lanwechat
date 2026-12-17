@@ -5,6 +5,7 @@
 //! - Sender Keys + Signed Group Epoch (Group)
 //! - Streaming Chunked ChaCha20-Poly1305 AEAD (Media & Files)
 
+pub mod backup;
 pub mod chunk_aead;
 pub mod double_ratchet;
 pub mod identity;

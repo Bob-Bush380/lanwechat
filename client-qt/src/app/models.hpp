@@ -19,6 +19,8 @@ struct TransferView {
     double progress = 0.0;
     bool showProgress = false;
     bool failed = false;
+    /// Attachment is permanently unavailable (expired past relay TTL or gone).
+    bool unavailable = false;
     bool completed = false;
     bool active = false;
     bool paused = false;
@@ -106,6 +108,7 @@ public:
         ShowSenderNameRole,
         HighlightedRole,
         CanRevealRole,
+        TransferUnavailableRole,
     };
     explicit MessageModel(QObject* parent = nullptr);
 
@@ -198,6 +201,7 @@ public:
         LocalUrlRole,
         ImageUrlRole,
         TransferStateRole,
+        UnavailableRole,
     };
     explicit AttachmentModel(QObject* parent = nullptr);
 

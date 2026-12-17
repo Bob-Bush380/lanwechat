@@ -76,9 +76,26 @@ TransferView describeAttachment(const Attachment& a) {
         v.actionKind = QStringLiteral("resume");
         v.actionText = QStringLiteral("继续");
     } else if (failed) {
-        v.stateText = QStringLiteral("%1 · 传输失败").arg(formatFileSize(a.file_size));
-        v.actionKind = QStringLiteral("retry");
-        v.actionText = QStringLiteral("重试");
+        const QString code = attachmentErrorCode(QString::fromStdString(a.error));
+        if (code == QLatin1String("FILE_EXPIRED")) {
+            v.unavailable = true;
+            v.failed = false;
+            v.stateText = QStringLiteral("%1 · 已过期，附件不可用").arg(formatFileSize(a.file_size));
+            v.actionKind = QStringLiteral("none");
+        } else if (code == QLatin1String("FILE_NOT_FOUND")) {
+            v.unavailable = true;
+            v.failed = false;
+            v.stateText = QStringLiteral("%1 · 文件不存在，附件不可用").arg(formatFileSize(a.file_size));
+            v.actionKind = QStringLiteral("none");
+        } else if (code == QLatin1String("FILE_QUOTA_EXCEEDED")) {
+            v.stateText = QStringLiteral("%1 · 配额超限，传输失败").arg(formatFileSize(a.file_size));
+            v.actionKind = QStringLiteral("retry");
+            v.actionText = QStringLiteral("重试");
+        } else {
+            v.stateText = QStringLiteral("%1 · 传输失败").arg(formatFileSize(a.file_size));
+            v.actionKind = QStringLiteral("retry");
+            v.actionText = QStringLiteral("重试");
+        }
     } else if (cancelled) {
         v.stateText = QStringLiteral("%1 · 已取消").arg(formatFileSize(a.file_size));
         v.actionKind = QStringLiteral("none");
@@ -239,7 +256,8 @@ QHash<int, QByteArray> MessageModel::roleNames() const {
             {LocalUrlRole, "localUrl"},     {LocalPathRole, "localPath"},
             {AttachmentErrorRole, "attachmentError"},
             {ShowSenderNameRole, "showSenderName"}, {HighlightedRole, "highlighted"},
-            {CanRevealRole, "canReveal"}};
+            {CanRevealRole, "canReveal"},
+            {TransferUnavailableRole, "transferUnavailable"}};
 }
 
 bool MessageModel::computeShowTime(int row) const {
@@ -344,6 +362,7 @@ QVariant MessageModel::roleFor(const Message& msg, int row, int role) const {
             case LocalUrlRole: return fileUrl(a.local_path);
             case AttachmentErrorRole: return QString::fromStdString(a.error);
             case CanRevealRole: return !a.local_path.empty() && QFileInfo::exists(QString::fromStdString(a.local_path));
+            case TransferUnavailableRole: return tv.unavailable;
             default: break;
         }
     }
@@ -366,6 +385,7 @@ QVariant MessageModel::roleFor(const Message& msg, int row, int role) const {
         case LocalUrlRole: return QString();
         case AttachmentErrorRole: return QString();
         case CanRevealRole: return false;
+        case TransferUnavailableRole: return false;
         default: return {};
     }
 }
@@ -566,7 +586,8 @@ QHash<int, QByteArray> AttachmentModel::roleNames() const {
             {ShowProgressRole, "showProgress"}, {ActionTextRole, "actionText"},
             {ActionKindRole, "actionKind"},     {FailedRole, "failed"},
             {LocalUrlRole, "localUrl"},         {ImageUrlRole, "imageUrl"},
-            {TransferStateRole, "transferState"}};
+            {TransferStateRole, "transferState"},
+            {UnavailableRole, "unavailable"}};
 }
 
 QVariant AttachmentModel::data(const QModelIndex& index, int role) const {
@@ -601,6 +622,7 @@ QVariant AttachmentModel::data(const QModelIndex& index, int role) const {
         case ActionTextRole: return tv.actionText;
         case ActionKindRole: return tv.actionKind;
         case FailedRole: return tv.failed;
+        case UnavailableRole: return tv.unavailable;
         default: return {};
     }
 }

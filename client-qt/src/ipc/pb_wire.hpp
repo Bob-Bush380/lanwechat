@@ -375,6 +375,8 @@ struct AppRequest {
         ListContactGroups = 36,
         SaveContactGroups = 37,
         UpdateProfile = 38,
+        UploadMigrationBackup = 39,
+        RestoreMigrationBackupFromServer = 40,
     };
 
     Kind kind = Kind::GetAppState;
@@ -686,10 +688,21 @@ inline std::vector<uint8_t> encodeAppRequest(const AppRequest& r) {
         case AppRequest::Kind::ExportBackup:
             s.writeString(1, r.text1);
             s.writeString(2, r.text2);
+            s.writeBool(3, r.flag1);
             break;
         case AppRequest::Kind::ImportBackup:
             s.writeString(1, r.text1);
             s.writeString(2, r.text2);
+            break;
+        case AppRequest::Kind::UploadMigrationBackup:
+            s.writeString(1, r.text1);
+            s.writeBool(2, r.flag1);
+            break;
+        case AppRequest::Kind::RestoreMigrationBackupFromServer:
+            s.writeString(1, r.text1);
+            s.writeString(2, r.text2);
+            s.writeString(3, r.text3);
+            s.writeString(4, r.text4);
             break;
         case AppRequest::Kind::UpdateProfile:
             s.writeString(1, r.text1);

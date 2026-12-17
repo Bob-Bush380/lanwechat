@@ -10,6 +10,7 @@ Rectangle {
     property string actionText: ""
     property string actionKind: "none"
     property bool failed: false
+    property bool unavailable: false
     signal openClicked()
     signal actionClicked()
 
@@ -64,7 +65,7 @@ Rectangle {
         Text {
             width: parent.width
             text: root.stateText
-            color: root.failed ? theme.danger : theme.muted
+            color: (root.failed || root.unavailable) ? theme.danger : theme.muted
             font.family: theme.fontFamily
             font.pixelSize: 11
             elide: Text.ElideRight

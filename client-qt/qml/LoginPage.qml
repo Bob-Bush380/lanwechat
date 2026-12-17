@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Dialogs
 import QtQuick.Window
 import "components"
 
@@ -11,6 +12,7 @@ Item {
     property alias passwordText: passwordField.text
     property alias confirmText: confirmField.text
     property alias nickText: nickField.text
+    property string restorePassphrase: ""
 
     function submit() {
         if (registerMode)
@@ -349,6 +351,20 @@ Item {
                     bridge.clearLoginError()
                 }
             }
+            Item { width: 1; height: 8 }
+            AppButton {
+                anchors.horizontalCenter: parent.horizontalCenter
+                kind: "link"
+                text: "从备份恢复迁移数据"
+                enabled: !bridge.loginBusy
+                onClicked: {
+                    restoreUserId.text = bridge.myId.length ? bridge.myId : idField.text
+                    restorePass.text = ""
+                    restorePassphrase = ""
+                    restoreError.text = ""
+                    restoreDialog.open()
+                }
+            }
             Item { width: 1; height: 12 }
             Text {
                 width: parent.width
@@ -483,6 +499,114 @@ Item {
                     }
                 }
             }
+        }
+    }
+
+    // ---- Restore from encrypted migration backup (new device) ----
+    Popup {
+        id: restoreDialog
+        width: Math.min(480, root.width - 48)
+        height: 390
+        x: (root.width - width) / 2
+        y: (root.height - height) / 2
+        modal: true
+        closePolicy: Popup.CloseOnEscape
+        padding: 26
+        Overlay.modal: Rectangle { color: "#66000000" }
+        background: DialogSurface { radius: 18 }
+
+        contentItem: Column {
+            spacing: 10
+            Text {
+                text: "从备份恢复迁移数据"
+                color: theme.text
+                font.family: theme.fontFamily
+                font.pixelSize: 21
+                font.weight: Font.DemiBold
+            }
+            Text {
+                width: parent.width
+                text: "从服务器下载或选择本地完整迁移备份，输入独立的备份密码解密并恢复密钥材料与本地聊天数据。备份密码遗忘后无法恢复，服务器也无法找回。"
+                color: theme.muted
+                font.family: theme.fontFamily
+                font.pixelSize: 12
+                wrapMode: Text.WordWrap
+            }
+            Text { text: "账号 ID（从服务器恢复时必填）"; color: theme.subText; font.family: theme.fontFamily; font.pixelSize: 12; font.weight: Font.DemiBold }
+            TextField {
+                id: restoreUserId
+                width: parent.width
+                height: 42
+                placeholder: "例如 alice"
+            }
+            Text { text: "备份密码（与登录密码相互独立）"; color: theme.subText; font.family: theme.fontFamily; font.pixelSize: 12; font.weight: Font.DemiBold }
+            TextField {
+                id: restorePass
+                width: parent.width
+                height: 42
+                password: true
+                placeholder: "至少 8 位"
+                onTextChanged: root.restorePassphrase = text
+                onAccepted: restoreServerBtn.clicked()
+            }
+            Text {
+                id: restoreError
+                width: parent.width
+                color: theme.danger
+                font.family: theme.fontFamily
+                font.pixelSize: 12
+                wrapMode: Text.WordWrap
+            }
+            Row {
+                anchors.right: parent.right
+                spacing: 8
+                AppButton {
+                    height: 36; padH: 14; fontSize: 13; kind: "ghost"; text: "取消"
+                    onClicked: restoreDialog.close()
+                }
+                AppButton {
+                    height: 36; padH: 14; fontSize: 13; kind: "ghost"; text: "选择本地备份文件…"
+                    onClicked: {
+                        if (restorePassphrase.length < 8) {
+                            restoreError.text = "备份密码至少 8 位"
+                            return
+                        }
+                        restoreFileDialog.open()
+                    }
+                }
+                AppButton {
+                    id: restoreServerBtn
+                    height: 36; padH: 16; fontSize: 13; kind: "primary"; text: "从服务器恢复"
+                    onClicked: {
+                        if (restoreUserId.text.trim().length === 0) {
+                            restoreError.text = "请输入要恢复的账号 ID"
+                            return
+                        }
+                        if (restorePassphrase.length < 8) {
+                            restoreError.text = "备份密码至少 8 位"
+                            return
+                        }
+                        restoreDialog.close()
+                        bridge.restoreMigrationBackupFromServer(restoreUserId.text.trim(), restorePassphrase)
+                    }
+                }
+            }
+        }
+    }
+
+    FileDialog {
+        id: restoreFileDialog
+        title: "选择完整迁移备份文件"
+        fileMode: FileDialog.OpenFile
+        nameFilters: ["邻犀备份 (*.lanwx)"]
+        onAccepted: {
+            if (root.restorePassphrase.length < 8) {
+                restoreDialog.open()
+                restoreError.text = "备份密码至少 8 位"
+                return
+            }
+            restoreDialog.close()
+            bridge.importBackup(selectedFile, root.restorePassphrase)
         }
     }
 }

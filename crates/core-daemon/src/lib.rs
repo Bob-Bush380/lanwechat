@@ -8,6 +8,7 @@ pub mod app_core;
 pub mod attachments;
 pub mod ipc_server;
 pub mod local_db;
+pub mod migration_backup;
 pub mod net_client;
 pub mod vault;
 pub mod wire;

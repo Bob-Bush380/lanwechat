@@ -94,6 +94,12 @@ pub fn load_or_create_vault_key(data_dir: &Path) -> anyhow::Result<VaultKey> {
     }
 }
 
+/// Writes a restored vault key in the current platform's protected format.
+/// Used only after an explicit, password-verified migration restore.
+pub fn save_vault_key_file(path: &Path, key: &VaultKey) -> anyhow::Result<()> {
+    write_new_key(path, key)
+}
+
 #[cfg(windows)]
 fn write_new_key(path: &Path, key: &VaultKey) -> anyhow::Result<()> {
     let protected = protect_dpapi(&key.0)?;

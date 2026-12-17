@@ -35,8 +35,13 @@ use crate::attachments::{
     UploadOutcome, UPLOAD_CHUNK_SIZE,
 };
 use crate::local_db::{
-    AttachmentRecord, ContactRecord, ConversationRecord, LocalDb, StoredMessage,
+    AttachmentRecord, ContactRecord, ConversationRecord, GroupPrefs, LocalDb, StoredMessage,
     VaultKey,
+};
+use crate::migration_backup::{
+    build_migration_package, open_migration_package, MigrationPayload, ProfileSnapshotEntry,
+    GroupPrefsSnapshotEntry, RatchetSnapshotEntry, BACKUP_KDF_ALGORITHM, MIGRATION_FORMAT,
+    MIGRATION_KIND,
 };
 use crate::net_client::{self, build_pinned_tls_config, HttpsClient, NetEvent, NetHandle};use crate::vault;
 use crate::wire::{
@@ -199,6 +204,25 @@ fn load_account_from_db(db: &LocalDb) -> anyhow::Result<Option<Account>> {
         spk,
         opks,
     }))
+}
+
+fn copy_dir_recursive(src: &Path, dst: &Path) -> anyhow::Result<()> {
+    if !src.is_dir() {
+        return Ok(());
+    }
+    std::fs::create_dir_all(dst)?;
+    for entry in std::fs::read_dir(src)? {
+        let entry = entry?;
+        let from = entry.path();
+        let to = dst.join(entry.file_name());
+        if from.is_dir() {
+            copy_dir_recursive(&from, &to)?;
+        } else {
+            std::fs::copy(&from, &to)
+                .with_context(|| format!("copy {} -> {}", from.display(), to.display()))?;
+        }
+    }
+    Ok(())
 }
 
 fn move_dir_contents(src: &Path, dst: &Path) -> anyhow::Result<()> {
@@ -3805,6 +3829,7 @@ impl AppCore {
             &addr,
             &acc.user_id,
             &path,
+            &record.mime_type,
             &header,
             resume_id,
             &bitmap,
@@ -4045,6 +4070,14 @@ impl AppCore {
                 _ => TransferDecision::Continue,
             }
         };
+        // Only a user-paused transfer may reuse its partial bitmap/file.
+        // Retries after failure/completion start cleanly so a stale bitmap
+        // can never skip network requests and verify a zero-filled `.part`.
+        let resume_bitmap: &[u8] = if record.transfer_state == "Paused" {
+            &record.chunk_bitmap
+        } else {
+            &[]
+        };
         let outcome = attachments::download_file(
             &mut client,
             cfg.clone(),
@@ -4052,7 +4085,7 @@ impl AppCore {
             &record.blob_id,
             &header,
             &dest,
-            &record.chunk_bitmap,
+            resume_bitmap,
             &progress,
         )
         .await?;
@@ -4351,21 +4384,131 @@ impl AppCore {
         Ok(())
     }
 
+    fn collect_migration_payload(&self, acc: &Account) -> anyhow::Result<MigrationPayload> {
+        let vault_hex = self.vault.read().unwrap().hex();
+        let (
+            ratchet_sessions,
+            group_states,
+            my_sender_keys,
+            peer_sender_keys,
+            contacts,
+            profiles,
+            conversations,
+            messages,
+            attachments,
+            group_prefs,
+            left_groups,
+        ) = {
+            let db = self.db.lock().unwrap();
+            (
+                db.export_ratchet_sessions()?,
+                db.list_group_states()?,
+                db.export_my_sender_keys()?,
+                db.export_peer_sender_keys()?,
+                db.list_contacts()?,
+                db.export_profiles()?,
+                db.list_conversations()?,
+                db.export_messages()?,
+                db.export_attachments()?,
+                db.export_group_prefs()?,
+                db.export_left_groups()?,
+            )
+        };
+        Ok(MigrationPayload {
+            format: MIGRATION_FORMAT.to_string(),
+            v: crate::migration_backup::MIGRATION_VERSION,
+            user_id: acc.user_id.clone(),
+            nickname: acc.nickname.clone(),
+            avatar: acc.avatar.clone(),
+            exported_at_ms: now_ms(),
+            identity: acc.identity.clone(),
+            spk: acc.spk.clone(),
+            opks: acc.opks.clone(),
+            vault_key_hex: vault_hex,
+            ratchet_sessions: ratchet_sessions
+                .into_iter()
+                .map(|(peer_id, session)| RatchetSnapshotEntry { peer_id, session })
+                .collect(),
+            group_states,
+            my_sender_keys,
+            peer_sender_keys,
+            contacts,
+            profiles: profiles
+                .into_iter()
+                .map(|(user_id, nickname, avatar)| ProfileSnapshotEntry {
+                    user_id,
+                    nickname,
+                    avatar,
+                })
+                .collect(),
+            conversations,
+            messages,
+            attachments,
+            group_prefs: group_prefs
+                .into_iter()
+                .map(|(group_id, prefs)| GroupPrefsSnapshotEntry { group_id, prefs })
+                .collect(),
+            left_groups,
+        })
+    }
+
+    /// Creates a v2 full-migration backup containing identity/prekey material,
+    /// ratchet/group key state, the local vault key and an encrypted logical
+    /// snapshot of local chat data. Forward-secrecy note: ratchet keys and
+    /// prekeys are deliberately retained inside this encrypted package so
+    /// historical ciphertext remains decryptable after migration; the package
+    /// is protected by the user's independent backup password and never
+    /// uploaded in plaintext.
+    pub fn export_migration_backup(&self, passphrase: &str, path: &str) -> anyhow::Result<()> {
+        let acc = self.require_account()?;
+        if passphrase.chars().count() < 8 {
+            anyhow::bail!("备份密码至少 8 位");
+        }
+        let payload = self.collect_migration_payload(&acc)?;
+        let pkg = build_migration_package(passphrase, &payload)?;
+        std::fs::write(path, &pkg.bytes)?;
+        Ok(())
+    }
+
     pub async fn import_backup(
         self: &Arc<Self>,
         path: &str,
         passphrase: &str,
     ) -> anyhow::Result<ipc::Account> {
         let raw = std::fs::read(path)?;
-        let v: serde_json::Value = serde_json::from_slice(&raw)?;
+        let v: serde_json::Value = serde_json::from_slice(&raw)
+            .map_err(|_| anyhow::anyhow!("备份文件已损坏：无法解析备份格式"))?;
+        let version = v.get("v").and_then(|x| x.as_u64()).unwrap_or(0);
+        let is_migration = v.get("format").and_then(|x| x.as_str()) == Some(MIGRATION_FORMAT)
+            || v.get("kind").and_then(|x| x.as_str()) == Some(MIGRATION_KIND)
+            || version >= 2;
+        if is_migration {
+            return self.restore_migration_package_bytes(&raw, passphrase).await;
+        }
+        if version != 1 {
+            anyhow::bail!("备份版本不兼容或格式无法识别");
+        }
         let uid = v["user_id"].as_str().unwrap_or_default().to_string();
         let nickname = v["nickname"].as_str().unwrap_or_default().to_string();
         let avatar = v["avatar"].as_str().unwrap_or_default().to_string();
         let blob = hex::decode(v["blob"].as_str().unwrap_or_default())?;
-        let identity = IdentityKeyPair::import_encrypted_backup(&blob, passphrase)?;
+        let identity = IdentityKeyPair::import_encrypted_backup(&blob, passphrase)
+            .map_err(|_| anyhow::anyhow!("备份密码错误或身份备份已损坏"))?;
+        if uid.is_empty() {
+            anyhow::bail!("备份文件已损坏：账号信息为空");
+        }
 
+        let current = self.account.read().unwrap().clone();
+        if let Some(acc) = &current {
+            if acc.user_id == uid && acc.identity.sign_public != identity.sign_public {
+                anyhow::bail!(
+                    "本地已存在账号 {}，但本地身份密钥与备份不一致；为保护现有密钥已取消恢复。请先导出当前备份或移除该本地账号。",
+                    uid
+                );
+            }
+        }
         let current_uid = self.account_summary().map(|(u, _)| u);
-        if current_uid.as_deref() != Some(&uid) {
+        if current_uid.as_deref() != Some(uid.as_str()) {
             self.switch_account_storage(&uid, true)?;
         }
         let spk = SignedPreKey::generate(1, &identity);
@@ -4401,6 +4544,275 @@ impl AppCore {
             )
             .await;
         }
+        let acc = self.require_account()?;
+        Ok(account_proto(&acc, &self.settings_data()))
+    }
+
+    async fn restore_migration_package_bytes(
+        self: &Arc<Self>,
+        raw: &[u8],
+        passphrase: &str,
+    ) -> anyhow::Result<ipc::Account> {
+        let (_env, payload) = open_migration_package(raw, passphrase)?;
+        let uid = payload.user_id.trim().to_string();
+        if uid.is_empty() || uid.len() > 64 {
+            anyhow::bail!("备份文件已损坏：账号信息无效");
+        }
+        let safe = sanitize_account_dir(&uid);
+        let target_dir = self.data_dir.join(&safe);
+        let target_chat_data = target_dir.join("chat_data");
+        let target_db_path = target_chat_data.join("messages.db");
+        let target_vault_path = target_chat_data.join("vault.key");
+
+        let current_acc = self.account.read().unwrap().clone();
+        if let Some(acc) = &current_acc {
+            if acc.user_id == uid && acc.identity.sign_public != payload.identity.sign_public {
+                anyhow::bail!(
+                    "本地已存在账号 {}，但本地身份密钥与备份不一致；为保护现有密钥已取消恢复。原数据未改动，请先导出当前备份或移除该本地账号后重试。",
+                    uid
+                );
+            }
+        }
+
+        let ts = now_ms();
+        let had_existing = target_db_path.is_file() || target_vault_path.is_file();
+        let snapshot_dir = self
+            .data_dir
+            .join("_restore_backups")
+            .join(format!("{}-{}", safe, ts));
+        let mut rollback_path: Option<PathBuf> = None;
+        if had_existing {
+            // Chat data is the only thing replaced by restore; snapshot it for rollback.
+            if target_chat_data.is_dir() {
+                copy_dir_recursive(&target_chat_data, &snapshot_dir.join("chat_data"))?;
+                rollback_path = Some(snapshot_dir.clone());
+            }
+        }
+
+        let active_matches_target = self.current_account_dir() == target_dir
+            && current_acc.as_ref().map(|a| a.user_id == uid).unwrap_or(false);
+        let mut hold_dir: Option<PathBuf> = None;
+        if active_matches_target {
+            // Close the currently open target database before replacing its files.
+            let hold_root = self.data_dir.join(format!("_restore_hold-{}", ts));
+            let hold_chat = hold_root.join("chat_data");
+            std::fs::create_dir_all(&hold_chat)?;
+            let hold_vault = vault::load_or_create_vault_key(&hold_chat)?;
+            let hold_db = LocalDb::open(&hold_chat.join("messages.db"), hold_vault.clone())?;
+            *self.db.lock().unwrap() = hold_db;
+            *self.vault.write().unwrap() = hold_vault;
+            *self.account_dir.write().unwrap() = hold_root.clone();
+            hold_dir = Some(hold_root);
+        }
+
+        if target_chat_data.exists() {
+            std::fs::remove_dir_all(&target_chat_data)
+                .with_context(|| format!("清理目标目录失败：{}", target_chat_data.display()))?;
+        }
+        std::fs::create_dir_all(&target_chat_data)?;
+        std::fs::create_dir_all(target_dir.join("chat_files/thumbs"))?;
+
+        let vault_bytes: [u8; 32] = hex::decode(&payload.vault_key_hex)
+            .map_err(|_| anyhow::anyhow!("备份文件已损坏：本地数据库密钥无效"))?
+            .try_into()
+            .map_err(|_| anyhow::anyhow!("备份文件已损坏：本地数据库密钥长度无效"))?;
+        let restored_vault = VaultKey::from_bytes(vault_bytes);
+        vault::save_vault_key_file(&target_vault_path, &restored_vault)?;
+        let new_db = LocalDb::open(&target_db_path, restored_vault.clone())?;
+        new_db.save_identity(
+            &uid,
+            &payload.nickname,
+            &payload.identity,
+            &payload.spk,
+            &payload.opks,
+        )?;
+        new_db.update_account_profile(&payload.nickname, &payload.avatar)?;
+        for r in &payload.ratchet_sessions {
+            new_db.save_ratchet_session(&r.peer_id, &r.session)?;
+        }
+        for g in &payload.group_states {
+            new_db.save_group_state(g)?;
+        }
+        for sk in &payload.my_sender_keys {
+            new_db.save_my_sender_key(sk)?;
+        }
+        for rec in &payload.peer_sender_keys {
+            new_db.save_peer_sender_key(rec)?;
+        }
+        let profiles: Vec<(String, String, String)> = payload
+            .profiles
+            .iter()
+            .map(|p| (p.user_id.clone(), p.nickname.clone(), p.avatar.clone()))
+            .collect();
+        let group_prefs: Vec<(String, GroupPrefs)> = payload
+            .group_prefs
+            .iter()
+            .map(|g| (g.group_id.clone(), g.prefs.clone()))
+            .collect();
+        new_db.import_chat_snapshot(
+            &payload.contacts,
+            &profiles,
+            &payload.conversations,
+            &payload.messages,
+            &payload.attachments,
+            &group_prefs,
+            &payload.left_groups,
+        )?;
+
+        let prev_settings = self.settings_data();
+        let _ = new_db.set_setting("theme", &prev_settings.theme);
+        let _ = new_db.set_setting("enter_sends", if prev_settings.enter_sends { "1" } else { "0" });
+        let _ = new_db.set_setting("close_to_tray", if prev_settings.close_to_tray { "1" } else { "0" });
+        let _ = new_db.set_setting("notifications", if prev_settings.notifications { "1" } else { "0" });
+        if !prev_settings.server_addr.is_empty() {
+            let _ = new_db.set_setting("server_addr", &prev_settings.server_addr);
+            let _ = new_db.set_setting("relay_addr", &prev_settings.server_addr);
+        }
+        if !prev_settings.server_fingerprint.is_empty() {
+            let _ = new_db.set_setting("server_fingerprint", &prev_settings.server_fingerprint);
+        }
+        let loaded_settings = load_settings_from_db(&new_db)?;
+
+        if let Some(net) = self.net.lock().await.take() {
+            net.shutdown().await;
+        }
+        self.logged_in.store(false, Ordering::SeqCst);
+        *self.connection.write().unwrap() = "offline".into();
+
+        let restored_account = Account {
+            user_id: uid.clone(),
+            nickname: payload.nickname.clone(),
+            avatar: payload.avatar.clone(),
+            identity: payload.identity.clone(),
+            spk: payload.spk.clone(),
+            opks: payload.opks.clone(),
+        };
+        *self.db.lock().unwrap() = new_db;
+        *self.vault.write().unwrap() = restored_vault;
+        *self.account_dir.write().unwrap() = target_dir.clone();
+        *self.account.write().unwrap() = Some(restored_account.clone());
+        *self.settings.write().unwrap() = loaded_settings;
+        self.presence.write().unwrap().clear();
+        std::fs::write(self.data_dir.join("active_account"), &safe)?;
+        if let Some(h) = hold_dir {
+            let _ = std::fs::remove_dir_all(h);
+        }
+
+        if let Some(p) = rollback_path {
+            self.toast(
+                format!(
+                    "完整迁移备份已恢复；恢复前的本地数据已备份到 {}（崩溃或异常时可回滚该目录）",
+                    p.display()
+                ),
+                0,
+            );
+        }
+        Ok(account_proto(&restored_account, &self.settings_data()))
+    }
+
+    pub async fn upload_migration_backup(
+        self: &Arc<Self>,
+        passphrase: &str,
+        overwrite: bool,
+    ) -> anyhow::Result<()> {
+        let acc = self.require_account()?;
+        if passphrase.chars().count() < 8 {
+            anyhow::bail!("备份密码至少 8 位");
+        }
+        let addr = self.server_addr()?;
+        let cfg = self.tls_cfg();
+        let payload = self.collect_migration_payload(&acc)?;
+        let pkg = build_migration_package(passphrase, &payload)?;
+        let res = net_client::upload_migration_backup(
+            &addr,
+            cfg,
+            &acc.user_id,
+            &acc.identity,
+            &pkg.bytes,
+            &pkg.recovery_pub_hex,
+            &pkg.salt_hex,
+            pkg.kdf_iterations,
+            &pkg.kdf_algorithm,
+            overwrite,
+        )
+        .await?;
+        if res.duplicate {
+            self.toast(
+                format!("服务器上已存在相同的完整迁移备份（版本 {}），未重复上传", res.version),
+                0,
+            );
+        } else {
+            self.toast(
+                format!(
+                    "完整迁移备份已上传到服务器（版本 {}，{} 字节）",
+                    res.version, res.size
+                ),
+                0,
+            );
+        }
+        Ok(())
+    }
+
+    pub async fn restore_migration_backup_from_server(
+        self: &Arc<Self>,
+        user_id: &str,
+        passphrase: &str,
+        server_addr: &str,
+        server_fingerprint: &str,
+    ) -> anyhow::Result<ipc::Account> {
+        let uid = user_id.trim();
+        if uid.is_empty() || uid.len() > 64 {
+            anyhow::bail!("请输入要恢复的账号 ID");
+        }
+        if passphrase.chars().count() < 8 {
+            anyhow::bail!("备份密码至少 8 位");
+        }
+        let normalized = normalize_addr(server_addr);
+        if normalized.is_empty() {
+            anyhow::bail!("尚未选择中继服务器，请先在登录页发现或输入服务器地址");
+        }
+        if let Some(problem) = server_addr_problem(&normalized) {
+            anyhow::bail!("服务器地址不可用：{problem}");
+        }
+        let fp = if server_fingerprint.trim().is_empty() {
+            net_client::probe_server_fingerprint(&normalized).await?
+        } else {
+            server_fingerprint.trim().to_lowercase()
+        };
+        let cfg = build_pinned_tls_config(fp.clone());
+        let meta = net_client::fetch_backup_meta(&normalized, cfg.clone(), uid).await?;
+        if !meta.exists {
+            anyhow::bail!("服务器上不存在账号 {} 的完整迁移备份", uid);
+        }
+        if meta.kdf.algorithm != BACKUP_KDF_ALGORITHM {
+            anyhow::bail!("服务器备份使用了不支持的 KDF 算法：{}", meta.kdf.algorithm);
+        }
+        let salt = hex::decode(&meta.kdf.salt_hex)
+            .map_err(|_| anyhow::anyhow!("服务器备份元数据已损坏：盐值无效"))?;
+        if salt.len() != crypto_e2ee::backup::SALT_LEN {
+            anyhow::bail!("服务器备份元数据已损坏：盐值长度无效");
+        }
+        let derived_pub =
+            crypto_e2ee::backup::recovery_public_from_password(passphrase, &salt, meta.kdf.iterations)
+                .map_err(|_| anyhow::anyhow!("备份参数无效"))?;
+        if hex::encode(derived_pub) != meta.recovery_pub_hex.to_lowercase() {
+            anyhow::bail!("备份密码错误");
+        }
+        let recovery_key =
+            crypto_e2ee::backup::recovery_key_from_password(passphrase, &salt, meta.kdf.iterations)
+                .map_err(|_| anyhow::anyhow!("备份参数无效"))?;
+        let downloaded = net_client::download_migration_backup_recovery(
+            &normalized,
+            cfg,
+            uid,
+            &recovery_key,
+            None,
+        )
+        .await?;
+        self.restore_migration_package_bytes(&downloaded.bytes, passphrase)
+            .await?;
+        // Persist the server used for recovery so the subsequent login reconnects automatically.
+        self.set_server(&normalized, &fp)?;
         let acc = self.require_account()?;
         Ok(account_proto(&acc, &self.settings_data()))
     }

@@ -40,6 +40,33 @@ pub mod signing {
             "lanwechat.update-profile.v1\n{user_id}\n{timestamp_ms}\n{display_name}\n{avatar}\n{group}"
         )
     }
+
+    /// Signed by the account identity key when uploading/replacing the
+    /// encrypted full-migration backup: `PUT /api/v1/backup`.
+    pub fn backup_put_payload(
+        user_id: &str,
+        timestamp_ms: i64,
+        ciphertext_sha256: &str,
+        overwrite: bool,
+        recovery_pub_hex: &str,
+    ) -> String {
+        format!(
+            "lanwechat.backup-put.v1\n{user_id}\n{timestamp_ms}\n{ciphertext_sha256}\n{}\n{recovery_pub_hex}",
+            if overwrite { "1" } else { "0" }
+        )
+    }
+
+    /// Signed by the account identity key when reading backup metadata/versions
+    /// or downloading a backup while logged in: `GET /api/v1/backup*`.
+    pub fn backup_get_payload(user_id: &str, timestamp_ms: i64) -> String {
+        format!("lanwechat.backup-get.v1\n{user_id}\n{timestamp_ms}")
+    }
+
+    /// Signed by the backup-password-derived recovery key on a brand-new device
+    /// that does not yet hold the account identity private key.
+    pub fn backup_recover_payload(user_id: &str, timestamp_ms: i64) -> String {
+        format!("lanwechat.backup-recover.v1\n{user_id}\n{timestamp_ms}")
+    }
 }
 pub const IPC_PROTOCOL_VERSION: u32 = 1;
 

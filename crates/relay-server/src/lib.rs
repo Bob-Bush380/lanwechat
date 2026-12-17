@@ -19,13 +19,15 @@ use tower::Service;
 use tracing::{error, info, warn};
 
 use crate::config::ServerConfig;
-use crate::db::RelayDb;
+use crate::db::{BlobRecord, RelayDb};
 use crate::state::AppState;
 
 pub struct RunningRelayServer {
     pub local_addr: SocketAddr,
     pub cert_fingerprint: String,
     pub handle: JoinHandle<()>,
+    /// Shared relay state (used by tests and cleanup helpers).
+    pub state: std::sync::Arc<AppState>,
 }
 
 pub async fn start_relay_server(cfg: ServerConfig) -> anyhow::Result<RunningRelayServer> {
@@ -49,7 +51,7 @@ pub async fn start_relay_server(cfg: ServerConfig) -> anyhow::Result<RunningRela
 
     let app: Router = http_api::api_router()
         .route("/ws/v1", get(ws::ws_handler))
-        .with_state(app_state);
+        .with_state(app_state.clone());
 
     let listener = TcpListener::bind(cfg.bind_addr).await?;
     let local_addr = listener.local_addr()?;
@@ -101,6 +103,7 @@ pub async fn start_relay_server(cfg: ServerConfig) -> anyhow::Result<RunningRela
         local_addr,
         cert_fingerprint: fp,
         handle,
+        state: app_state,
     })
 }
 
@@ -143,8 +146,10 @@ fn start_mdns_advertisement(cfg: &ServerConfig, fingerprint: &str) -> anyhow::Re
 }
 
 fn spawn_janitor(state: std::sync::Arc<AppState>) {
+    let interval_secs = state.cfg.cleanup_interval_secs.max(1);
     tokio::spawn(async move {
-        let mut tick = tokio::time::interval(std::time::Duration::from_secs(600));
+        let mut tick = tokio::time::interval(std::time::Duration::from_secs(interval_secs));
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
             tick.tick().await;
             run_janitor_once(&state);
@@ -152,18 +157,71 @@ fn spawn_janitor(state: std::sync::Arc<AppState>) {
     });
 }
 
-pub fn run_janitor_once(state: &AppState) {
-    use std::time::{SystemTime, UNIX_EPOCH};
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0);
+/// Deletes a blob's ciphertext directory and metadata row only when no
+/// transfer is actively using it. Returns `Ok(false)` if deferred.
+/// The blob must already be marked `deleting` so no new operation can start.
+pub fn purge_blob_if_idle(
+    state: &std::sync::Arc<AppState>,
+    rec: &BlobRecord,
+) -> std::io::Result<bool> {
+    let active = state.blob_active.lock().unwrap();
+    if active.get(&rec.blob_id).copied().unwrap_or(0) > 0 {
+        return Ok(false);
+    }
+    if !rec.storage_path.is_empty() {
+        match std::fs::remove_dir_all(&rec.storage_path) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e),
+        }
+    }
+    state
+        .db
+        .delete_blob(&rec.blob_id)
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e.to_string()))?;
+    Ok(true)
+}
+
+/// One idempotent cleanup pass. Expired ciphertext (and blobs explicitly
+/// marked for deletion) is purged; rows whose transfer is still active are
+/// deferred to the next pass. Only non-sensitive metadata is logged.
+pub fn run_janitor_once(state: &std::sync::Arc<AppState>) {
+    let now = crate::state::now_secs();
     match state.db.list_expired_blobs(now) {
         Ok(blobs) => {
             for b in blobs {
-                let _ = std::fs::remove_dir_all(&b.storage_path);
-                let _ = state.db.delete_blob(&b.blob_id);
-                info!(blob_id = %b.blob_id, "expired blob purged");
+                if !b.deleting {
+                    if state.db.mark_blob_deleting(&b.blob_id).is_err() {
+                        warn!(upload_id = %b.blob_id, "blob cleanup mark-deleting failed; will retry");
+                        continue;
+                    }
+                }
+                let size = if b.ciphertext_size > 0 {
+                    b.ciphertext_size
+                } else {
+                    b.total_size
+                };
+                match purge_blob_if_idle(state, &b) {
+                    Ok(true) => info!(
+                        upload_id = %b.blob_id,
+                        size,
+                        expired_at = b.expires_at,
+                        "expired blob ciphertext purged"
+                    ),
+                    Ok(false) => info!(
+                        upload_id = %b.blob_id,
+                        size,
+                        expired_at = b.expires_at,
+                        "blob cleanup deferred while transfer active"
+                    ),
+                    Err(e) => warn!(
+                        upload_id = %b.blob_id,
+                        size,
+                        expired_at = b.expires_at,
+                        kind = ?e.kind(),
+                        "blob cleanup failed; will retry"
+                    ),
+                }
             }
         }
         Err(e) => warn!(error = %e, "blob janitor query failed"),

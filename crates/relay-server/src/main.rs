@@ -13,9 +13,14 @@ Options:
   --directory-mode <mode>      strict | lan_visible (default lan_visible)
   --name <name>                Server display name (mDNS/TXT)
   --no-mdns                    Disable mDNS advertisement
-  --max-blob-size <bytes>      Maximum encrypted blob size (default 2 GiB)
-  --blob-ttl-hours <hours>     Blob retention window (default 168)
+  --max-blob-size <bytes>      Maximum encrypted blob size (default 16 GiB)
+  --blob-ttl-hours <hours>     Blob retention window from upload time (default 168 = 7 days)
+  --blob-ttl-days <days>       Blob retention window in days (overrides hours)
+  --cleanup-interval-secs <s>  Expired blob cleanup interval (default 600)
+  --max-storage-bytes <bytes>  Global encrypted blob storage quota (default 20 GiB)
+  --max-storage-per-user-bytes <bytes>  Per-account blob storage quota (default 4 GiB)
   --max-offline-per-user <n>   Offline ciphertext queue cap per user
+  --max-backup-size <bytes>    Maximum encrypted migration backup package size (default 32 MiB)
   --init-self-signed-cert      Generate (or reuse) the TLS certificate and print fingerprint
   --print-fingerprint          Print the server certificate SHA-256 fingerprint and exit
   --generate-config [path]     Write a TOML config template and exit

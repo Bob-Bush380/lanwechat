@@ -7,7 +7,7 @@
 - Windows 11 x86_64，PowerShell 7.6.4
 - `rustc 1.99.1` / `cargo 1.99.1`
 - CMake 4.4.4，Visual Studio 18 2026（MSVC）
-- Qt 6.8.3 `msvc2022_64`（`D:\Qt\6.8.3\msvc2022_64`）
+- Qt 6.12.1 `msvc2022_64`（`D:\Qt\6.12.1\msvc2022_64`）
 - 验证用中继：`127.0.0.1:8443`，`--no-mdns`，数据目录 `tmp\relay`
 - 验证账号：`alice/Alice`、`bob/Bob`、`charlie/Charlie`、`dave/Dave`（协议版本 2）
 

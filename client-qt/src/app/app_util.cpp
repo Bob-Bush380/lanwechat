@@ -167,6 +167,40 @@ QIcon unreadTrayIcon() {
     return QIcon(pm);
 }
 
+QString attachmentErrorCode(const QString& raw) {
+    const QString trimmed = raw.trimmed();
+    const QChar bar = QLatin1Char('|');
+    const int sep = trimmed.indexOf(bar);
+    const QString head = (sep >= 0 ? trimmed.left(sep) : trimmed).trimmed();
+    static const char* const codes[] = {"FILE_EXPIRED", "FILE_NOT_FOUND", "FILE_QUOTA_EXCEEDED"};
+    for (const char* c : codes) {
+        if (head == QLatin1String(c)) return QString::fromLatin1(c);
+    }
+    // Fallback for legacy/raw transport strings that embed the code token.
+    for (const char* c : codes) {
+        if (trimmed.contains(QLatin1String(c))) return QString::fromLatin1(c);
+    }
+    return {};
+}
+
+QString attachmentErrorMessage(const QString& raw) {
+    const QString trimmed = raw.trimmed();
+    if (trimmed.isEmpty()) return QStringLiteral("未知错误");
+    const int sep = trimmed.indexOf(QLatin1Char('|'));
+    if (sep >= 0) {
+        const QString msg = trimmed.mid(sep + 1).trimmed();
+        if (!msg.isEmpty()) return msg;
+    }
+    const QString code = attachmentErrorCode(trimmed);
+    if (code == QLatin1String("FILE_EXPIRED"))
+        return QStringLiteral("该文件已超过服务器 7 天保留期，无法下载，可请发送方重新发送或从本地归档恢复");
+    if (code == QLatin1String("FILE_NOT_FOUND"))
+        return QStringLiteral("文件不存在或已被服务器清理");
+    if (code == QLatin1String("FILE_QUOTA_EXCEEDED"))
+        return QStringLiteral("服务器附件存储配额已超限，请稍后重试或清理旧文件");
+    return trimmed;
+}
+
 QPixmap renderFileBadge(const QString& fileName, int w, int h, bool dark) {
     QPixmap pm(qMax(8, w), qMax(8, h));
     pm.fill(Qt::transparent);

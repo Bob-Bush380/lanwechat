@@ -857,6 +857,43 @@ void AppController::openDataDir() {
     QDesktopServices::openUrl(QUrl::fromLocalFile(target));
 }
 
+void AppController::applyRestoredIdentity(const QString& uid, const QString& nick,
+                                          const QString& avatar) {
+    myId_ = uid;
+    myNick_ = nick;
+    myAvatar_ = avatar;
+    accountExists_ = true;
+    passwordSet_ = false;
+    loginBusy_ = false;
+    loginError_.clear();
+    loggedIn_ = false;
+    emit loggedInChanged();
+    if (!myId_.isEmpty()) {
+        AvatarStore::instance().setUser(myId_, myAvatar_, myNick_.isEmpty() ? myId_ : myNick_);
+        updateAvatarRevision();
+    }
+    emit profileChanged();
+    stopTaskbarFlash();
+    currentConvId_.clear();
+    currentConvTitle_.clear();
+    currentConvSubtitle_.clear();
+    currentIsGroup_ = false;
+    messages_->clear();
+    emit currentConversationChanged();
+    emit conversationSwitched(QString());
+    selectedAddr_ = serverAddr_.isEmpty() ? selectedAddr_ : serverAddr_;
+    selectedFp_ = serverFp_.isEmpty() ? selectedFp_ : serverFp_;
+    if (selectedAddr_.isEmpty()) {
+        discoveryStatus_ = QStringLiteral("正在搜索局域网服务器…");
+    } else {
+        discoveryStatus_ = QStringLiteral("使用已保存的服务器：%1").arg(selectedAddr_);
+    }
+    emit loginStateChanged();
+    setScreen(QStringLiteral("login"));
+    emit loginShown();
+    QTimer::singleShot(120, this, &AppController::discoverServers);
+}
+
 void AppController::exportBackup(const QString& passphrase, const QString& url) {
     const QString path = localPath(url);
     if (path.isEmpty()) return;
@@ -868,10 +905,90 @@ void AppController::exportBackup(const QString& passphrase, const QString& url) 
     req.kind = AppRequest::Kind::ExportBackup;
     req.text1 = ss(passphrase);
     req.text2 = ss(path);
+    req.flag1 = false;
     ipc_->request(req, [this, path](const AppResponse& r) {
-        emit toast(r.ok ? QStringLiteral("备份已导出：") + path
+        emit toast(r.ok ? QStringLiteral("身份密钥备份已导出：") + path
                         : QStringLiteral("导出失败：") + qs(r.error),
                    r.ok ? 0 : 1);
+    });
+}
+
+void AppController::exportMigrationBackup(const QString& passphrase, const QString& url) {
+    const QString path = localPath(url);
+    if (path.isEmpty()) return;
+    if (passphrase.size() < 8) {
+        emit toast(QStringLiteral("备份密码至少 8 位"), 1);
+        return;
+    }
+    AppRequest req;
+    req.kind = AppRequest::Kind::ExportBackup;
+    req.text1 = ss(passphrase);
+    req.text2 = ss(path);
+    req.flag1 = true;
+    ipc_->request(req, [this, path](const AppResponse& r) {
+        emit toast(r.ok ? QStringLiteral("完整迁移备份已导出：") + path
+                        : QStringLiteral("导出失败：") + qs(r.error),
+                   r.ok ? 0 : 1);
+    });
+}
+
+void AppController::uploadMigrationBackup(const QString& passphrase, bool overwrite) {
+    if (passphrase.size() < 8) {
+        emit toast(QStringLiteral("备份密码至少 8 位"), 1);
+        return;
+    }
+    AppRequest req;
+    req.kind = AppRequest::Kind::UploadMigrationBackup;
+    req.text1 = ss(passphrase);
+    req.flag1 = overwrite;
+    ipc_->request(req, [this](const AppResponse& r) {
+        if (!r.ok) emit toast(QStringLiteral("上传失败：") + qs(r.error), 1);
+    });
+}
+
+void AppController::restoreMigrationBackupFromServer(const QString& userId,
+                                                     const QString& passphrase) {
+    const QString uid = userId.trimmed();
+    if (uid.isEmpty()) {
+        setLoginError(QStringLiteral("请输入要恢复的账号 ID"));
+        return;
+    }
+    if (passphrase.size() < 8) {
+        setLoginError(QStringLiteral("备份密码至少 8 位"));
+        return;
+    }
+    if (selectedAddr_.isEmpty()) {
+        setLoginError(QStringLiteral("尚未找到服务器，请稍候或手动输入服务器地址"));
+        discoverServers();
+        return;
+    }
+    if (loginBusy_) return;
+    loginBusy_ = true;
+    loginError_.clear();
+    emit loginStateChanged();
+    AppRequest req;
+    req.kind = AppRequest::Kind::RestoreMigrationBackupFromServer;
+    req.text1 = ss(uid);
+    req.text2 = ss(passphrase);
+    req.text3 = ss(selectedAddr_);
+    req.text4 = ss(selectedFp_);
+    ipc_->request(req, [this, uid](const AppResponse& r) {
+        loginBusy_ = false;
+        if (!r.ok) {
+            loginError_ = QStringLiteral("恢复失败：") + qs(r.error);
+            emit loginStateChanged();
+            return;
+        }
+        QString actual = uid, nick, avatar;
+        if (const auto* acc = std::get_if<ipc::Account>(&r.result)) {
+            actual = qs(acc->user_id);
+            nick = qs(acc->nickname);
+            avatar = qs(acc->avatar);
+        }
+        serverAddr_ = selectedAddr_;
+        serverFp_ = selectedFp_;
+        applyRestoredIdentity(actual, nick, avatar);
+        emit toast(QStringLiteral("迁移备份已恢复，请输入至少 6 位本机登录密码并登录"), 0);
     });
 }
 
@@ -883,10 +1000,52 @@ void AppController::importBackup(const QString& url, const QString& passphrase) 
     req.text1 = ss(path);
     req.text2 = ss(passphrase);
     ipc_->request(req, [this](const AppResponse& r) {
-        emit toast(r.ok ? QStringLiteral("备份已导入，正在重新加载")
-                        : QStringLiteral("导入失败：") + qs(r.error),
-                   r.ok ? 0 : 1);
-        if (r.ok) loadAll();
+        if (!r.ok) {
+            if (screen_ == QStringLiteral("login"))
+                setLoginError(QStringLiteral("恢复失败：") + qs(r.error));
+            else
+                emit toast(QStringLiteral("恢复失败：") + qs(r.error), 1);
+            return;
+        }
+        QString actual, nick, avatar;
+        if (const auto* acc = std::get_if<ipc::Account>(&r.result)) {
+            actual = qs(acc->user_id);
+            nick = qs(acc->nickname);
+            avatar = qs(acc->avatar);
+        }
+        AppRequest stateReq;
+        stateReq.kind = AppRequest::Kind::GetAppState;
+        ipc_->request(stateReq, [this, actual, nick, avatar](const AppResponse& sr) {
+            bool stillLoggedIn = false;
+            if (sr.ok) {
+                if (const auto* st = std::get_if<ipc::AppState>(&sr.result)) {
+                    stillLoggedIn = st->logged_in;
+                    if (!st->server_addr.empty()) {
+                        serverAddr_ = qs(st->server_addr);
+                        selectedAddr_ = serverAddr_;
+                    }
+                    if (!st->server_fingerprint.empty()) {
+                        serverFp_ = qs(st->server_fingerprint);
+                        selectedFp_ = serverFp_;
+                    }
+                }
+            }
+            if (stillLoggedIn) {
+                myId_ = actual.isEmpty() ? myId_ : actual;
+                myNick_ = nick.isEmpty() ? myNick_ : nick;
+                myAvatar_ = avatar.isEmpty() ? myAvatar_ : avatar;
+                accountExists_ = true;
+                loggedIn_ = true;
+                emit loggedInChanged();
+                emit profileChanged();
+                updateAvatarRevision();
+                loadAll();
+                emit toast(QStringLiteral("备份已导入，正在重新加载"), 0);
+            } else {
+                applyRestoredIdentity(actual, nick, avatar);
+                emit toast(QStringLiteral("备份已恢复，请输入至少 6 位本机登录密码并登录"), 0);
+            }
+        });
     });
 }
 
@@ -1828,7 +1987,7 @@ void AppController::tryOpenPendingImage(const QString& attachmentId) {
     const QString state = qs(a->transfer_state).toLower();
     if (state == QStringLiteral("failed")) {
         pendingOpenImages_.remove(attachmentId);
-        emit toast(QStringLiteral("图片加载失败：") + qs(a->error), 1);
+        emit toast(attachmentErrorMessage(qs(a->error)), 1);
         return;
     }
     const QString full = qs(a->local_path);
@@ -1901,6 +2060,14 @@ void AppController::openAttachment(const Attachment& att, bool saveAs, const QSt
         } else {
             QDesktopServices::openUrl(QUrl::fromLocalFile(path));
         }
+        return;
+    }
+
+    const QString errCode = attachmentErrorCode(qs(att.error));
+    if (failed && (errCode == QLatin1String("FILE_EXPIRED") ||
+                   errCode == QLatin1String("FILE_NOT_FOUND") ||
+                   errCode == QLatin1String("FILE_QUOTA_EXCEEDED"))) {
+        emit toast(attachmentErrorMessage(qs(att.error)), 1);
         return;
     }
 
@@ -2168,11 +2335,12 @@ void AppController::handleTransferEvent(const ipc::TransferProgressEvent& e) {
             emit toast(QStringLiteral("文件传输完成"), 0);
             if (pendingOpenImages_.contains(aid))
                 QTimer::singleShot(180, this, [this, aid]() { tryOpenPendingImage(aid); });
-        } else if (pendingOpenImages_.contains(aid)) {
-            pendingOpenImages_.remove(aid);
-            emit toast(QStringLiteral("图片加载失败：") + qs(e.error), 1);
         } else {
-            emit toast(QStringLiteral("文件传输失败：") + qs(e.error), 1);
+            // Show the specific relay reason (expired / not found / quota)
+            // instead of a generic network error.
+            const QString errMsg = attachmentErrorMessage(qs(e.error));
+            pendingOpenImages_.remove(aid);
+            emit toast(errMsg, 1);
         }
     }
 }

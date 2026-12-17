@@ -190,7 +190,7 @@ Item {
                     Text {
                         width: parent.width
                         text: model.sizeText + " · " + model.stateText
-                        color: model.failed ? theme.danger : theme.muted
+                        color: (model.failed || model.unavailable) ? theme.danger : theme.muted
                         font.family: theme.fontFamily
                         font.pixelSize: 12
                         elide: Text.ElideRight

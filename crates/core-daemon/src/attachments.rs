@@ -19,6 +19,43 @@ fn now_ms() -> i64 {
         .unwrap_or(0)
 }
 
+/// Maps relay attachment error codes to stable `CODE|user-prompt` strings.
+/// The relay only sends opaque error codes and never file keys or content.
+pub fn relay_error_display(code: &str) -> Option<String> {
+    match code {
+        "FILE_EXPIRED" => Some(
+            "FILE_EXPIRED|该文件已超过服务器 7 天保留期，无法下载，可请发送方重新发送或从本地归档恢复"
+                .to_string(),
+        ),
+        "FILE_NOT_FOUND" => Some("FILE_NOT_FOUND|文件不存在或已被服务器清理".to_string()),
+        "FILE_QUOTA_EXCEEDED" => Some(
+            "FILE_QUOTA_EXCEEDED|服务器附件存储配额已超限，请稍后重试或清理旧文件".to_string(),
+        ),
+        _ => None,
+    }
+}
+
+/// Extracts a relay JSON error code and returns a user-facing coded error.
+/// Non-code failures keep HTTP status + relay message instead of a generic
+/// "network error" label.
+pub fn format_relay_http_error(context: &str, status: hyper::StatusCode, body: &[u8]) -> String {
+    if let Ok(v) = serde_json::from_slice::<serde_json::Value>(body) {
+        if let Some(code) = v.get("code").and_then(|c| c.as_str()) {
+            if let Some(display) = relay_error_display(code) {
+                return display;
+            }
+            let msg = v
+                .get("message")
+                .and_then(|m| m.as_str())
+                .unwrap_or_default()
+                .trim();
+            return format!("{context} ({status}): {msg}");
+        }
+    }
+    let text = String::from_utf8_lossy(body);
+    format!("{context} ({status}): {}", text.trim())
+}
+
 /// Deletes an already-uploaded blob from the relay so a revoked message does
 /// not leave its ciphertext behind until TTL expiry.
 ///
@@ -49,10 +86,7 @@ pub async fn delete_blob(
 
     let (status, body) = result?;
     if !status.is_success() && status.as_u16() != 404 {
-        anyhow::bail!(
-            "blob delete failed ({status}): {}",
-            String::from_utf8_lossy(&body)
-        );
+        anyhow::bail!("{}", format_relay_http_error("blob delete", status, &body));
     }
     debug!(blob_id = %blob_id, "blob removed from relay");
     Ok(())
@@ -199,6 +233,7 @@ pub async fn upload_file(
     addr: &str,
     uploader_id: &str,
     path: &Path,
+    mime_type: &str,
     header: &FileCryptoHeader,
     resume_upload_id: Option<String>,
     resume_bitmap: &[u8],
@@ -220,6 +255,7 @@ pub async fn upload_file(
         "total_size": total_size,
         "chunk_size": header.chunk_size,
         "upload_id": resume_upload_id,
+        "mime_type": mime_type,
     });
     let (status, body) = client
         .request(
@@ -231,10 +267,7 @@ pub async fn upload_file(
         )
         .await?;
     if !status.is_success() {
-        anyhow::bail!(
-            "blob init failed ({status}): {}",
-            String::from_utf8_lossy(&body)
-        );
+        anyhow::bail!("{}", format_relay_http_error("blob init", status, &body));
     }
     let init_resp: serde_json::Value = serde_json::from_slice(&body)?;
     let upload_id = init_resp["upload_id"]
@@ -304,7 +337,11 @@ pub async fn upload_file(
                     break;
                 }
                 Ok((status, body)) => {
-                    last_err = format!("chunk {idx} upload failed ({status}): {}", String::from_utf8_lossy(&body));
+                    last_err = format_relay_http_error(
+                        &format!("chunk {idx} upload"),
+                        status,
+                        &body,
+                    );
                     if !status.is_server_error() {
                         break;
                     }
@@ -355,7 +392,7 @@ pub async fn upload_file(
                 break;
             }
             Ok((status, body)) => {
-                last_err = format!("blob complete failed ({status}): {}", String::from_utf8_lossy(&body));
+                last_err = format_relay_http_error("blob complete", status, &body);
                 if !status.is_server_error() {
                     break;
                 }
@@ -474,8 +511,12 @@ pub async fn download_file(
                     downloaded_body = Some(body);
                     break;
                 }
-                Ok((status, _)) => {
-                    last_err = format!("chunk {idx} download failed with {status}");
+                Ok((status, body)) => {
+                    last_err = format_relay_http_error(
+                        &format!("chunk {idx} download"),
+                        status,
+                        &body,
+                    );
                     if !status.is_server_error() {
                         break;
                     }
@@ -567,7 +608,7 @@ pub async fn fetch_blob_to_memory(
         .request(hyper::Method::GET, &path, addr, &[], Vec::new())
         .await?;
     if !status.is_success() {
-        anyhow::bail!("blob download failed with {status}");
+        anyhow::bail!("{}", format_relay_http_error("blob download", status, &body));
     }
     if body.len() as u64 > max_bytes {
         anyhow::bail!("blob exceeds in-memory limit");
@@ -586,6 +627,7 @@ pub async fn put_small_blob(
         "total_size": data.len(),
         "chunk_size": UPLOAD_CHUNK_SIZE,
         "upload_id": serde_json::Value::Null,
+        "mime_type": "image/png",
     });
     let (status, body) = client
         .request(
@@ -597,11 +639,11 @@ pub async fn put_small_blob(
         )
         .await?;
     if !status.is_success() {
-        anyhow::bail!("small blob init failed: {status}");
+        anyhow::bail!("{}", format_relay_http_error("small blob init", status, &body));
     }
     let v: serde_json::Value = serde_json::from_slice(&body)?;
     let upload_id = v["upload_id"].as_str().unwrap_or_default().to_string();
-    let (status, _) = client
+    let (status, body) = client
         .request(
             hyper::Method::PUT,
             &format!("/api/v1/blobs/{upload_id}/chunks/0"),
@@ -611,7 +653,7 @@ pub async fn put_small_blob(
         )
         .await?;
     if !status.is_success() {
-        anyhow::bail!("small blob put failed: {status}");
+        anyhow::bail!("{}", format_relay_http_error("small blob upload", status, &body));
     }
     let (status, body) = client
         .request(
@@ -623,7 +665,7 @@ pub async fn put_small_blob(
         )
         .await?;
     if !status.is_success() {
-        anyhow::bail!("small blob complete failed: {status}");
+        anyhow::bail!("{}", format_relay_http_error("small blob complete", status, &body));
     }
     let v: serde_json::Value = serde_json::from_slice(&body)?;
     Ok(v["blob_id"].as_str().unwrap_or(&upload_id).to_string())

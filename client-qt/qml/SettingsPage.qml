@@ -431,12 +431,34 @@ Item {
                 Row {
                     spacing: 8
                     AppButton { height: 36; padH: 16; minWidth: 112; fontSize: 13; kind: "ghost"; text: "打开数据目录"; onClicked: bridge.openDataDir() }
-                    AppButton { height: 36; padH: 16; minWidth: 112; fontSize: 13; kind: "ghost"; text: "导出聊天备份"; onClicked: exportDialog.open() }
+                    AppButton { height: 36; padH: 16; minWidth: 126; fontSize: 13; kind: "ghost"; text: "导出身份密钥备份"; onClicked: exportDialog.open() }
                     AppButton { height: 36; padH: 16; minWidth: 112; fontSize: 13; kind: "ghost"; text: "导入备份"; onClicked: importDialog.open() }
+                }
+                Row {
+                    spacing: 8
+                    AppButton { height: 36; padH: 16; minWidth: 138; fontSize: 13; kind: "ghost"; text: "导出完整迁移备份…"; onClicked: exportMigrationDialog.open() }
+                    AppButton { height: 36; padH: 16; minWidth: 138; fontSize: 13; kind: "ghost"; text: "上传完整迁移备份"; onClicked: settingsPage.openPrompt("上传完整迁移备份", "设置独立备份密码（至少 8 位）", "", true, function(pass) { bridge.uploadMigrationBackup(pass, true) }) }
+                    AppButton { height: 36; padH: 16; minWidth: 118; fontSize: 13; kind: "ghost"; text: "从服务器恢复…"; onClicked: settingsPage.openPrompt("从服务器恢复迁移备份", "输入备份密码（覆盖本地数据前会自动备份）", "", true, function(pass) { bridge.restoreMigrationBackupFromServer(bridge.myId, pass) }) }
                 }
                 Text {
                     width: parent.width
-                    text: "聊天数据库（chat_data）与收发文件（chat_files）按账号分目录保存在文档/lanchat下；可导出加密备份文件。"
+                    text: "身份密钥备份仅保存身份私钥，用于兼容旧版 .lanwx；完整迁移备份额外包含 SPK/OPK、Double Ratchet 会话、群组密钥、本地数据库密钥与本地聊天快照，用于换机恢复历史消息。"
+                    color: theme.muted
+                    font.family: theme.fontFamily
+                    font.pixelSize: 12
+                    wrapMode: Text.Wrap
+                }
+                Text {
+                    width: parent.width
+                    text: "备份密码独立于登录密码，只在本地用于加密备份；服务器只存储密文。备份密码遗忘后无法恢复，服务器也无法帮助找回。"
+                    color: theme.danger
+                    font.family: theme.fontFamily
+                    font.pixelSize: 12
+                    wrapMode: Text.Wrap
+                }
+                Text {
+                    width: parent.width
+                    text: "聊天数据库（chat_data）与收发文件（chat_files）按账号分目录保存在文档/lanchat下；恢复完整迁移备份前会自动将原 chat_data 备份到数据目录的 _restore_backups 下以便回滚。"
                     color: theme.muted
                     font.family: theme.fontFamily
                     font.pixelSize: 12
@@ -560,25 +582,38 @@ Item {
     }
     FileDialog {
         id: exportDialog
-        title: "导出聊天备份"
+        title: "导出身份密钥备份"
         fileMode: FileDialog.SaveFile
         defaultSuffix: "lanwx"
         nameFilters: ["邻犀备份 (*.lanwx)"]
         onAccepted: {
             settingsPage.backupUrl = selectedFile
-            settingsPage.openPrompt("设置备份口令", "口令（至少 8 位）", "", true, function(pass) {
+            settingsPage.openPrompt("设置身份备份口令", "旧版身份备份口令（至少 8 位）", "", true, function(pass) {
                 bridge.exportBackup(pass, settingsPage.backupUrl)
             })
         }
     }
     FileDialog {
+        id: exportMigrationDialog
+        title: "导出完整迁移备份"
+        fileMode: FileDialog.SaveFile
+        defaultSuffix: "lanwx"
+        nameFilters: ["邻犀完整迁移备份 (*.lanwx)"]
+        onAccepted: {
+            settingsPage.backupUrl = selectedFile
+            settingsPage.openPrompt("设置独立备份密码", "完整迁移备份密码（至少 8 位，勿与登录密码相同）", "", true, function(pass) {
+                bridge.exportMigrationBackup(pass, settingsPage.backupUrl)
+            })
+        }
+    }
+    FileDialog {
         id: importDialog
-        title: "导入备份"
+        title: "导入备份（身份密钥 / 完整迁移）"
         fileMode: FileDialog.OpenFile
         nameFilters: ["邻犀备份 (*.lanwx)"]
         onAccepted: {
             settingsPage.importUrl = selectedFile
-            settingsPage.openPrompt("输入备份口令", "口令", "", true, function(pass) {
+            settingsPage.openPrompt("输入备份口令或密码", "输入对应备份的密码", "", true, function(pass) {
                 bridge.importBackup(settingsPage.importUrl, pass)
             })
         }

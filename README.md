@@ -21,7 +21,7 @@ LAN WECHAT 面向家庭、办公室、实验室等可信局域网。它不依赖
 
 - **单聊**：X3DH 首次建链，Double Ratchet 每条消息前进；离线密文补发；未读、草稿、引用；引用预览显示在气泡下方（含发送方与缩略图/文本），已引用的消息不会重复触发引用或覆盖当前引用；不提供消息撤回功能。
 - **群聊**：签名群状态链、Sender Keys 按 epoch 轮换；移出成员后新消息使用新密钥，被移出成员无法解密；支持添加成员、修改群公告、我的群昵称、退出与解散群聊，群信息展示群主/管理员/成员角色与短群 ID。群主解散群聊会清除中继群状态并通知所有成员（离线成员登录后补发）；被移出成员（含离线）会收到通知并清除本地群；离线成员重连后自动补齐落后的群状态链并继续收发新 epoch 消息。
-- **端到端附件**：图片与文件按 1/2/4 MiB 自适应分块，每块独立 AEAD；支持暂停、继续、取消、失败重试与断点续传；下载完成校验 SHA-256。
+- **端到端附件**：图片与文件按 1/2/4 MiB 自适应分块，每块独立 AEAD；支持暂停、继续、取消、失败重试与断点续传；下载完成校验 SHA-256。中继附件密文块自上传起保留 7 天后自动清理，消息记录与文本消息永久保留；过期/不存在/配额超限分别返回明确的 `FILE_EXPIRED` / `FILE_NOT_FOUND` / `FILE_QUOTA_EXCEEDED` 错误码（详见“附件 7 天保留、清理与配额”）。
 - **图片与图片查看器**：图片气泡/缩略图；点击打开全屏图片查看器，支持滚轮缩放、拖动平移、双击 1:1、旋转 90°、`←/→` 切换图片、`Esc` 关闭；查看器顶部按钮与右键菜单支持复制、打印（打印界面内可切换导出为 PDF）、转发到任意会话、定位原消息、另存为、使用系统默认方式打开、在文件夹中显示、旋转与关闭；支持 `Ctrl+C` 复制、`Ctrl+S` 另存为、`Ctrl+P` 打印；聊天图片同样支持右键复制图片；支持粘贴图片与截图后暂存发送。
 - **打印与 PDF 导出**：独立打印界面，支持选择打印机、份数、纸张大小（A4/A3/A5/B5/Letter）、纸张方向、自动填充、自动旋转，并可导出为 PDF 文件。
 - **截屏标注**：全局快捷键 `Ctrl+Alt+A` 框选屏幕，标注工具包含矩形、画笔、马赛克（真实像素块遮罩）、箭头、撤销与重选；完成后暂存到当前会话输入区待发送。
@@ -33,6 +33,7 @@ LAN WECHAT 面向家庭、办公室、实验室等可信局域网。它不依赖
 - **窗口与托盘**：无边框圆角窗口，支持窗口置顶、最小化、最大化/还原与关闭；开启“关闭窗口时最小化到托盘”且托盘可用时，关闭按钮仅隐藏窗口不退出；左键/双击托盘图标恢复主窗口，右键菜单提供“显示主窗口/退出”。
 - **会话与消息管理**：置顶、免打扰、查找聊天内容、删除会话/消息；消息右键支持复制、复制图片、引用、查看/打开附件、另存为、打开所在文件夹、暂停/继续/取消/重试传输、删除；群聊支持 `@昵称` / `@所有人` 提及检测。
 - **本地安全**：身份私钥使用 Windows DPAPI（Linux 为文件权限 + 应用层加密）保护；数据库中的消息正文与附件密钥为应用层 AEAD 密文；按账号分目录 `<data_dir>/<uid>/{chat_data,chat_files}` 存储。
+- **加密迁移备份**：保留旧版 v1 身份密钥备份（`.lanwx`，仅身份私钥）；新增 v2 完整迁移备份（输入独立于登录密码的备份密码，PBKDF2-HMAC-SHA256 210,000 次 + ChaCha20-Poly1305），包含身份私钥、SPK/OPK、本地数据库解密密钥（vault key）、Double Ratchet 会话状态、群组状态与 Sender Keys，以及加密的本地聊天资料快照。支持导出/导入离线备份文件，也支持上传到中继（仅保存密文）后在新设备下载恢复；忘记备份密码将无法恢复，服务器无法找回。
 - **现代圆角风格界面（Qt Quick/QML）**：浅色/深色双主题、5 套主题色（默认微信绿，另有经典蓝、暮光紫、活力橙、玫瑰红）、统一圆角与卡片层级、无边框圆角窗口；登录页采用左侧半屏主题色品牌区 + 右侧表单布局；启动/重连 Splash；应用品牌为「邻犀」。
 - 其余保留项：安全码由核心内部计算但对用户透明（不提供界面展示/导出）、密钥备份、系统托盘与桌面通知。
 
@@ -54,10 +55,10 @@ cargo run -p relay-server --release -- `
 
 ### 2. 构建并启动客户端
 
-Windows（需要 Qt 6.8.3 `msvc2022_64`，包含 Qt Quick / Quick Controls 2，可选 Qt PrintSupport 用于打印与 PDF 导出）：
+Windows（需要 Qt 6.12.1 `msvc2022_64`，包含 Qt Quick / Quick Controls 2，可选 Qt PrintSupport 用于打印与 PDF 导出）：
 
 ```powershell
-cmake -S client-qt -B client-qt/build -DCMAKE_PREFIX_PATH="D:\Qt\6.8.3\msvc2022_64"
+cmake -S client-qt -B client-qt/build -DCMAKE_PREFIX_PATH="D:\Qt\6.12.1\msvc2022_64"
 cmake --build client-qt/build --config Release --target wechat-ui
 .\client-qt\build\Release\wechat-ui.exe
 ```
@@ -119,7 +120,7 @@ start-server.ps1              # 可传 -Port / -Name / -DataDir / -NoMdns / -Log
 
 重新打包会保留 `dist\LanWeChat-Server\server-data`，但该目录不会进入 zip。迁移服务器时必须单独复制整个 `server-data`，否则会生成新证书并导致客户端连接失败。
 
-脚本自动定位 Qt（`-QtDir` 或 `QTDIR`，默认 `D:\Qt\6.8.3\msvc2022_64`），并只对客户端执行 `windeployqt`；支持 `-SkipRust`、`-SkipUi`、`-SkipInstaller`、`-Offline` 等参数。仓库未包含 CI 配置文件，打包以脚本实际行为为准。
+脚本自动定位 Qt（`-QtDir` 或 `QTDIR`，默认 `D:\Qt\6.12.1\msvc2022_64`），并只对客户端执行 `windeployqt`；支持 `-SkipRust`、`-SkipUi`、`-SkipInstaller`、`-Offline` 等参数。仓库未包含 CI 配置文件，打包以脚本实际行为为准。
 
 ### Linux x86_64 / ARM64
 
@@ -154,10 +155,27 @@ sudo systemctl enable --now lanwechat-server
 
 也可解压 `dist/LanWeChat-linux-<arch>/wechat-server-<arch>.tar.gz` 获取中继二进制与 `lanwechat-server.service`。
 
+## 附件 7 天保留、清理与配额
+
+- **消息与附件解耦**：文本消息密文与消息记录永久保存在本地消息库与离线队列中；文件/图片消息只在消息密文描述符中保存 `attachment_id`、`blob_id`、`upload_id` 与加密的 `file_key` 引用等元数据，不内嵌文件二进制。附件密文块单独保存在中继 `<data_dir>/blobs/<upload_id>/`，`blob_objects` 仅记录 `created_at`、`expires_at`、密文大小、MIME 类型与上传者等非敏感元数据。删除附件密文块不会删除任何消息记录、账号或备份数据。
+- **TTL 规则**：`expires_at = 服务器创建时间 + 7 天`（默认 `blob_ttl_hours = 168`），完全使用服务器时间，不信任客户端时间，也不按最后访问时间续期；同一 `upload_id` 被多个接收者引用时共享同一到期时间；已过期的上传会话续传会创建全新的 `upload_id`，不会延长旧对象寿命；文本消息不设 TTL。
+- **惰性校验与错误码**：下载、分块上传、合并与删除操作均实时检查过期和删除标记。已过期返回 HTTP `410` `{"code":"FILE_EXPIRED"}`（不返回任何密文），不存在返回 `404` `FILE_NOT_FOUND`，配额超限返回 `507` `FILE_QUOTA_EXCEEDED`。即使后台清理尚未执行，过期对象也绝不会被下载。
+- **客户端行为**：核心将错误码转换为 `CODE|提示` 并显示在通知与文件状态中：
+  - `FILE_EXPIRED`：该文件已超过服务器 7 天保留期，无法下载，可请发送方重新发送或从本地归档恢复；
+  - `FILE_NOT_FOUND`：文件不存在或已被服务器清理；
+  - `FILE_QUOTA_EXCEEDED`：服务器附件存储配额已超限，请稍后重试或清理旧文件。
+  过期/缺失附件的消息仍保留文本、文件名、大小与类型等元数据，但被标记为“附件不可用”且不提供重试；图片显示“已过期 · 附件不可用”遮罩。消息右键菜单提供可选的“请求对方重发”，仅预填输入框文本，不会自动发送或自动重传。
+- **后台清理与竞态**：中继定时任务每 `cleanup_interval_secs`（默认 600 秒）运行：先为过期对象写入 `deleting` 标记阻止新下载/写入，再在没有任何活跃操作时删除密文目录与 `blob_objects` 行；若仍有流式下载或分块传输进行中，则保留密文并延迟到下一轮清理。清理幂等、可重试、失败仅记录 `upload_id`、大小、过期时间等非敏感信息。下载响应以流式守卫持有时长覆盖整个响应体生命周期；核心客户端先在 `.part` 中分块解密，全部完成并校验 SHA-256 后才原子重命名为成品文件，因此清理或过期不会返回半截文件。
+- **存储配额**：`max_storage_bytes`（全局默认 20 GiB）与 `max_storage_per_user_bytes`（单账号默认 4 GiB）按密文占用统计（明文大小 + 每块 16 字节认证标签），新上传初始化时串行校验配额，超限直接拒绝并返回 `FILE_QUOTA_EXCEEDED`，防止 7 天内异常大量上传打爆磁盘。
+- **配置项**：命令行支持 `--blob-ttl-days` / `--blob-ttl-hours`、`--cleanup-interval-secs`、`--max-storage-bytes`、`--max-storage-per-user-bytes`；TOML 配置支持 `blob_ttl_days` 或 `blob_ttl_hours`、`cleanup_interval_secs`、`max_storage_bytes`、`max_storage_per_user_bytes`。
+- **与迁移备份兼容**：完整迁移备份包只包含密钥材料与加密的本地快照元数据（含附件元数据），不包含任何附件密文块，也不会绕过 TTL。换机恢复后历史文本消息可正常解密；7 天内的附件可重新下载并解密；过期附件在下载时得到明确的 `FILE_EXPIRED` 提示并按“附件不可用”展示。
+
 ## 测试
 
 ```bash
 cargo test --workspace --offline
+cargo test -p core-daemon --offline --test migration_backup
+cargo test -p core-daemon --offline --test attachment_ttl
 cargo test -p core-daemon --offline --test large_file_resume -- --ignored --nocapture
 ```
 
@@ -168,7 +186,26 @@ cargo test -p core-daemon --offline --test large_file_resume -- --ignored --noca
 - 自动发现局域网用户及仅应用对方自选分组；
 - 2.5 MiB 三块附件完整往返与消息撤回禁用；
 - 128 MiB 断点续传（`ignored`，需显式开启）；
-- IPC Token 鉴权与帧编解码。
+- IPC Token 鉴权与帧编解码；
+- 完整迁移备份：正确密码离线恢复并解密离线队列历史密文、错误密码/篡改/空备份/版本不兼容拒绝、旧版 v1 身份备份兼容、服务端重复上传幂等/覆盖版本递增/跨账号鉴权拒绝/恢复密码鉴权/中继密文无明文泄露；换机恢复后历史文本消息可读。
+- 附件 TTL 与清理（`attachment_ttl`）：上传写入 7 天 `expires_at` 与 MIME 元数据、7 天内可下载解密、强制过期但未清理时惰性返回 `FILE_EXPIRED` 且不产生半截文件、清理幂等并从磁盘删除密文与元数据、清理不影响文本消息/附件消息记录/账号/备份、清理后请求返回 `FILE_NOT_FOUND`、活跃传输期间延后清理并在守卫释放后重试成功、全局与单账号配额超限返回 `FILE_QUOTA_EXCEEDED`、迁移备份仅增加附件元数据而不包含附件密文块。
+
+## 完整迁移备份与恢复
+
+- **备份类型区分**：旧版 v1 `.lanwx` 仍可从「设置 → 数据管理」导出/导入，仅备份身份私钥；v2 完整迁移备份使用相同扩展名但包内 `format = lanwechat-migration-backup`、`kind = full-migration`，导入时自动识别。
+- **备份密码**：由用户单独设置（至少 8 位），与登录密码、本机登录口令完全分离；只保存在用户记忆中，客户端不落盘明文，服务器不可见，也不写入日志。**遗忘备份密码后无法恢复，服务器无法帮助找回。**
+- **密码学参数**：备份包 JSON 信封包含 `v=2`、随机 16 字节盐、12 字节随机 nonce、KDF 参数（`PBKDF2-HMAC-SHA256`，210,000 次；当前离线依赖集不包含 Argon2id，故按需求采用 PBKDF2 回退）、`ChaCha20-Poly1305` 密文、独立 16 字节认证标签、SHA-256 完整性摘要、账号 ID/创建时间等元数据及由备份密码派生的恢复公钥。
+- **备份内容**：身份密钥对、登录签名预密钥（SPK）、一次性预密钥（OPK）、本地数据库 vault key、全部 Double Ratchet 会话状态、群组签名状态、我的/对端 Sender Key 记录、群组偏好与本地聊天快照（会话、联系人、消息、附件元数据）。恢复后新设备可解密中继离线队列中的历史密文，并可直接查看迁移的本地历史消息。
+- **服务端接口**（仅存客户端已加密的备份包密文，不解析、不持有备份密码或明文密钥）：
+  - `PUT /api/v1/backup`：账号 Ed25519 身份签名鉴权上传；支持 `overwrite` 覆盖策略、相同内容幂等重复上传、版本号递增与保留最近 3 个版本；
+  - `GET /api/v1/backup[?version=N]`：已登录设备用身份签名下载；全新设备可用由备份密码派生并在上传时登记公钥的 Ed25519 恢复密钥签名下载（`X-Backup-Auth: recovery`）；
+  - `GET /api/v1/backup/meta?user_id=...`：返回账号备份是否存在、当前版本、大小、SHA-256、KDF 公共参数与恢复公钥；
+  - `GET /api/v1/backup/versions`：账号身份签名鉴权列出保留版本。
+  - 默认单包上限 32 MiB（可用 `--max-backup-size` 调整），空包、超限、错误签名与非本人账号访问均会被拒绝。
+- **旧设备流程**：设置 → 数据管理 → 导出完整迁移备份（离线文件，主密码本地加密）或上传完整迁移备份（输入独立备份密码后仅上传密文）。
+- **新设备流程**：登录页点击「从备份恢复迁移数据」，输入账号 ID 与备份密码从服务器下载，或选择本地迁移备份文件；核心验证版本、完整性摘要与 AEAD 标签，解密后在本地恢复全部密钥材料与历史数据；随后设置至少 6 位本机登录密码并登录，即可继续解密历史/离线消息。
+- **冲突与回滚**：恢复时若本机已存在同一账号但身份公钥不同，会拒绝覆盖并保留现有数据；恢复前自动将目标账号原 `chat_data` 复制到 `<data_dir>/_restore_backups/<uid>-<timestamp>/`，用于异常时人工回滚。
+- **安全权衡**：为恢复历史消息，完整备份会有意保留旧的 Double Ratchet/Sender Key 状态与 SPK/OPK；这会牺牲这些旧密钥的遗忘能力（前向保密权衡），但仅在用户输入备份密码后在本地内存中解密，且整包在存储/传输中保持认证加密。
 
 ## 安全模型与已知限制
 
@@ -179,6 +216,7 @@ cargo test -p core-daemon --offline --test large_file_resume -- --ignored --noca
 - **平台验证**：Windows 10/11 已完成真实双/三客户端验收；Linux 构建脚本与打包配置已提供，界面基于 Qt Quick 跨平台实现，尚未在真实 Linux 图形环境完成人工验收。
 - **IPC 令牌传递**：核心将随机令牌写入 `<data_dir>/ipc.token`（Linux `0600`，Windows 依赖数据目录 ACL），UI 读取后首帧握手；不是通过子进程 stdin 注入。
 - **Blob HTTP 接口鉴权**：`init / chunks / complete / download` 未做签名或登录校验，仅依赖不可猜测的 `upload_id` / `blob_id`；只有 `DELETE /api/v1/blobs/{id}` 与 `/api/v1/profile` 使用 Ed25519 签名。纯内网部署下按现状保留。
+- **迁移备份接口鉴权**：上传/列出/身份下载均以账号 Ed25519 身份签名鉴权；全新设备下载使用由备份密码派生的恢复密钥签名，服务器只保存恢复公钥，无法获得备份密码或解密备份包。恢复下载签名带 ±5 分钟时间窗，重放窗口内仅能重复下载同一已加密备份。
 - **注册接口重放风险**：`POST /api/v1/register` 无身份证明；已存在账号可被复用公开公钥与签名重提交，从而修改显示昵称/头像或追加 OPK。纯内网环境下风险较低，是否加签待定。
 - **跳过消息密钥过期**：`DoubleRatchetSession::prune_skipped_keys` 已实现但当前无调用点，跳过的消息密钥不会自动按 7 天清理。
 
