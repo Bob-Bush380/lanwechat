@@ -68,6 +68,13 @@ Item {
     property real viewerRotation: 0
     property real viewerPanX: 0
     property real viewerPanY: 0
+    property int viewerSelStartBlock: -1
+    property int viewerSelStartChar: 0
+    property int viewerSelEndBlock: -1
+    property int viewerSelEndChar: 0
+    property int viewerHoverBlock: -1
+    property var viewerSelectionRects: []
+    property string viewerSelectedText: ""
 
     // print
     property bool printOpen: false
@@ -84,6 +91,7 @@ Item {
     property string saveAid: ""
     property var shotWindow: null
     property bool screenshotPending: false
+    property bool ocrOpen: false
 
     function goPage(index) { page = index }
     function stageExternalFile(path) {
@@ -263,10 +271,146 @@ Item {
             printOpen = false
     }
 
+    function ocrCharWeight(ch) {
+        var code = ch.charCodeAt(0)
+        if ((code >= 0x2E80 && code <= 0x9FFF) ||
+            (code >= 0xF900 && code <= 0xFAFF) ||
+            (code >= 0xFF00 && code <= 0xFFEF))
+            return 1.0
+        if (ch === " " || ch === "i" || ch === "l" || ch === "I" || ch === "." || ch === "," || ch === ":")
+            return 0.34
+        if (ch === "W" || ch === "M" || ch === "w" || ch === "m")
+            return 0.78
+        return 0.54
+    }
+
+    function ocrCharCumWeights(str) {
+        var cum = [0.0]
+        var acc = 0.0
+        for (var i = 0; i < str.length; ++i) {
+            acc += ocrCharWeight(str.charAt(i))
+            cum.push(acc)
+        }
+        return cum
+    }
+
+    function hitOcrBlock(nx, ny) {
+        var blocks = bridge.viewerOcrBlocks
+        if (!blocks || blocks.length === 0) return -1
+        for (var i = 0; i < blocks.length; ++i) {
+            var b = blocks[i]
+            var padX = 0.004
+            var padY = Math.max(0.004, b.h * 0.22)
+            if (nx >= b.x - padX && nx <= b.x + b.w + padX &&
+                ny >= b.y - padY && ny <= b.y + b.h + padY) {
+                return i
+            }
+        }
+        return -1
+    }
+
+    function nearestOcrBlock(nx, ny) {
+        var blocks = bridge.viewerOcrBlocks
+        if (!blocks || blocks.length === 0) return -1
+        var hit = hitOcrBlock(nx, ny)
+        if (hit >= 0) return hit
+        var best = -1
+        var bestScore = 1e18
+        for (var i = 0; i < blocks.length; ++i) {
+            var b = blocks[i]
+            var cy = b.y + b.h * 0.5
+            var dy = Math.abs(ny - cy)
+            var dx = 0
+            if (nx < b.x) dx = b.x - nx
+            else if (nx > b.x + b.w) dx = nx - (b.x + b.w)
+            // Strongly prefer blocks on the same horizontal band.
+            var score = dy * 4.0 + dx
+            if (score < bestScore) {
+                bestScore = score
+                best = i
+            }
+        }
+        return best
+    }
+
+    function ocrCharIndexAt(block, nx) {
+        if (!block || !block.text || block.text.length === 0 || block.w <= 0) return 0
+        var ratio = Math.max(0, Math.min(1, (nx - block.x) / block.w))
+        var cum = ocrCharCumWeights(block.text)
+        var total = cum[cum.length - 1]
+        if (total <= 0) return 0
+        var target = ratio * total
+        for (var i = 0; i < block.text.length; ++i) {
+            var mid = (cum[i] + cum[i + 1]) * 0.5
+            if (target < mid) return i
+        }
+        return block.text.length
+    }
+
+    function clearViewerTextSelection() {
+        viewerSelStartBlock = -1
+        viewerSelStartChar = 0
+        viewerSelEndBlock = -1
+        viewerSelEndChar = 0
+        viewerSelectionRects = []
+        viewerSelectedText = ""
+    }
+
+    function recomputeViewerSelection() {
+        var blocks = bridge.viewerOcrBlocks
+        if (!blocks || blocks.length === 0 || viewerSelStartBlock < 0 || viewerSelEndBlock < 0) {
+            viewerSelectionRects = []
+            viewerSelectedText = ""
+            return
+        }
+        var b1 = viewerSelStartBlock, c1 = viewerSelStartChar
+        var b2 = viewerSelEndBlock, c2 = viewerSelEndChar
+        if (b1 > b2 || (b1 === b2 && c1 > c2)) {
+            var tb = b1; b1 = b2; b2 = tb
+            var tc = c1; c1 = c2; c2 = tc
+        }
+        if (b1 === b2 && c1 === c2) {
+            viewerSelectionRects = []
+            viewerSelectedText = ""
+            return
+        }
+        var rects = []
+        var textParts = []
+        var lastLine = -1
+        for (var i = b1; i <= b2 && i < blocks.length; ++i) {
+            var b = blocks[i]
+            var str = b.text || ""
+            var sIdx = (i === b1) ? Math.max(0, Math.min(str.length, c1)) : 0
+            var eIdx = (i === b2) ? Math.max(0, Math.min(str.length, c2)) : str.length
+            if (eIdx <= sIdx) continue
+            var piece = str.substring(sIdx, eIdx)
+            if (textParts.length > 0) {
+                textParts.push((b.line !== lastLine) ? "\n" : " ")
+            }
+            textParts.push(piece)
+            lastLine = b.line
+            var cum = ocrCharCumWeights(str)
+            var total = cum[cum.length - 1]
+            if (total > 0 && b.w > 0 && b.h > 0) {
+                rects.push({
+                    x: b.x + (cum[sIdx] / total) * b.w,
+                    y: b.y,
+                    w: ((cum[eIdx] - cum[sIdx]) / total) * b.w,
+                    h: b.h
+                })
+            }
+        }
+        viewerSelectionRects = rects
+        viewerSelectedText = textParts.join("")
+    }
+
     function openViewerMenu(gx, gy) {
         if (!viewerCurrent) return
         var items = []
-        items.push({ label: "复制", action: "copy", danger: false })
+        if (viewerSelectedText.length > 0)
+            items.push({ label: "复制选中文字 (Ctrl+C)", action: "copyText", danger: false })
+        items.push({ label: "复制图片", action: "copy", danger: false })
+        items.push({ label: "查看识别全文 (O)", action: "ocr", danger: false })
         items.push({ label: "打印", action: "print", danger: false })
         items.push({ label: "转发…", action: "forward", danger: false })
         if ((viewerCurrent.convId || "").length > 0 && (viewerCurrent.msgUuid || "").length > 0)
@@ -286,9 +430,16 @@ Item {
         viewerMenu.close()
         if (!viewerCurrent) return
         var item = viewerCurrent
-        if (action === "copy") {
+        if (action === "copyText") {
+            if (viewerSelectedText.length > 0) {
+                bridge.copyText(viewerSelectedText)
+                bridge.sendToast("已复制选中文字", 0)
+            }
+        } else if (action === "copy") {
             if (bridge.copyImageFile(item.path)) bridge.sendToast("已复制图片到剪贴板", 0)
             else bridge.sendToast("无法复制图片", 1)
+        } else if (action === "ocr") {
+            bridge.showViewerOcrDialog()
         } else if (action === "print") {
             mainShell.openPrint(item.path)
         } else if (action === "forward") {
@@ -320,9 +471,12 @@ Item {
         viewerRotation = 0
         viewerPanX = 0
         viewerPanY = 0
+        viewerHoverBlock = -1
+        clearViewerTextSelection()
         viewerCurrent = viewerItems[viewerIndex] || null
         viewerOpen = true
         viewerRoot.forceActiveFocus()
+        if (viewerCurrent && viewerCurrent.path) bridge.startViewerOcr(viewerCurrent.path)
     }
 
     function viewerGo(delta) {
@@ -333,6 +487,17 @@ Item {
         viewerRotation = 0
         viewerPanX = 0
         viewerPanY = 0
+        viewerHoverBlock = -1
+        clearViewerTextSelection()
+        if (viewerCurrent && viewerCurrent.path) bridge.startViewerOcr(viewerCurrent.path)
+    }
+
+    onViewerOpenChanged: {
+        if (!viewerOpen) {
+            viewerHoverBlock = -1
+            clearViewerTextSelection()
+            bridge.clearViewerOcr()
+        }
     }
 
     function countSearchCategory(cat) {
@@ -367,6 +532,7 @@ Item {
     onChatFilesOpenChanged: { if (chatFilesOpen) chatFilesDlg.open(); else chatFilesDlg.close() }
     onForwardOpenChanged: { if (forwardOpen) forwardDlg.open(); else forwardDlg.close() }
     onPrintOpenChanged: { if (printOpen) printDlg.open(); else printDlg.close() }
+    onOcrOpenChanged: { if (ocrOpen) ocrDlg.open(); else ocrDlg.close() }
 
     Shortcut { sequence: "Ctrl+F"; onActivated: mainShell.openSearch() }
     Shortcut { sequence: "Ctrl+Alt+A"; onActivated: bridge.startScreenshot() }
@@ -1761,8 +1927,14 @@ Item {
             else if (event.key === Qt.Key_Left) { mainShell.viewerGo(-1); event.accepted = true }
             else if (event.key === Qt.Key_Right) { mainShell.viewerGo(1); event.accepted = true }
             else if (event.key === Qt.Key_R) { mainShell.viewerRotation = (mainShell.viewerRotation + 90) % 360; event.accepted = true }
+            else if (event.key === Qt.Key_O && mainShell.viewerCurrent) { bridge.showViewerOcrDialog(); event.accepted = true }
             else if ((event.modifiers & Qt.ControlModifier) && event.key === Qt.Key_C) {
-                if (mainShell.viewerCurrent) { if (bridge.copyImageFile(mainShell.viewerCurrent.path)) bridge.sendToast("已复制图片到剪贴板", 0) }
+                if (mainShell.viewerSelectedText.length > 0) {
+                    bridge.copyText(mainShell.viewerSelectedText)
+                    bridge.sendToast("已复制选中文字", 0)
+                } else if (mainShell.viewerCurrent) {
+                    if (bridge.copyImageFile(mainShell.viewerCurrent.path)) bridge.sendToast("已复制图片到剪贴板", 0)
+                }
                 event.accepted = true
             } else if ((event.modifiers & Qt.ControlModifier) && event.key === Qt.Key_S) { viewerSaveDialog.open(); event.accepted = true }
             else if ((event.modifiers & Qt.ControlModifier) && event.key === Qt.Key_P) {
@@ -1792,6 +1964,7 @@ Item {
                 DarkButton { text: "旋转"; onClicked: mainShell.viewerRotation = (mainShell.viewerRotation + 90) % 360 }
                 DarkButton { text: mainShell.viewerZoom === 1.0 ? "1:1" : "适应"; onClicked: { if (mainShell.viewerZoom === 1.0) mainShell.viewerZoom = 2.0; else { mainShell.viewerZoom = 1.0; mainShell.viewerPanX = 0; mainShell.viewerPanY = 0 } } }
                 DarkButton { text: "复制"; onClicked: { if (mainShell.viewerCurrent && bridge.copyImageFile(mainShell.viewerCurrent.path)) bridge.sendToast("已复制图片到剪贴板", 0) } }
+                DarkButton { text: bridge.viewerOcrBusy ? "识别中…" : "全文"; onClicked: { if (mainShell.viewerCurrent) bridge.showViewerOcrDialog() } }
                 DarkButton { text: "转发"; onClicked: { if (mainShell.viewerCurrent) mainShell.openForward(mainShell.viewerCurrent.path) } }
                 DarkButton { text: "打印"; onClicked: { if (mainShell.viewerCurrent) mainShell.openPrint(mainShell.viewerCurrent.path) } }
                 DarkButton { text: "定位"; visible: mainShell.viewerCurrent && (mainShell.viewerCurrent.convId || "").length > 0; onClicked: { var c = mainShell.viewerCurrent.convId, u = mainShell.viewerCurrent.msgUuid; mainShell.viewerOpen = false; bridge.locateMessageInChat(c, u) } }
@@ -1822,37 +1995,154 @@ Item {
                 transformOrigin: Item.Center
                 smooth: true
                 asynchronous: false
+
+                readonly property real natW: implicitWidth > 0 ? implicitWidth : 1
+                readonly property real natH: implicitHeight > 0 ? implicitHeight : 1
+                readonly property real fitScale: Math.min(width / natW, height / natH)
+                readonly property real dispW: natW * fitScale
+                readonly property real dispH: natH * fitScale
+
+                // Child of viewerImage so zoom, rotation, and pan align boxes pixel-for-pixel.
+                Item {
+                    id: ocrOverlay
+                    x: (viewerImage.width - viewerImage.dispW) / 2
+                    y: (viewerImage.height - viewerImage.dispH) / 2
+                    width: viewerImage.dispW
+                    height: viewerImage.dispH
+                    visible: viewerImage.status === Image.Ready && bridge.viewerOcrBlocks.length > 0
+
+                    // Faint hover tint on hovered text block
+                    Repeater {
+                        model: bridge.viewerOcrBlocks
+                        delegate: Rectangle {
+                            visible: index === mainShell.viewerHoverBlock && mainShell.viewerSelectedText.length === 0
+                            x: modelData.x * ocrOverlay.width - 2
+                            y: modelData.y * ocrOverlay.height - 1
+                            width: modelData.w * ocrOverlay.width + 4
+                            height: modelData.h * ocrOverlay.height + 2
+                            radius: 2
+                            color: theme.info
+                            opacity: 0.14
+                        }
+                    }
+
+                    // WeChat-style translucent blue selection highlights over recognized text
+                    Repeater {
+                        model: mainShell.viewerSelectionRects
+                        delegate: Rectangle {
+                            x: modelData.x * ocrOverlay.width - 1
+                            y: modelData.y * ocrOverlay.height - 1
+                            width: Math.max(2, modelData.w * ocrOverlay.width + 2)
+                            height: Math.max(4, modelData.h * ocrOverlay.height + 2)
+                            radius: 2
+                            color: theme.info
+                            opacity: 0.38
+                        }
+                    }
+                }
             }
 
             property real lastX: 0
             property real lastY: 0
             property bool dragging: false
+            property bool selectingText: false
+
+            function toImageNorm(mouseItem, mx, my) {
+                if (!ocrOverlay.visible || ocrOverlay.width <= 0 || ocrOverlay.height <= 0) return null
+                var pt = mouseItem.mapToItem(ocrOverlay, mx, my)
+                return { x: pt.x / ocrOverlay.width, y: pt.y / ocrOverlay.height }
+            }
+
             MouseArea {
+                id: viewerMouse
                 anchors.fill: parent
+                hoverEnabled: true
                 acceptedButtons: Qt.LeftButton | Qt.RightButton
+                cursorShape: viewerArea.selectingText || mainShell.viewerHoverBlock >= 0
+                             ? Qt.IBeamCursor
+                             : (viewerArea.dragging ? Qt.ClosedHandCursor : Qt.ArrowCursor)
                 onPressed: function(mouse) {
                     if (mouse.button === Qt.RightButton) {
                         var mp = mapToItem(mainShell, mouse.x, mouse.y)
                         mainShell.openViewerMenu(mp.x, mp.y)
                         return
                     }
+                    var norm = viewerArea.toImageNorm(viewerMouse, mouse.x, mouse.y)
+                    if (norm) {
+                        var hit = mainShell.hitOcrBlock(norm.x, norm.y)
+                        if (hit >= 0) {
+                            var blk = bridge.viewerOcrBlocks[hit]
+                            var ch = mainShell.ocrCharIndexAt(blk, norm.x)
+                            viewerArea.selectingText = true
+                            viewerArea.dragging = false
+                            mainShell.viewerSelStartBlock = hit
+                            mainShell.viewerSelStartChar = ch
+                            mainShell.viewerSelEndBlock = hit
+                            mainShell.viewerSelEndChar = ch
+                            mainShell.recomputeViewerSelection()
+                            return
+                        }
+                    }
+                    mainShell.clearViewerTextSelection()
+                    viewerArea.selectingText = false
                     viewerArea.lastX = mouse.x
                     viewerArea.lastY = mouse.y
                     viewerArea.dragging = true
                 }
                 onPositionChanged: function(mouse) {
-                    if (!viewerArea.dragging) return
-                    if (!(mouse.buttons & Qt.LeftButton)) {
-                        viewerArea.dragging = false
+                    if (viewerArea.selectingText) {
+                        if (!(mouse.buttons & Qt.LeftButton)) {
+                            viewerArea.selectingText = false
+                            return
+                        }
+                        var normSel = viewerArea.toImageNorm(viewerMouse, mouse.x, mouse.y)
+                        if (normSel) {
+                            var nb = mainShell.nearestOcrBlock(normSel.x, normSel.y)
+                            if (nb >= 0) {
+                                var b = bridge.viewerOcrBlocks[nb]
+                                mainShell.viewerSelEndBlock = nb
+                                mainShell.viewerSelEndChar = mainShell.ocrCharIndexAt(b, normSel.x)
+                                mainShell.recomputeViewerSelection()
+                            }
+                        }
                         return
                     }
-                    mainShell.viewerPanX += mouse.x - viewerArea.lastX
-                    mainShell.viewerPanY += mouse.y - viewerArea.lastY
-                    viewerArea.lastX = mouse.x
-                    viewerArea.lastY = mouse.y
+                    if (viewerArea.dragging) {
+                        if (!(mouse.buttons & Qt.LeftButton)) {
+                            viewerArea.dragging = false
+                            return
+                        }
+                        mainShell.viewerPanX += mouse.x - viewerArea.lastX
+                        mainShell.viewerPanY += mouse.y - viewerArea.lastY
+                        viewerArea.lastX = mouse.x
+                        viewerArea.lastY = mouse.y
+                        return
+                    }
+                    var normHover = viewerArea.toImageNorm(viewerMouse, mouse.x, mouse.y)
+                    mainShell.viewerHoverBlock = normHover ? mainShell.hitOcrBlock(normHover.x, normHover.y) : -1
                 }
-                onReleased: viewerArea.dragging = false
-                onDoubleClicked: {
+                onExited: {
+                    if (!viewerArea.selectingText) mainShell.viewerHoverBlock = -1
+                }
+                onReleased: {
+                    viewerArea.dragging = false
+                    viewerArea.selectingText = false
+                }
+                onDoubleClicked: function(mouse) {
+                    if (mouse.button !== Qt.LeftButton) return
+                    var norm = viewerArea.toImageNorm(viewerMouse, mouse.x, mouse.y)
+                    if (norm) {
+                        var hit = mainShell.hitOcrBlock(norm.x, norm.y)
+                        if (hit >= 0) {
+                            var blk = bridge.viewerOcrBlocks[hit]
+                            mainShell.viewerSelStartBlock = hit
+                            mainShell.viewerSelStartChar = 0
+                            mainShell.viewerSelEndBlock = hit
+                            mainShell.viewerSelEndChar = (blk.text || "").length
+                            mainShell.recomputeViewerSelection()
+                            return
+                        }
+                    }
                     if (mainShell.viewerZoom === 1.0) mainShell.viewerZoom = 2.0
                     else { mainShell.viewerZoom = 1.0; mainShell.viewerPanX = 0; mainShell.viewerPanY = 0 }
                 }
@@ -1885,7 +2175,13 @@ Item {
             color: theme.overlayBar
             Text {
                 anchors.centerIn: parent
-                text: "滚轮缩放 · 拖动平移 · 双击 1:1 · R 旋转 · 右键菜单 · ←/→ 切换 · Esc 关闭"
+                text: bridge.viewerOcrBusy
+                      ? "正在自动识别图片文字… · 滚轮缩放 · 拖动平移 · R 旋转 · Esc 关闭"
+                      : (mainShell.viewerSelectedText.length > 0
+                         ? ("已选中 " + mainShell.viewerSelectedText.length + " 字 · Ctrl+C 或右键复制文字 · 点击空白取消")
+                         : (bridge.viewerOcrBlocks.length > 0
+                            ? "已自动识别 · 拖选或双击图片文字即可复制 · 滚轮缩放 · R 旋转 · Esc 关闭"
+                            : "滚轮缩放 · 拖动平移 · 双击 1:1 · R 旋转 · 右键菜单 · ←/→ 切换 · Esc 关闭"))
                 color: theme.overlayTextMuted
                 font.family: theme.fontFamily
                 font.pixelSize: Math.max(10, theme.fontCaption - 1)
@@ -2296,6 +2592,268 @@ Item {
         }
     }
 
+    // -------- OCR result dialog --------
+    Popup {
+        id: ocrDlg
+        width: Math.min(580, mainShell.width - 64)
+        height: Math.min(480, mainShell.height - 64)
+        modal: true
+        focus: true
+        x: (mainShell.width - width) / 2
+        y: (mainShell.height - height) / 2
+        padding: 0
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+        onClosed: mainShell.ocrOpen = false
+        Overlay.modal: Rectangle { color: theme.scrim }
+        background: DialogSurface {
+            radius: theme.radiusXLarge
+            fill: theme.surface
+            edge: theme.controlBorder
+        }
+
+        Connections {
+            target: bridge
+            function onOcrStateChanged() {
+                if (!bridge.ocrBusy) ocrTextEdit.text = bridge.ocrText
+            }
+        }
+        onOpened: {
+            ocrTextEdit.text = bridge.ocrText
+            ocrTextEdit.forceActiveFocus()
+        }
+
+        contentItem: Item {
+            width: ocrDlg.availableWidth
+            height: ocrDlg.availableHeight
+
+            // Header
+            Item {
+                id: ocrHeader
+                width: parent.width
+                height: 54
+
+                Row {
+                    anchors.left: parent.left
+                    anchors.leftMargin: 20
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: 10
+                    Rectangle {
+                        width: 30; height: 30; radius: theme.radiusMedium
+                        color: theme.accentSoft
+                        anchors.verticalCenter: parent.verticalCenter
+                        Icon { anchors.centerIn: parent; name: "ocr"; color: theme.accent; size: 17 }
+                    }
+                    Column {
+                        anchors.verticalCenter: parent.verticalCenter
+                        spacing: 1
+                        Text {
+                            text: "文字识别 (OCR)"
+                            color: theme.textPrimary
+                            font.family: theme.fontFamily
+                            font.pixelSize: theme.fontBody
+                            font.weight: Font.DemiBold
+                        }
+                        Text {
+                            text: bridge.ocrBusy ? "正在进行多通道预处理与高精度识别…"
+                                  : (bridge.ocrEngine.length > 0 ? ("引擎：" + bridge.ocrEngine) : "离线本地识别")
+                            color: theme.textTertiary
+                            font.family: theme.fontFamily
+                            font.pixelSize: Math.max(10, theme.fontCaption - 1)
+                        }
+                    }
+                }
+                IconButton {
+                    anchors.right: parent.right
+                    anchors.rightMargin: 12
+                    anchors.verticalCenter: parent.verticalCenter
+                    icon: "close"
+                    tip: "关闭"
+                    iconColor: theme.textSecondary
+                    size: 30
+                    iconSize: 14
+                    hoverColor: theme.dangerSoft
+                    onClicked: mainShell.ocrOpen = false
+                }
+                Rectangle {
+                    anchors.bottom: parent.bottom
+                    width: parent.width
+                    height: 1
+                    color: theme.border
+                }
+            }
+
+            // Body
+            Rectangle {
+                id: ocrBodyCard
+                anchors.top: ocrHeader.bottom
+                anchors.bottom: ocrFooter.top
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.margins: 18
+                radius: theme.radiusLarge
+                color: theme.inputSurface
+                border.width: 1
+                border.color: ocrTextEdit.activeFocus ? theme.accent : theme.border
+
+                Column {
+                    anchors.centerIn: parent
+                    visible: bridge.ocrBusy
+                    spacing: 12
+                    width: parent.width - 48
+                    BusyIndicator {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        running: bridge.ocrBusy
+                        width: 32; height: 32
+                    }
+                    Text {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        text: "正在优化图像对比度并识别文字，请稍候…"
+                        color: theme.textSecondary
+                        font.family: theme.fontFamily
+                        font.pixelSize: theme.fontSecondary
+                    }
+                }
+
+                Column {
+                    anchors.centerIn: parent
+                    visible: !bridge.ocrBusy && bridge.ocrError.length > 0
+                    spacing: 8
+                    width: parent.width - 48
+                    Text {
+                        width: parent.width
+                        horizontalAlignment: Text.AlignHCenter
+                        text: "未能完成识别"
+                        color: theme.danger
+                        font.family: theme.fontFamily
+                        font.pixelSize: theme.fontBody
+                        font.weight: Font.Medium
+                    }
+                    Text {
+                        width: parent.width
+                        horizontalAlignment: Text.AlignHCenter
+                        text: bridge.ocrError
+                        color: theme.textSecondary
+                        font.family: theme.fontFamily
+                        font.pixelSize: theme.fontCaption
+                        wrapMode: Text.WordWrap
+                        lineHeight: 1.45
+                    }
+                }
+
+                Text {
+                    anchors.centerIn: parent
+                    visible: !bridge.ocrBusy && bridge.ocrError.length === 0 && ocrTextEdit.text.length === 0
+                    text: "未在图片中检测到可识别的文字"
+                    color: theme.textTertiary
+                    font.family: theme.fontFamily
+                    font.pixelSize: theme.fontSecondary
+                }
+
+                Flickable {
+                    id: ocrFlick
+                    anchors.fill: parent
+                    anchors.margins: 12
+                    visible: !bridge.ocrBusy && bridge.ocrError.length === 0 && ocrTextEdit.text.length > 0
+                    clip: true
+                    contentWidth: width
+                    contentHeight: Math.max(height, ocrTextEdit.implicitHeight + 8)
+                    boundsBehavior: Flickable.StopAtBounds
+                    WheelFix { targetFlick: ocrFlick; stepPx: 72 }
+                    ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+
+                    TextEdit {
+                        id: ocrTextEdit
+                        width: ocrFlick.width
+                        color: theme.textPrimary
+                        selectionColor: theme.accent
+                        selectedTextColor: theme.accentText
+                        font.family: theme.fontFamily
+                        font.pixelSize: theme.fontBody
+                        wrapMode: TextEdit.Wrap
+                        textFormat: TextEdit.PlainText
+                        selectByMouse: true
+                    }
+                }
+            }
+
+            // Footer
+            Item {
+                id: ocrFooter
+                anchors.bottom: parent.bottom
+                width: parent.width
+                height: 58
+
+                Rectangle {
+                    anchors.top: parent.top
+                    width: parent.width
+                    height: 1
+                    color: theme.border
+                }
+
+                Text {
+                    anchors.left: parent.left
+                    anchors.leftMargin: 20
+                    anchors.verticalCenter: parent.verticalCenter
+                    visible: !bridge.ocrBusy && bridge.ocrError.length === 0 && ocrTextEdit.text.length > 0
+                    text: ocrTextEdit.text.length + " 字"
+                    color: theme.textTertiary
+                    font.family: theme.fontFamily
+                    font.pixelSize: theme.fontCaption
+                }
+
+                Row {
+                    anchors.right: parent.right
+                    anchors.rightMargin: 18
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: 8
+
+                    AppButton {
+                        height: theme.buttonHeight
+                        padH: 14
+                        fontSize: theme.fontSecondary
+                        kind: "ghost"
+                        text: "重新识别"
+                        enabled: !bridge.ocrBusy && bridge.ocrImagePath.length > 0
+                        onClicked: bridge.recognizeImageText(bridge.ocrImagePath)
+                    }
+                    AppButton {
+                        height: theme.buttonHeight
+                        padH: 14
+                        fontSize: theme.fontSecondary
+                        kind: "ghost"
+                        text: "填入输入框"
+                        visible: bridge.hasConversation
+                        enabled: !bridge.ocrBusy && ocrTextEdit.text.length > 0
+                        onClicked: {
+                            bridge.insertTextIntoComposer(ocrTextEdit.text)
+                            mainShell.ocrOpen = false
+                        }
+                    }
+                    AppButton {
+                        height: theme.buttonHeight
+                        padH: 16
+                        fontSize: theme.fontSecondary
+                        kind: "primary"
+                        text: "复制全部"
+                        enabled: !bridge.ocrBusy && ocrTextEdit.text.length > 0
+                        onClicked: {
+                            bridge.copyText(ocrTextEdit.text)
+                            bridge.sendToast("已复制识别结果", 0)
+                        }
+                    }
+                    AppButton {
+                        height: theme.buttonHeight
+                        padH: 14
+                        fontSize: theme.fontSecondary
+                        kind: "ghost"
+                        text: "关闭"
+                        onClicked: mainShell.ocrOpen = false
+                    }
+                }
+            }
+        }
+    }
+
     // shared save dialog
     FileDialog {
         id: saveFileDialog
@@ -2342,6 +2900,9 @@ Item {
                         mainShell.shotWindow.captured.connect(function(p) {
                             mainShell.stageExternalFile(p)
                         })
+                        mainShell.shotWindow.ocrRequested.connect(function(p) {
+                            bridge.recognizeImageText(p)
+                        })
                     }
                 }
             }
@@ -2361,6 +2922,9 @@ Item {
             if (bridge.groupInfo && (bridge.groupInfo.convId || "").length > 0) {
                 mainShell.activeGroupConvId = bridge.groupInfo.convId
             }
+        }
+        function onOcrDialogRequested() {
+            mainShell.ocrOpen = true
         }
         function onDirectoryResultsChanged() { }
         function onProfileChanged() { }

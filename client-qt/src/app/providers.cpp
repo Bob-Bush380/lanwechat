@@ -4,9 +4,11 @@
 
 #include <QFileInfo>
 #include <QFont>
+#include <QLinearGradient>
 #include <QMutexLocker>
 #include <QPainter>
 #include <QPainterPath>
+#include <QRadialGradient>
 #include <QRegularExpression>
 
 namespace lw {
@@ -96,24 +98,27 @@ static qreal avatarRadius(int size) {
     return qMax<qreal>(4.0, size * 0.22);
 }
 
-// Deterministic "random" fallback avatar color derived from the account /
-// conversation id: stable per user, varied across users instead of one gray.
-static QColor avatarColorFor(const QString& seed) {
-    // Bright, fresh pastel-leaning palette (never dark/muddy) cycled
-    // deterministically by display name.
-    static const char* kColors[] = {
-        "#6C9BF5", // sky blue
-        "#F2996E", // apricot
-        "#5BC98C", // fresh green
-        "#9B8AFB", // lavender
-        "#F486A8", // pink
-        "#4FC3D0", // aqua
-        "#F2C14E", // sunny yellow
-        "#7C8CF8", // periwinkle
-        "#E88BBF", // orchid
-        "#6FBF73", // leaf
-        "#E9856B", // salmon
-        "#5DA9E9", // ocean
+struct AvatarGradient {
+    const char* topLeft;
+    const char* bottomRight;
+};
+
+// Deterministic gradient fallback avatar derived from display name / id:
+// rich, harmonious tones paired with crisp pure-white initials (never harsh yellow or muddy gray).
+static AvatarGradient avatarGradientFor(const QString& seed) {
+    static const AvatarGradient kGradients[] = {
+        {"#3B82F6", "#1D4ED8"}, // ocean blue
+        {"#10B981", "#047857"}, // emerald
+        {"#6366F1", "#4338CA"}, // indigo
+        {"#F43F5E", "#BE123C"}, // coral rose
+        {"#14B8A6", "#0F766E"}, // teal
+        {"#8B5CF6", "#6D28D9"}, // violet
+        {"#EA7C24", "#C2410C"}, // warm amber
+        {"#0EA5E9", "#0369A1"}, // sky cyan
+        {"#C026D3", "#86198F"}, // berry plum
+        {"#64748B", "#334155"}, // slate steel
+        {"#22A06B", "#166534"}, // mint pine
+        {"#E15A87", "#9D174D"}, // dusty rose
     };
     const QString key = seed.trimmed().isEmpty() ? QStringLiteral("?") : seed.trimmed();
     uint32_t h = 2166136261u;
@@ -121,14 +126,29 @@ static QColor avatarColorFor(const QString& seed) {
         h ^= static_cast<uint32_t>(ch.unicode());
         h *= 16777619u;
     }
-    const int n = int(sizeof(kColors) / sizeof(kColors[0]));
-    return QColor(QString::fromLatin1(kColors[h % uint32_t(n)]));
+    const int n = int(sizeof(kGradients) / sizeof(kGradients[0]));
+    return kGradients[h % uint32_t(n)];
 }
 
-static QColor avatarTextColorFor(const QColor& bg) {
-    // Pick readable ink on bright backgrounds (dark text) and white on deeper ones.
-    const int y = qRound(0.299 * bg.red() + 0.587 * bg.green() + 0.114 * bg.blue());
-    return y >= 140 ? QColor(31, 35, 41) : QColor(255, 255, 255);
+static void paintAvatarBackdrop(QPainter& p, const QRectF& rect, qreal radius,
+                                const AvatarGradient& g) {
+    QPainterPath shape;
+    shape.addRoundedRect(rect, radius, radius);
+    QLinearGradient grad(rect.topLeft(), rect.bottomRight());
+    grad.setColorAt(0.0, QColor(QString::fromLatin1(g.topLeft)));
+    grad.setColorAt(1.0, QColor(QString::fromLatin1(g.bottomRight)));
+    p.fillPath(shape, grad);
+
+    // Subtle top-left soft glow echoing the preset avatar series.
+    p.save();
+    p.setClipPath(shape);
+    QRadialGradient sheen(QPointF(rect.left() + rect.width() * 0.24,
+                                  rect.top() + rect.height() * 0.2),
+                          rect.width() * 0.72);
+    sheen.setColorAt(0.0, QColor(255, 255, 255, 42));
+    sheen.setColorAt(1.0, QColor(255, 255, 255, 0));
+    p.fillRect(rect, sheen);
+    p.restore();
 }
 
 static QImage roundedImage(const QImage& src, int size) {
@@ -150,6 +170,7 @@ static QImage roundedImage(const QImage& src, int size) {
 }
 
 static QImage renderUserAvatar(const QString& id, const QString& name, bool dark, int size) {
+    Q_UNUSED(dark);
     const QString spec = AvatarStore::instance().spec(id);
     if (!spec.isEmpty()) {
         const QImage raw = loadRawAvatarSpec(spec);
@@ -160,22 +181,24 @@ static QImage renderUserAvatar(const QString& id, const QString& name, bool dark
     img.fill(Qt::transparent);
     QPainter p(&img);
     p.setRenderHint(QPainter::Antialiasing, true);
+    p.setRenderHint(QPainter::TextAntialiasing, true);
     p.setPen(Qt::NoPen);
     const QString nm = name.trimmed().isEmpty() ? id : name;
     // Seed by display name so the settings preview ("__draft__") and the real
-    // account avatar share the same fallback color.
-    const QColor bg = avatarColorFor(nm.trimmed().isEmpty() ? id : nm);
-    p.setBrush(bg);
+    // account avatar share the same fallback gradient.
+    const AvatarGradient g = avatarGradientFor(nm.trimmed().isEmpty() ? id : nm);
     const qreal r = avatarRadius(size);
-    p.drawRoundedRect(QRectF(0.5, 0.5, size - 1.0, size - 1.0), r, r);
+    paintAvatarBackdrop(p, QRectF(0.5, 0.5, size - 1.0, size - 1.0), r, g);
+
+    const QString label = initialsFor(nm);
     QFont f;
     f.setFamilies({QStringLiteral("Segoe UI"), QStringLiteral("Microsoft YaHei UI"),
                    QStringLiteral("Noto Sans CJK SC"), QStringLiteral("Noto Sans")});
-    f.setPixelSize(qMax(9, int(size * 0.4)));
+    f.setPixelSize(qMax(9, int(size * (label.size() >= 2 ? 0.36 : 0.42))));
     f.setWeight(QFont::DemiBold);
     p.setFont(f);
-    p.setPen(avatarTextColorFor(bg));
-    p.drawText(QRectF(0, 0, size, size), Qt::AlignCenter, initialsFor(nm));
+    p.setPen(QColor(255, 255, 255, 248));
+    p.drawText(QRectF(0, -size * 0.012, size, size), Qt::AlignCenter, label);
     return img;
 }
 
@@ -186,17 +209,18 @@ static QImage renderGroupAvatar(const QString& convId, bool dark, int size) {
     p.setRenderHint(QPainter::Antialiasing, true);
     QPainterPath shape;
     const qreal r = avatarRadius(size);
-    shape.addRoundedRect(QRectF(0.5, 0.5, size - 1.0, size - 1.0), r, r);
-    const QColor groupBg = avatarColorFor(convId.isEmpty() ? QStringLiteral("group") : convId);
-    p.fillPath(shape, groupBg);
+    const QRectF bounds(0.5, 0.5, size - 1.0, size - 1.0);
+    shape.addRoundedRect(bounds, r, r);
+    const AvatarGradient g = avatarGradientFor(convId.isEmpty() ? QStringLiteral("group") : convId);
+    paintAvatarBackdrop(p, bounds, r, g);
     p.setClipPath(shape);
 
     QStringList members = AvatarStore::instance().groupMembers(convId);
     if (members.isEmpty()) {
         p.setPen(Qt::NoPen);
-        p.setBrush(avatarTextColorFor(groupBg));
-        const qreal r2 = size * 0.22;
-        p.drawEllipse(QPointF(size * 0.5, size * 0.44), r2, r2);
+        p.setBrush(QColor(255, 255, 255, 240));
+        const qreal r2 = size * 0.2;
+        p.drawEllipse(QPointF(size * 0.5, size * 0.42), r2, r2);
         QPainterPath body;
         body.addEllipse(QRectF(size * 0.22, size * 0.62, size * 0.56, size * 0.42));
         p.drawPath(body);

@@ -38,86 +38,115 @@ Item {
         onPressed: { if (Window.window) Window.window.startSystemMove() }
     }
 
-    // ---- Left brand panel: accent-tinted surface (never plain white/black) ----
+    // ---- Left brand panel: soft accent-tinted gradient with refined ambience ----
     Rectangle {
         id: brand
-        width: Math.min(460, Math.max(340, Math.round(root.width * 0.43)))
+        width: Math.min(448, Math.max(352, Math.round(root.width * 0.44)))
         height: parent.height
-        color: theme.brandPanel
         clip: true
+        gradient: Gradient {
+            orientation: Gradient.Vertical
+            GradientStop { position: 0.0; color: theme.brandPanel }
+            GradientStop { position: 1.0; color: theme.panel }
+        }
 
-        // Restrained decorative rings in the brand hue.
+        // Subtle ambient washes (no heavy thick-stroke donut rings)
         Rectangle {
-            width: 300; height: 300; radius: 150
-            x: parent.width - 150
-            y: parent.height - 190
-            color: "transparent"
-            border.width: 42
-            border.color: theme.accent
-            opacity: theme.dark ? 0.10 : 0.07
+            width: 340; height: 340; radius: 170
+            x: parent.width - 170
+            y: -140
+            color: theme.accent
+            opacity: theme.dark ? 0.09 : 0.06
         }
         Rectangle {
-            width: 132; height: 132; radius: 66
-            x: -46
-            y: -44
+            width: 280; height: 280; radius: 140
+            x: -110
+            y: parent.height - 150
+            color: theme.accent
+            opacity: theme.dark ? 0.07 : 0.05
+        }
+        // Delicate hairline geometric accent rings
+        Rectangle {
+            width: 260; height: 260; radius: 130
+            x: parent.width - 110
+            y: parent.height - 130
             color: "transparent"
-            border.width: 22
+            border.width: 1
             border.color: theme.accent
-            opacity: theme.dark ? 0.10 : 0.07
+            opacity: theme.dark ? 0.22 : 0.14
+        }
+        Rectangle {
+            width: 180; height: 180; radius: 90
+            x: parent.width - 70
+            y: parent.height - 90
+            color: "transparent"
+            border.width: 1
+            border.color: theme.accent
+            opacity: theme.dark ? 0.16 : 0.10
         }
 
         Column {
-            x: 48
-            y: 44
-            width: parent.width - 96
+            x: 42
+            anchors.verticalCenter: parent.verticalCenter
+            anchors.verticalCenterOffset: -10
+            width: parent.width - 84
             spacing: 0
 
             Row {
-                spacing: 12
+                spacing: 13
                 Rectangle {
-                    width: 42
-                    height: 42
-                    radius: theme.radiusXLarge
-                    color: theme.accent
-                    Icon { anchors.centerIn: parent; name: "chat"; color: theme.accentText; size: 23 }
+                    width: 48
+                    height: 48
+                    radius: theme.radiusXLarge + 2
+                    color: theme.accentSoft
+                    border.width: 1
+                    border.color: theme.accent
+                    Rectangle {
+                        anchors.centerIn: parent
+                        width: 40
+                        height: 40
+                        radius: theme.radiusXLarge
+                        color: theme.accent
+                        Icon { anchors.centerIn: parent; name: "chat"; color: theme.accentText; size: 22 }
+                    }
                 }
                 Column {
                     anchors.verticalCenter: parent.verticalCenter
-                    spacing: 1
+                    spacing: 2
                     Text {
                         text: "邻犀"
                         color: theme.brandOn
                         font.family: theme.fontFamily
                         font.pixelSize: theme.fontPageTitle + 4
-                        font.weight: Font.Medium
+                        font.weight: Font.DemiBold
                     }
                     Text {
                         text: "LAN WECHAT"
                         color: theme.brandMuted
                         font.family: theme.fontFamily
                         font.pixelSize: Math.max(10, theme.fontCaption - 1)
-                        font.weight: theme.fontWeight
-                        font.letterSpacing: 1.5
+                        font.weight: Font.Medium
+                        font.letterSpacing: 1.6
                     }
                 }
             }
 
-            Item { width: 1; height: 42 }
+            Item { width: 1; height: 34 }
 
             Text {
                 width: parent.width
                 text: "局域网里的\n私密对话。"
                 color: theme.brandOn
                 font.family: theme.fontFamily
-                font.pixelSize: theme.fontPageTitle + 8
-                font.weight: Font.Medium
+                font.pixelSize: theme.fontPageTitle + 10
+                font.weight: Font.DemiBold
                 lineHeight: 1.18
                 wrapMode: Text.WordWrap
             }
             Item { width: 1; height: 12 }
             Text {
                 width: parent.width
-                text: "消息与文件端到端加密，只在本机与可信设备之间流动。同一局域网内自动发现中继服务器，不依赖公网账号。"
+                text: "消息与文件端到端加密，仅在可信设备之间直连流转。同一局域网自动发现中继，无需公网账号。"
                 color: theme.brandMuted
                 font.family: theme.fontFamily
                 font.pixelSize: theme.fontSecondary
@@ -125,45 +154,63 @@ Item {
                 wrapMode: Text.WordWrap
             }
 
-            Item { width: 1; height: 30 }
+            Item { width: 1; height: 28 }
 
             Column {
                 width: parent.width
-                spacing: 16
+                spacing: 10
                 Repeater {
                     model: [
-                        ["端到端加密", "X3DH · Double Ratchet · Sender Keys"],
-                        ["局域网直连", "自动发现中继，离线密文补发"],
-                        ["本地数据存储", "按账号隔离，敏感字段加密落盘"]
+                        { icon: "shield", title: "端到端加密", desc: "X3DH · Double Ratchet · Sender Keys" },
+                        { icon: "wifi",   title: "局域网直连", desc: "自动发现中继，离线密文补发" },
+                        { icon: "key",    title: "本地优先存储", desc: "按账号隔离，敏感字段加密落盘" }
                     ]
-                    delegate: Row {
+                    delegate: Item {
                         width: parent.width
-                        spacing: 12
+                        height: 58
+
                         Rectangle {
-                            y: 1
-                            width: 24
-                            height: 24
-                            radius: 12
-                            color: theme.accent
-                            Icon { anchors.centerIn: parent; name: "check"; color: theme.accentText; size: 13 }
+                            anchors.fill: parent
+                            radius: theme.radiusLarge
+                            color: theme.surface
+                            opacity: theme.dark ? 0.62 : 0.82
+                            border.width: 1
+                            border.color: theme.border
                         }
-                        Column {
-                            width: parent.width - 24 - 12
-                            spacing: 2
-                            Text {
-                                text: modelData[0]
-                                color: theme.brandOn
-                                font.family: theme.fontFamily
-                                font.pixelSize: theme.fontBody
-                                font.weight: Font.Medium
+
+                        Row {
+                            anchors.fill: parent
+                            anchors.leftMargin: 12
+                            anchors.rightMargin: 12
+                            spacing: 12
+
+                            Rectangle {
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: 32
+                                height: 32
+                                radius: theme.radiusMedium
+                                color: theme.accentSoft
+                                Icon { anchors.centerIn: parent; name: modelData.icon; color: theme.accent; size: 16 }
                             }
-                            Text {
-                                width: parent.width
-                                text: modelData[1]
-                                color: theme.brandMuted
-                                font.family: theme.fontFamily
-                                font.pixelSize: theme.fontCaption
-                                elide: Text.ElideRight
+                            Column {
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: parent.width - 32 - 12
+                                spacing: 2
+                                Text {
+                                    text: modelData.title
+                                    color: theme.brandOn
+                                    font.family: theme.fontFamily
+                                    font.pixelSize: theme.fontSecondary
+                                    font.weight: Font.DemiBold
+                                }
+                                Text {
+                                    width: parent.width
+                                    text: modelData.desc
+                                    color: theme.brandMuted
+                                    font.family: theme.fontFamily
+                                    font.pixelSize: Math.max(10, theme.fontCaption - 1)
+                                    elide: Text.ElideRight
+                                }
                             }
                         }
                     }
@@ -171,19 +218,36 @@ Item {
             }
         }
 
-        Text {
-            x: 48
+        Row {
+            x: 42
             anchors.bottom: parent.bottom
-            anchors.bottomMargin: 26
-            text: "LAN WECHAT 0.1.0 · 本地优先"
-            color: theme.brandMuted
-            opacity: 0.8
-            font.family: theme.fontFamily
-            font.pixelSize: Math.max(10, theme.fontCaption - 1)
+            anchors.bottomMargin: 24
+            spacing: 8
+            Rectangle {
+                anchors.verticalCenter: parent.verticalCenter
+                width: 6; height: 6; radius: 3
+                color: theme.accent
+            }
+            Text {
+                anchors.verticalCenter: parent.verticalCenter
+                text: "LAN WECHAT 0.1.0 · 本地优先"
+                color: theme.brandMuted
+                opacity: 0.85
+                font.family: theme.fontFamily
+                font.pixelSize: Math.max(10, theme.fontCaption - 1)
+            }
+        }
+
+        Rectangle {
+            anchors.right: parent.right
+            width: 1
+            height: parent.height
+            color: theme.border
+            opacity: 0.85
         }
     }
 
-    // ---- Right form panel: canvas tone, scrollable so large fonts never clip ----
+    // ---- Right form panel: elevated rounded card centered on canvas ----
     Rectangle {
         id: formPanel
         x: brand.width
@@ -195,188 +259,243 @@ Item {
             id: formFlick
             anchors.fill: parent
             contentWidth: width
-            contentHeight: Math.max(height, formCol.implicitHeight + 100)
+            contentHeight: Math.max(height, formCardWrap.implicitHeight + 92)
             clip: true
             boundsBehavior: Flickable.StopAtBounds
             ScrollBar.vertical: ScrollBar {
                 policy: formFlick.contentHeight > formFlick.height + 1 ? ScrollBar.AsNeeded : ScrollBar.AlwaysOff
             }
 
-            Column {
-                id: formCol
-                x: (formFlick.width - width) / 2
-                y: 46
-                width: Math.min(368, formFlick.width - 96)
-                spacing: 0
-
-            Text {
-                text: root.registerMode ? "创建账号" : "登录"
-                color: theme.textPrimary
-                font.family: theme.fontFamily
-                font.pixelSize: theme.fontPageTitle + 6
-                font.weight: Font.Medium
-            }
-            Item { width: 1; height: 6 }
-            Text {
-                text: root.registerMode ? "账号资料将保存在本机" : "使用本机账号登录，服务器自动发现"
-                color: theme.textTertiary
-                font.family: theme.fontFamily
-                font.pixelSize: theme.fontSecondary
-            }
-            Item { width: 1; height: 18 }
-
-            Row {
-                width: parent.width
-                spacing: 6
-                Text {
-                    width: parent.width - 34
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: bridge.discovering ? "正在搜索局域网服务器…" : bridge.discoveryStatus
-                    color: theme.textTertiary
-                    font.family: theme.fontFamily
-                    font.pixelSize: theme.fontCaption
-                    elide: Text.ElideRight
-                }
-                IconButton {
-                    icon: "settings"
-                    tip: "服务器设置"
-                    size: 26
-                    iconSize: 15
-                    iconColor: theme.accent
-                    onClicked: {
-                        serverAddrField.text = bridge.serverAddr
-                        bridge.clearLoginError()
-                        serverDialog.open()
-                    }
-                }
-            }
-            Item { width: 1; height: 8 }
-
-            Text { text: "账号"; color: theme.textSecondary; font.pixelSize: theme.fontCaption; font.weight: Font.Medium; font.family: theme.fontFamily }
-            Item { width: 1; height: 6 }
-            TextField {
-                id: idField
-                width: parent.width
-                height: 42
-                placeholder: "用户 ID，2-32 位字母/数字/._-"
-                onAccepted: root.submit()
-            }
-            Item { width: 1; height: 12 }
-
-            Text {
-                text: root.registerMode ? "设置密码" : "密码"
-                color: theme.textSecondary
-                font.pixelSize: theme.fontCaption
-                font.weight: Font.Medium
-                font.family: theme.fontFamily
-            }
-            Item { width: 1; height: 6 }
-            TextField {
-                id: passwordField
-                width: parent.width
-                height: 42
-                password: true
-                placeholder: root.registerMode ? "至少 6 位" : (bridge.passwordSet ? "输入本机登录密码" : "首次登录将设置本机密码")
-                onAccepted: root.submit()
-            }
-            Item { width: 1; height: 12 }
-
-            Text { visible: root.registerMode; text: "确认密码"; color: theme.textSecondary; font.pixelSize: theme.fontCaption; font.weight: Font.Medium; font.family: theme.fontFamily }
-            Item { visible: root.registerMode; width: 1; height: 6 }
-            TextField {
-                id: confirmField
-                visible: root.registerMode
-                width: parent.width
-                height: visible ? 42 : 0
-                password: true
-                placeholder: "再次输入密码"
-                onAccepted: root.submit()
-            }
-            Item { visible: root.registerMode; width: 1; height: 12 }
-
-            Text { visible: root.registerMode; text: "昵称"; color: theme.textSecondary; font.pixelSize: theme.fontCaption; font.weight: Font.Medium; font.family: theme.fontFamily }
-            Item { visible: root.registerMode; width: 1; height: 6 }
-            TextField {
-                id: nickField
-                visible: root.registerMode
-                width: parent.width
-                height: visible ? 42 : 0
-                placeholder: "显示给联系人的昵称"
-                onAccepted: root.submit()
-            }
-            Item { width: 1; height: 16 }
-
-            Text {
-                width: parent.width
-                text: bridge.loginError
-                visible: text.length > 0
-                color: theme.danger
-                font.family: theme.fontFamily
-                font.pixelSize: theme.fontCaption
-                wrapMode: Text.WordWrap
-            }
-            Item { width: 1; height: visible ? 10 : 0 }
-
-            AppButton {
-                width: parent.width
-                height: 42
-                fontSize: theme.fontBody
-                kind: "primary"
-                text: root.registerMode ? "创建并登录" : "登录"
-                loading: bridge.loginBusy
-                enabled: !bridge.loginBusy
-                onClicked: root.submit()
-            }
-            Item { width: 1; height: 10 }
             Item {
-                width: parent.width
-                height: 32
-                AppButton {
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    height: 32
-                    padH: 8
-                    fontSize: theme.fontSecondary
-                    kind: "link"
-                    text: root.registerMode ? "已有账号？返回登录" : "没有账号？创建一个"
-                    enabled: !bridge.loginBusy
-                    onClicked: {
-                        root.registerMode = !root.registerMode
-                        bridge.clearLoginError()
+                id: formCardWrap
+                width: Math.min(404, formFlick.width - 56)
+                implicitHeight: formCard.implicitHeight
+                x: Math.round((formFlick.width - width) / 2)
+                y: Math.max(46, Math.round((formFlick.height - implicitHeight) / 2) + 8)
+
+                // Soft grounded card shadow
+                Rectangle {
+                    x: 2; y: 6
+                    width: formCard.width - 4
+                    height: formCard.height
+                    radius: formCard.radius
+                    color: theme.shadowColor
+                    opacity: theme.dark ? 0.55 : 0.7
+                }
+
+                Rectangle {
+                    id: formCard
+                    width: parent.width
+                    implicitHeight: formCol.implicitHeight + 56
+                    height: implicitHeight
+                    radius: theme.radiusXLarge + 4
+                    color: theme.surface
+                    border.width: 1
+                    border.color: theme.border
+
+                    Column {
+                        id: formCol
+                        x: 28
+                        y: 28
+                        width: parent.width - 56
+                        spacing: 0
+
+                        Text {
+                            text: root.registerMode ? "创建账号" : "欢迎回来"
+                            color: theme.textPrimary
+                            font.family: theme.fontFamily
+                            font.pixelSize: theme.fontPageTitle + 4
+                            font.weight: Font.DemiBold
+                        }
+                        Item { width: 1; height: 5 }
+                        Text {
+                            width: parent.width
+                            text: root.registerMode ? "账号资料与密钥仅保存在本机设备" : "使用本机账号登录，局域网服务器自动发现"
+                            color: theme.textTertiary
+                            font.family: theme.fontFamily
+                            font.pixelSize: theme.fontCaption
+                            wrapMode: Text.WordWrap
+                        }
+                        Item { width: 1; height: 18 }
+
+                        // Server status pill bar
+                        Rectangle {
+                            id: serverPill
+                            width: parent.width
+                            height: 36
+                            radius: theme.radiusLarge
+                            color: theme.subtleBg
+                            border.width: 1
+                            border.color: theme.border
+
+                            Row {
+                                anchors.left: parent.left
+                                anchors.leftMargin: 11
+                                anchors.right: switchServerBtn.left
+                                anchors.rightMargin: 8
+                                anchors.verticalCenter: parent.verticalCenter
+                                spacing: 7
+
+                                Rectangle {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    width: 7; height: 7; radius: 3.5
+                                    color: bridge.discovering
+                                           ? theme.warning
+                                           : (bridge.serverAddr.length > 0 ? theme.success : theme.offline)
+                                }
+                                Text {
+                                    width: Math.max(40, parent.width - 14)
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: bridge.discovering ? "正在搜索局域网服务器…" : bridge.discoveryStatus
+                                    color: theme.textSecondary
+                                    font.family: theme.fontFamily
+                                    font.pixelSize: Math.max(10, theme.fontCaption - 1)
+                                    elide: Text.ElideRight
+                                }
+                            }
+
+                            AppButton {
+                                id: switchServerBtn
+                                anchors.right: parent.right
+                                anchors.rightMargin: 4
+                                anchors.verticalCenter: parent.verticalCenter
+                                height: 28
+                                padH: 10
+                                fontSize: Math.max(10, theme.fontCaption - 1)
+                                kind: "ghost"
+                                text: "切换"
+                                onClicked: {
+                                    serverAddrField.text = bridge.serverAddr
+                                    bridge.clearLoginError()
+                                    serverDialog.open()
+                                }
+                            }
+                        }
+
+                        Item { width: 1; height: 18 }
+
+                        Text { text: "账号"; color: theme.textSecondary; font.pixelSize: theme.fontCaption; font.weight: Font.Medium; font.family: theme.fontFamily }
+                        Item { width: 1; height: 6 }
+                        TextField {
+                            id: idField
+                            width: parent.width
+                            height: 40
+                            placeholder: "用户 ID，2-32 位字母/数字/._-"
+                            onAccepted: root.submit()
+                        }
+                        Item { width: 1; height: 12 }
+
+                        Text {
+                            text: root.registerMode ? "设置密码" : "密码"
+                            color: theme.textSecondary
+                            font.pixelSize: theme.fontCaption
+                            font.weight: Font.Medium
+                            font.family: theme.fontFamily
+                        }
+                        Item { width: 1; height: 6 }
+                        TextField {
+                            id: passwordField
+                            width: parent.width
+                            height: 40
+                            password: true
+                            placeholder: root.registerMode ? "至少 6 位" : (bridge.passwordSet ? "输入本机登录密码" : "首次登录将设置本机密码")
+                            onAccepted: root.submit()
+                        }
+                        Item { width: 1; height: 12 }
+
+                        Text { visible: root.registerMode; text: "确认密码"; color: theme.textSecondary; font.pixelSize: theme.fontCaption; font.weight: Font.Medium; font.family: theme.fontFamily }
+                        Item { visible: root.registerMode; width: 1; height: 6 }
+                        TextField {
+                            id: confirmField
+                            visible: root.registerMode
+                            width: parent.width
+                            height: visible ? 40 : 0
+                            password: true
+                            placeholder: "再次输入密码"
+                            onAccepted: root.submit()
+                        }
+                        Item { visible: root.registerMode; width: 1; height: 12 }
+
+                        Text { visible: root.registerMode; text: "昵称"; color: theme.textSecondary; font.pixelSize: theme.fontCaption; font.weight: Font.Medium; font.family: theme.fontFamily }
+                        Item { visible: root.registerMode; width: 1; height: 6 }
+                        TextField {
+                            id: nickField
+                            visible: root.registerMode
+                            width: parent.width
+                            height: visible ? 40 : 0
+                            placeholder: "显示给联系人的昵称"
+                            onAccepted: root.submit()
+                        }
+                        Item { width: 1; height: root.registerMode ? 14 : 6 }
+
+                        Text {
+                            width: parent.width
+                            text: bridge.loginError
+                            visible: text.length > 0
+                            color: theme.danger
+                            font.family: theme.fontFamily
+                            font.pixelSize: theme.fontCaption
+                            wrapMode: Text.WordWrap
+                        }
+                        Item { width: 1; height: bridge.loginError.length > 0 ? 10 : 8 }
+
+                        AppButton {
+                            width: parent.width
+                            height: 42
+                            fontSize: theme.fontBody
+                            kind: "primary"
+                            text: root.registerMode ? "创建并登录" : "登录"
+                            loading: bridge.loginBusy
+                            enabled: !bridge.loginBusy
+                            onClicked: root.submit()
+                        }
+
+                        Item { width: 1; height: 14 }
+
+                        Row {
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            spacing: 6
+                            AppButton {
+                                height: 28
+                                padH: 6
+                                fontSize: theme.fontCaption
+                                kind: "link"
+                                text: root.registerMode ? "已有账号？返回登录" : "没有账号？创建一个"
+                                enabled: !bridge.loginBusy
+                                onClicked: {
+                                    root.registerMode = !root.registerMode
+                                    bridge.clearLoginError()
+                                }
+                            }
+                            Text {
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: "·"
+                                color: theme.textTertiary
+                                font.family: theme.fontFamily
+                                font.pixelSize: theme.fontCaption
+                            }
+                            AppButton {
+                                height: 28
+                                padH: 6
+                                fontSize: theme.fontCaption
+                                kind: "link"
+                                text: "从备份恢复"
+                                enabled: !bridge.loginBusy
+                                onClicked: {
+                                    restoreUserId.text = bridge.myId.length ? bridge.myId : idField.text
+                                    restorePass.text = ""
+                                    restorePassphrase = ""
+                                    restoreError.text = ""
+                                    restoreDialog.open()
+                                }
+                            }
+                        }
                     }
                 }
-            }
-            Item {
-                width: parent.width
-                height: 32
-                AppButton {
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    height: 32
-                    padH: 8
-                    fontSize: theme.fontSecondary
-                    kind: "link"
-                    text: "从备份恢复迁移数据"
-                    enabled: !bridge.loginBusy
-                    onClicked: {
-                        restoreUserId.text = bridge.myId.length ? bridge.myId : idField.text
-                        restorePass.text = ""
-                        restorePassphrase = ""
-                        restoreError.text = ""
-                        restoreDialog.open()
-                    }
-                }
-            }
-            Item { width: 1; height: 8 }
-            Text {
-                width: parent.width
-                horizontalAlignment: Text.AlignHCenter
-                text: "消息记录仅保存在本地设备"
-                color: theme.textTertiary
-                font.family: theme.fontFamily
-                font.pixelSize: theme.fontCaption
-            }
             }
         }
 
+        // Uniform top-right window controls matching MainShell chrome
         Row {
             anchors.top: parent.top
             anchors.right: parent.right
@@ -384,29 +503,41 @@ Item {
             anchors.rightMargin: 10
             spacing: 2
 
-            IconButton {
-                icon: theme.dark ? "sun" : "moon"
-                tip: theme.dark ? "切换浅色外观" : "切换深色外观"
-                iconColor: theme.textSecondary
-                iconSize: 17
-                size: 32
-                onClicked: theme.toggle()
+            Rectangle {
+                width: 34; height: 30; radius: theme.radiusMedium
+                color: themeBtnMouse.containsMouse ? theme.surfaceHover : "transparent"
+                Icon { anchors.centerIn: parent; name: theme.dark ? "sun" : "moon"; color: theme.textSecondary; size: 15 }
+                MouseArea {
+                    id: themeBtnMouse
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: theme.toggle()
+                }
             }
-            IconButton {
-                icon: "minus"
-                tip: "最小化"
-                iconColor: theme.textSecondary
-                iconSize: 16
-                size: 32
-                onClicked: bridge.minimizeWindow()
+            Rectangle {
+                width: 34; height: 30; radius: theme.radiusMedium
+                color: minBtnMouse.containsMouse ? theme.surfaceHover : "transparent"
+                Icon { anchors.centerIn: parent; name: "minus"; color: theme.textSecondary; size: 14 }
+                MouseArea {
+                    id: minBtnMouse
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: bridge.minimizeWindow()
+                }
             }
-            IconButton {
-                icon: "close"
-                tip: "关闭"
-                iconColor: theme.textSecondary
-                iconSize: 16
-                size: 32
-                onClicked: { if (Window.window) Window.window.close() }
+            Rectangle {
+                width: 34; height: 30; radius: theme.radiusMedium
+                color: closeBtnMouse.containsMouse ? theme.danger : "transparent"
+                Icon { anchors.centerIn: parent; name: "close"; color: closeBtnMouse.containsMouse ? theme.accentText : theme.textSecondary; size: 14 }
+                MouseArea {
+                    id: closeBtnMouse
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: { if (Window.window) Window.window.close() }
+                }
             }
         }
     }
@@ -540,8 +671,8 @@ Item {
     // ---- Restore from encrypted migration backup (new device) ----
     Popup {
         id: restoreDialog
-        width: Math.min(460, root.width - 48)
-        height: 400
+        width: Math.min(490, root.width - 48)
+        height: Math.max(400, restoreCol.implicitHeight + 56)
         x: (root.width - width) / 2
         y: (root.height - height) / 2
         modal: true
@@ -552,6 +683,7 @@ Item {
         background: DialogSurface { radius: theme.radiusXLarge }
 
         contentItem: Column {
+            id: restoreCol
             spacing: 10
             Text {
                 text: "从备份恢复迁移数据"

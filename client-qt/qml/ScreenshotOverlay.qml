@@ -6,7 +6,7 @@ Window {
     id: shotRoot
     visible: false
     flags: Qt.Window | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint
-    color: "black"
+    color: theme.overlayBg
     property string shotPath: ""
     property string shotUrl: ""
     property string mosaicUrl: ""
@@ -24,6 +24,7 @@ Window {
     property real pressX: 0
     property real pressY: 0
     signal captured(string path)
+    signal ocrRequested(string path)
 
     function open(path, gx, gy, gw, gh) {
         shotPath = path
@@ -54,6 +55,9 @@ Window {
     }
 
     function closeShot() {
+        selecting = false
+        drawing = false
+        liveMark = null
         visible = false
         bridge.endScreenshot()
     }
@@ -62,16 +66,27 @@ Window {
         return px >= selX && px <= selX + selW && py >= selY && py <= selY + selH
     }
 
-    function finishCapture() {
-        if (selW < 4 || selH < 4) return
+    function renderSelection() {
+        if (selW < 4 || selH < 4) return ""
         var allMarks = marks.slice()
         if (liveMark) allMarks.push(liveMark)
-        var out = bridge.renderScreenshot(shotPath, Math.round(selX), Math.round(selY),
-                                          Math.round(selW), Math.round(selH),
-                                          width, height, allMarks)
-        visible = false
-        bridge.endScreenshot()
-        if (out && out.length > 0) captured(out)
+        return bridge.renderScreenshot(shotPath, Math.round(selX), Math.round(selY),
+                                       Math.round(selW), Math.round(selH),
+                                       width, height, allMarks)
+    }
+
+    function finishCapture() {
+        var out = renderSelection()
+        if (!out) return
+        closeShot()
+        if (out.length > 0) captured(out)
+    }
+
+    function finishOcr() {
+        var out = renderSelection()
+        if (!out) return
+        closeShot()
+        if (out.length > 0) ocrRequested(out)
     }
 
     Item {
@@ -209,10 +224,14 @@ Window {
         id: shotMouse
         anchors.fill: parent
         z: 0
+        acceptedButtons: Qt.LeftButton | Qt.RightButton
         hoverEnabled: true
-        cursorShape: shotRoot.hasSelection && shotRoot.insideSelection(mouseX, mouseY)
-                     ? Qt.CrossCursor : Qt.CrossCursor
+        cursorShape: Qt.CrossCursor
         onPressed: function(mouse) {
+            if (mouse.button === Qt.RightButton) {
+                shotRoot.closeShot()
+                return
+            }
             if (!shotRoot.hasSelection) {
                 shotRoot.selecting = true
                 shotRoot.pressX = mouse.x
@@ -233,6 +252,7 @@ Window {
             canvas.requestPaint()
         }
         onPositionChanged: function(mouse) {
+            if (!(mouse.buttons & Qt.LeftButton)) return
             if (shotRoot.selecting) {
                 var x1 = Math.min(shotRoot.pressX, mouse.x)
                 var y1 = Math.min(shotRoot.pressY, mouse.y)
@@ -252,6 +272,7 @@ Window {
             }
         }
         onReleased: function(mouse) {
+            if (mouse.button === Qt.RightButton) return
             if (shotRoot.selecting) {
                 shotRoot.selecting = false
                 shotRoot.hasSelection = shotRoot.selW > 4 && shotRoot.selH > 4
@@ -282,7 +303,7 @@ Window {
         Text {
             id: hintText
             anchors.centerIn: parent
-            text: "拖动选择截图区域 · Esc 取消"
+            text: "拖动选择截图区域 · 右键或 Esc 取消"
             color: theme.overlayText
             font.family: theme.fontFamily
             font.pixelSize: theme.fontSecondary
@@ -316,6 +337,7 @@ Window {
             DarkButton { text: "画笔"; active: shotRoot.tool === "pen"; onClicked: shotRoot.tool = "pen" }
             DarkButton { text: "马赛克"; active: shotRoot.tool === "mosaic"; onClicked: shotRoot.tool = "mosaic" }
             DarkButton { text: "箭头"; active: shotRoot.tool === "arrow"; onClicked: shotRoot.tool = "arrow" }
+            DarkButton { text: "识别文字"; active: false; onClicked: shotRoot.finishOcr() }
             DarkButton {
                 text: "撤销"
                 active: false

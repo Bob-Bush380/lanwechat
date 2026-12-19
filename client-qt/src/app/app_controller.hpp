@@ -78,6 +78,17 @@ class AppController : public QObject {
     Q_PROPERTY(QVariantMap groupInfo READ groupInfo NOTIFY groupInfoChanged)
     Q_PROPERTY(QVariantMap chatInfo READ chatInfo NOTIFY chatInfoChanged)
     Q_PROPERTY(QVariantList forwardTargets READ forwardTargets NOTIFY forwardTargetsChanged)
+    Q_PROPERTY(bool ocrBusy READ ocrBusy NOTIFY ocrStateChanged)
+    Q_PROPERTY(QString ocrText READ ocrText NOTIFY ocrStateChanged)
+    Q_PROPERTY(QString ocrEngine READ ocrEngine NOTIFY ocrStateChanged)
+    Q_PROPERTY(QString ocrError READ ocrError NOTIFY ocrStateChanged)
+    Q_PROPERTY(QString ocrImagePath READ ocrImagePath NOTIFY ocrStateChanged)
+    Q_PROPERTY(bool viewerOcrBusy READ viewerOcrBusy NOTIFY viewerOcrChanged)
+    Q_PROPERTY(QVariantList viewerOcrBlocks READ viewerOcrBlocks NOTIFY viewerOcrChanged)
+    Q_PROPERTY(QString viewerOcrText READ viewerOcrText NOTIFY viewerOcrChanged)
+    Q_PROPERTY(QString viewerOcrEngine READ viewerOcrEngine NOTIFY viewerOcrChanged)
+    Q_PROPERTY(QString viewerOcrPath READ viewerOcrPath NOTIFY viewerOcrChanged)
+    Q_PROPERTY(QString viewerOcrError READ viewerOcrError NOTIFY viewerOcrChanged)
 
     Q_PROPERTY(QObject* conversationsModel READ conversationsModel CONSTANT)
     Q_PROPERTY(QObject* messagesModel READ messagesModel CONSTANT)
@@ -150,6 +161,17 @@ public:
     QVariantMap groupInfo() const { return groupInfo_; }
     QVariantMap chatInfo() const { return chatInfo_; }
     QVariantList forwardTargets() const { return forwardTargets_; }
+    bool ocrBusy() const { return ocrBusy_; }
+    QString ocrText() const { return ocrText_; }
+    QString ocrEngine() const { return ocrEngine_; }
+    QString ocrError() const { return ocrError_; }
+    QString ocrImagePath() const { return ocrImagePath_; }
+    bool viewerOcrBusy() const { return viewerOcrBusy_; }
+    QVariantList viewerOcrBlocks() const { return viewerOcrBlocks_; }
+    QString viewerOcrText() const { return viewerOcrText_; }
+    QString viewerOcrEngine() const { return viewerOcrEngine_; }
+    QString viewerOcrPath() const { return viewerOcrPath_; }
+    QString viewerOcrError() const { return viewerOcrError_; }
 
     QObject* conversationsModel() const { return conversations_; }
     QObject* messagesModel() const { return messages_; }
@@ -273,6 +295,13 @@ public:
     Q_INVOKABLE QString renderScreenshot(const QString& sourcePath, int sx, int sy, int sw, int sh,
                                          double logicalW, double logicalH,
                                          const QVariantList& marks);
+    Q_INVOKABLE void recognizeImageText(const QString& pathOrUrl);
+    Q_INVOKABLE void recognizeAttachmentText(const QString& attachmentId);
+    Q_INVOKABLE void clearOcrResult();
+    Q_INVOKABLE void insertTextIntoComposer(const QString& text);
+    Q_INVOKABLE void startViewerOcr(const QString& pathOrUrl);
+    Q_INVOKABLE void clearViewerOcr();
+    Q_INVOKABLE void showViewerOcrDialog();
 
 signals:
     void screenChanged();
@@ -312,6 +341,10 @@ signals:
     void openConversationRequested(const QString& convId, const QString& msgUuid);
     void loginShown();
     void sendFromComposerRequested();
+    void ocrStateChanged();
+    void ocrDialogRequested();
+    void insertComposerTextRequested(const QString& text);
+    void viewerOcrChanged();
 
 private slots:
     void onAuthenticated(const QString& coreVersion);
@@ -463,6 +496,23 @@ private:
     QString lastAvatarRevision_;
     int totalUnread_ = 0;
     bool loadingOlder_ = false;
+    bool ocrBusy_ = false;
+    QString ocrText_;
+    QString ocrEngine_;
+    QString ocrError_;
+    QString ocrImagePath_;
+    quint64 ocrSeq_ = 0;
+
+    bool viewerOcrBusy_ = false;
+    QVariantList viewerOcrBlocks_;
+    QString viewerOcrText_;
+    QString viewerOcrEngine_;
+    QString viewerOcrPath_;
+    QString viewerOcrError_;
+    quint64 viewerOcrSeq_ = 0;
+
+    QHash<QString, QVariantMap> ocrCache_;
+    QStringList ocrCacheOrder_;
 };
 
 } // namespace lw

@@ -142,8 +142,10 @@ Item {
     function openMessageMenu(msg, gx, gy) {
         menuMessage = msg
         var items = []
-        if (msg.hasAttachment && msg.isImage)
+        if (msg.hasAttachment && msg.isImage) {
             items.push({ label: "复制图片", action: "copyImage", danger: false })
+            items.push({ label: "识别文字", action: "ocr", danger: false })
+        }
         if (msg.text && msg.text.length > 0)
             items.push({ label: msg.hasAttachment && msg.isImage ? "复制文字" : "复制", action: "copy", danger: false })
         if (!msg.hasReply)
@@ -182,6 +184,11 @@ Item {
                 bridge.sendToast("已复制图片到剪贴板", 0)
             else
                 bridge.sendToast("无法复制图片", 1)
+        }
+        else if (action === "ocr") {
+            var ocrSrc = (m.imageUrl && m.imageUrl.length > 0) ? bridge.localPath(m.imageUrl) : (m.localPath || "")
+            if (ocrSrc.length > 0) bridge.recognizeImageText(ocrSrc)
+            else bridge.recognizeAttachmentText(m.attachmentId)
         }
         else if (action === "reply") {
             if (m.hasReply) return
@@ -248,6 +255,13 @@ Item {
             if (bridge.hasConversation) inputArea.forceActiveFocus()
         }
         function onSendFromComposerRequested() { chatPanel.sendNow() }
+        function onInsertComposerTextRequested(text) {
+            if (!bridge.hasConversation || !text || text.length === 0) return
+            var pos = inputArea.cursorPosition
+            if (pos < 0 || pos > inputArea.length) pos = inputArea.length
+            inputArea.insert(pos, text)
+            inputArea.forceActiveFocus()
+        }
     }
 
     Timer {
@@ -370,6 +384,8 @@ Item {
                 property real prevContentH: 0
                 property real prevContentY: 0
                 property bool prependingOlder: false
+                property real lastViewportH: -1
+                property bool adjustingViewport: false
                 Connections {
                     target: bridge.messagesModel
                     function onRowsAboutToBeInserted(parent, first, last) {
@@ -382,7 +398,7 @@ Item {
                     function onRowsInserted(parent, first, last) {
                         if (messageList.prependingOlder) {
                             Qt.callLater(function() {
-                                messageList.contentY = Math.max(0, messageList.prevContentY + (messageList.contentHeight - messageList.prevContentH))
+                                messageList.contentY = Math.max(messageList.originY, messageList.prevContentY + (messageList.contentHeight - messageList.prevContentH))
                                 messageList.prependingOlder = false
                             })
                         }
@@ -391,8 +407,29 @@ Item {
                 onAtYBeginningChanged: {
                     if (atYBeginning && bridge.hasConversation) bridge.loadMoreMessages()
                 }
+                onHeightChanged: {
+                    if (height <= 0) return
+                    if (lastViewportH < 0) {
+                        lastViewportH = height
+                        return
+                    }
+                    var dh = height - lastViewportH
+                    lastViewportH = height
+                    if (Math.abs(dh) < 0.5) return
+                    var minY = originY
+                    var maxY = Math.max(originY, originY + contentHeight - height)
+                    adjustingViewport = true
+                    if (chatPanel.atBottom) {
+                        contentY = maxY
+                    } else {
+                        contentY = Math.max(minY, Math.min(maxY, contentY - dh))
+                    }
+                    adjustingViewport = false
+                    chatPanel.atBottom = (contentY + height >= originY + contentHeight - 40)
+                }
                 onContentYChanged: {
-                    chatPanel.atBottom = (contentY + height >= contentHeight - 40)
+                    if (adjustingViewport) return
+                    chatPanel.atBottom = (contentY + height >= originY + contentHeight - 40)
                 }
                 onContentHeightChanged: {
                     if (chatPanel.atBottom && !prependingOlder) Qt.callLater(function() { messageList.positionViewAtEnd() })
@@ -419,9 +456,10 @@ Item {
                     readonly property real rowW: Math.max(bubbleW, quoteW)
                     readonly property real displayImageW: Math.min(model.imageW, maxBubble)
                     readonly property real displayImageH: model.imageW > 0 ? displayImageW * model.imageH / model.imageW : 150
+                    readonly property bool bubbleTextSingleLine: (model.text || "").indexOf("\n") < 0 && textMetrics.advanceWidth <= Math.max(24, maxBubble - 26)
                     readonly property real bubbleBodyH: standaloneImage ? displayImageH
                         : standaloneFile ? 72
-                        : innerColumn.implicitHeight + 16
+                        : Math.max(36, innerColumn.implicitHeight + 18)
                     readonly property bool showStatus: mine && (model.sending || model.failed)
 
                     TextMetrics {
@@ -525,7 +563,8 @@ Item {
                                     radius: theme.radiusLarge
                                     clip: true
                                     color: theme.surfaceAlt
-                                    border.width: 0
+                                    border.width: 1
+                                    border.color: theme.border
 
                                     Image {
                                         anchors.fill: parent
@@ -616,12 +655,14 @@ Item {
                                     anchors.fill: parent
                                     radius: theme.radiusLarge
                                     color: msgDelegate.mine ? theme.messageOutgoing : theme.messageIncoming
-                                    border.width: 0
+                                    border.width: !msgDelegate.mine && !theme.dark ? 1 : 0
+                                    border.color: theme.border
 
                                     Column {
                                         id: innerColumn
                                         x: 12
-                                        y: 8
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        anchors.verticalCenterOffset: msgDelegate.bubbleTextSingleLine ? 0 : 1
                                         width: parent.width - 24
                                         spacing: 6
 
@@ -633,7 +674,9 @@ Item {
                                             font.family: theme.fontFamily
                                             font.pixelSize: theme.fontBody
                                             wrapMode: Text.Wrap
-                                            lineHeight: 1.42
+                                            lineHeightMode: Text.ProportionalHeight
+                                            lineHeight: msgDelegate.bubbleTextSingleLine ? 1.0 : 1.35
+                                            verticalAlignment: Text.AlignVCenter
                                             textFormat: Text.PlainText
                                         }
 
@@ -645,7 +688,8 @@ Item {
                                             radius: theme.radiusMedium
                                             clip: true
                                             color: theme.surfaceAlt
-                                            border.width: 0
+                                            border.width: 1
+                                            border.color: theme.border
                                             Image {
                                                 anchors.fill: parent
                                                 source: model.imageUrl
@@ -886,7 +930,8 @@ Item {
                 radius: theme.radiusXLarge
                 color: theme.composerBg
                 border.width: 1
-                border.color: resizeMouse.containsMouse || resizeMouse.pressed ? theme.accent : theme.composerBorder
+                border.color: resizeMouse.containsMouse || resizeMouse.pressed ? theme.accent : (inputArea.activeFocus ? theme.controlBorder : theme.composerBorder)
+                Behavior on border.color { ColorAnimation { duration: theme.motionFast } }
 
                 Column {
                     id: composerCol

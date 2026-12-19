@@ -572,6 +572,21 @@ void drawIconShape(QPainter& p, Icon icon, const QColor& c) {
             p.drawPath(moon);
             break;
         }
+        case Icon::Ocr: {
+            // Corner brackets + three text lines
+            p.drawLine(QPointF(3.8, 8.2), QPointF(3.8, 5.2));
+            p.drawLine(QPointF(3.8, 5.2), QPointF(7.2, 5.2));
+            p.drawLine(QPointF(16.8, 5.2), QPointF(20.2, 5.2));
+            p.drawLine(QPointF(20.2, 5.2), QPointF(20.2, 8.2));
+            p.drawLine(QPointF(3.8, 15.8), QPointF(3.8, 18.8));
+            p.drawLine(QPointF(3.8, 18.8), QPointF(7.2, 18.8));
+            p.drawLine(QPointF(16.8, 18.8), QPointF(20.2, 18.8));
+            p.drawLine(QPointF(20.2, 18.8), QPointF(20.2, 15.8));
+            p.drawLine(QPointF(7.5, 9.2), QPointF(16.5, 9.2));
+            p.drawLine(QPointF(7.5, 12.2), QPointF(16.5, 12.2));
+            p.drawLine(QPointF(7.5, 15.2), QPointF(13.0, 15.2));
+            break;
+        }
     }
 }
 
@@ -594,7 +609,7 @@ static bool iconFromName(const QString& name, Icon& out) {
         {"arrow-down", Icon::ArrowDown}, {"edit", Icon::Edit}, {"bell", Icon::Bell},
         {"bell-off", Icon::BellOff}, {"logout", Icon::Logout}, {"key", Icon::Key},
         {"info", Icon::Info}, {"copy", Icon::Copy}, {"eye", Icon::Eye},
-        {"sun", Icon::Sun}, {"moon", Icon::Moon},
+        {"sun", Icon::Sun}, {"moon", Icon::Moon}, {"ocr", Icon::Ocr},
     };
     const auto it = map.find(name);
     if (it == map.end()) return false;
@@ -608,7 +623,7 @@ QStringList iconNames() {
             "emoji","scissors","file-send","more","back","send","image","file","download",
             "pause","play","retry","trash","reply","pin","pin-filled","mute","check","shield",
             "camera","video","phone","wifi","wifi-off","arrow-down","edit","bell","bell-off",
-            "logout","key","info","copy","eye","sun","moon"};
+            "logout","key","info","copy","eye","sun","moon","ocr"};
 }
 
 QImage renderIcon(const QString& name, const QColor& color, int pixelSize) {

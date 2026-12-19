@@ -98,13 +98,17 @@ Item {
 
                     Rectangle {
                         anchors.fill: parent
-                        radius: 0
+                        anchors.leftMargin: 6
+                        anchors.rightMargin: 6
+                        anchors.topMargin: 1
+                        anchors.bottomMargin: 1
+                        radius: theme.radiusLarge
                         color: sessRow.selected ? theme.accent
                                                 : (sessMouse.containsMouse ? theme.surfaceHover : "transparent")
 
                         Avatar {
                             id: sessAvatar
-                            x: 10
+                            x: 6
                             anchors.verticalCenter: parent.verticalCenter
                             size: theme.avatarSize
                             source: bridge.avatarUrl(model.avatarKey, sessRow.isGroup) + "?v=" + bridge.avatarRevision
@@ -190,7 +194,7 @@ Item {
                         Text {
                             id: timeText
                             anchors.right: parent.right
-                            anchors.rightMargin: 12
+                            anchors.rightMargin: 6
                             anchors.top: parent.top
                             anchors.topMargin: 13
                             text: model.time

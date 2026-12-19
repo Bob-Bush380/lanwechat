@@ -176,14 +176,14 @@ Window {
             MouseArea { anchors.fill: parent; cursorShape: Qt.SizeVerCursor; onPressed: appWindow.startSystemResize(Qt.TopEdge) } }
         Rectangle { height: 5; width: parent.width; anchors.bottom: parent.bottom; color: "transparent"
             MouseArea { anchors.fill: parent; cursorShape: Qt.SizeVerCursor; onPressed: appWindow.startSystemResize(Qt.BottomEdge) } }
-        Rectangle { width: 10; height: 10; anchors.left: parent.left; anchors.top: parent.top; color: "transparent"
+        Rectangle { width: 12; height: 12; anchors.left: parent.left; anchors.top: parent.top; color: "transparent"
             MouseArea { anchors.fill: parent; cursorShape: Qt.SizeFDiagCursor; onPressed: appWindow.startSystemResize(Qt.LeftEdge | Qt.TopEdge) } }
-        Rectangle { width: 10; height: 10; anchors.right: parent.right; anchors.top: parent.top; color: "transparent"
+        Rectangle { width: 12; height: 12; anchors.right: parent.right; anchors.top: parent.top; color: "transparent"
             MouseArea { anchors.fill: parent; cursorShape: Qt.SizeBDiagCursor; onPressed: appWindow.startSystemResize(Qt.RightEdge | Qt.TopEdge) } }
-        Rectangle { width: 10; height: 10; anchors.left: parent.left; anchors.bottom: parent.bottom; color: "transparent"
-            MouseArea { anchors.fill: parent; cursorShape: Qt.SizeFDiagCursor; onPressed: appWindow.startSystemResize(Qt.LeftEdge | Qt.BottomEdge) } }
-        Rectangle { width: 10; height: 10; anchors.right: parent.right; anchors.bottom: parent.bottom; color: "transparent"
-            MouseArea { anchors.fill: parent; cursorShape: Qt.SizeBDiagCursor; onPressed: appWindow.startSystemResize(Qt.RightEdge | Qt.BottomEdge) } }
+        Rectangle { width: 12; height: 12; anchors.left: parent.left; anchors.bottom: parent.bottom; color: "transparent"
+            MouseArea { anchors.fill: parent; cursorShape: Qt.SizeBDiagCursor; onPressed: appWindow.startSystemResize(Qt.LeftEdge | Qt.BottomEdge) } }
+        Rectangle { width: 12; height: 12; anchors.right: parent.right; anchors.bottom: parent.bottom; color: "transparent"
+            MouseArea { anchors.fill: parent; cursorShape: Qt.SizeFDiagCursor; onPressed: appWindow.startSystemResize(Qt.RightEdge | Qt.BottomEdge) } }
     }
 
     // global toast: compact dark pill

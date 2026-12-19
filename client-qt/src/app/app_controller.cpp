@@ -2,9 +2,12 @@
 
 #include "app_util.hpp"
 #include "icon_renderer.hpp"
+#include "ocr_engine.hpp"
 #include "providers.hpp"
 
+#include <QMetaObject>
 #include <QRegion>
+#include <QThread>
 
 #include <QClipboard>
 #include <algorithm>
@@ -3471,5 +3474,252 @@ int AppController::messageRow(const QString& uuid) const { return messages_->ind
 void AppController::clearMessageHighlight() { messages_->setHighlight(QString()); }
 
 void AppController::sendToast(const QString& text, int level) { emit toast(text, level); }
+
+namespace {
+
+QString ocrCacheKey(const QString& path) {
+    const QFileInfo fi(path);
+    return QStringLiteral("%1|%2|%3")
+        .arg(fi.canonicalFilePath().isEmpty() ? fi.absoluteFilePath() : fi.canonicalFilePath())
+        .arg(fi.size())
+        .arg(fi.lastModified().toMSecsSinceEpoch());
+}
+
+QVariantMap ocrResultToMap(const ocr::OcrResult& res) {
+    QVariantList blocks;
+    blocks.reserve(res.blocks.size());
+    for (const auto& b : res.blocks) {
+        QVariantMap bm;
+        bm.insert(QStringLiteral("text"), b.text);
+        bm.insert(QStringLiteral("x"), b.x);
+        bm.insert(QStringLiteral("y"), b.y);
+        bm.insert(QStringLiteral("w"), b.w);
+        bm.insert(QStringLiteral("h"), b.h);
+        bm.insert(QStringLiteral("line"), b.lineIndex);
+        blocks.append(bm);
+    }
+    QVariantMap m;
+    m.insert(QStringLiteral("ok"), res.ok);
+    m.insert(QStringLiteral("text"), res.text);
+    m.insert(QStringLiteral("engine"), res.engine);
+    m.insert(QStringLiteral("error"), res.error);
+    m.insert(QStringLiteral("blocks"), blocks);
+    return m;
+}
+
+} // namespace
+
+void AppController::recognizeImageText(const QString& pathOrUrl) {
+    const QString path = localPath(pathOrUrl).trimmed();
+    if (path.isEmpty() || !QFileInfo::exists(path)) {
+        emit toast(QStringLiteral("图片文件不存在或尚未下载完成"), 1);
+        return;
+    }
+    const QString key = ocrCacheKey(path);
+    if (ocrCache_.contains(key)) {
+        const QVariantMap cached = ocrCache_.value(key);
+        ++ocrSeq_;
+        ocrImagePath_ = path;
+        ocrBusy_ = false;
+        ocrEngine_ = cached.value(QStringLiteral("engine")).toString();
+        if (cached.value(QStringLiteral("ok")).toBool()) {
+            ocrText_ = cached.value(QStringLiteral("text")).toString();
+            ocrError_.clear();
+        } else {
+            ocrText_.clear();
+            ocrError_ = cached.value(QStringLiteral("error")).toString();
+        }
+        emit ocrStateChanged();
+        emit ocrDialogRequested();
+        return;
+    }
+
+    const quint64 seq = ++ocrSeq_;
+    ocrImagePath_ = path;
+    ocrText_.clear();
+    ocrEngine_.clear();
+    ocrError_.clear();
+    ocrBusy_ = true;
+    emit ocrStateChanged();
+    emit ocrDialogRequested();
+
+    QPointer<AppController> self(this);
+    QThread* worker = QThread::create([self, path, key, seq]() {
+        const ocr::OcrResult res = ocr::recognizeFile(path);
+        const QVariantMap mapped = ocrResultToMap(res);
+        if (!self) return;
+        QMetaObject::invokeMethod(
+            self,
+            [self, path, key, seq, mapped]() {
+                if (!self) return;
+                if (mapped.value(QStringLiteral("ok")).toBool()) {
+                    if (!self->ocrCache_.contains(key)) {
+                        self->ocrCacheOrder_.append(key);
+                        while (self->ocrCacheOrder_.size() > 64) {
+                            const QString oldest = self->ocrCacheOrder_.takeFirst();
+                            self->ocrCache_.remove(oldest);
+                        }
+                    }
+                    self->ocrCache_.insert(key, mapped);
+                }
+                if (seq == self->ocrSeq_) {
+                    self->ocrBusy_ = false;
+                    self->ocrEngine_ = mapped.value(QStringLiteral("engine")).toString();
+                    if (mapped.value(QStringLiteral("ok")).toBool()) {
+                        self->ocrText_ = mapped.value(QStringLiteral("text")).toString();
+                        self->ocrError_.clear();
+                    } else {
+                        self->ocrText_.clear();
+                        self->ocrError_ = mapped.value(QStringLiteral("error")).toString();
+                    }
+                    emit self->ocrStateChanged();
+                }
+                if (self->viewerOcrBusy_ && self->viewerOcrPath_ == path) {
+                    self->viewerOcrBusy_ = false;
+                    self->viewerOcrEngine_ = mapped.value(QStringLiteral("engine")).toString();
+                    if (mapped.value(QStringLiteral("ok")).toBool()) {
+                        self->viewerOcrText_ = mapped.value(QStringLiteral("text")).toString();
+                        self->viewerOcrBlocks_ = mapped.value(QStringLiteral("blocks")).toList();
+                        self->viewerOcrError_.clear();
+                    } else {
+                        self->viewerOcrText_.clear();
+                        self->viewerOcrBlocks_.clear();
+                        self->viewerOcrError_ = mapped.value(QStringLiteral("error")).toString();
+                    }
+                    emit self->viewerOcrChanged();
+                }
+            },
+            Qt::QueuedConnection);
+    });
+    QObject::connect(worker, &QThread::finished, worker, &QObject::deleteLater);
+    worker->start();
+}
+
+void AppController::startViewerOcr(const QString& pathOrUrl) {
+    const QString path = localPath(pathOrUrl).trimmed();
+    if (path.isEmpty() || !QFileInfo::exists(path)) {
+        clearViewerOcr();
+        return;
+    }
+    const QString key = ocrCacheKey(path);
+    if (ocrCache_.contains(key)) {
+        const QVariantMap cached = ocrCache_.value(key);
+        ++viewerOcrSeq_;
+        viewerOcrPath_ = path;
+        viewerOcrBusy_ = false;
+        viewerOcrEngine_ = cached.value(QStringLiteral("engine")).toString();
+        viewerOcrText_ = cached.value(QStringLiteral("text")).toString();
+        viewerOcrBlocks_ = cached.value(QStringLiteral("blocks")).toList();
+        viewerOcrError_ = cached.value(QStringLiteral("error")).toString();
+        emit viewerOcrChanged();
+        return;
+    }
+    if (viewerOcrBusy_ && viewerOcrPath_ == path) return;
+
+    const quint64 seq = ++viewerOcrSeq_;
+    viewerOcrPath_ = path;
+    viewerOcrBusy_ = true;
+    viewerOcrBlocks_.clear();
+    viewerOcrText_.clear();
+    viewerOcrEngine_.clear();
+    viewerOcrError_.clear();
+    emit viewerOcrChanged();
+
+    QPointer<AppController> self(this);
+    QThread* worker = QThread::create([self, path, key, seq]() {
+        const ocr::OcrResult res = ocr::recognizeFile(path);
+        const QVariantMap mapped = ocrResultToMap(res);
+        if (!self) return;
+        QMetaObject::invokeMethod(
+            self,
+            [self, path, key, seq, mapped]() {
+                if (!self) return;
+                if (mapped.value(QStringLiteral("ok")).toBool()) {
+                    if (!self->ocrCache_.contains(key)) {
+                        self->ocrCacheOrder_.append(key);
+                        while (self->ocrCacheOrder_.size() > 64) {
+                            const QString oldest = self->ocrCacheOrder_.takeFirst();
+                            self->ocrCache_.remove(oldest);
+                        }
+                    }
+                    self->ocrCache_.insert(key, mapped);
+                }
+                if (seq != self->viewerOcrSeq_) return;
+                self->viewerOcrBusy_ = false;
+                self->viewerOcrEngine_ = mapped.value(QStringLiteral("engine")).toString();
+                if (mapped.value(QStringLiteral("ok")).toBool()) {
+                    self->viewerOcrText_ = mapped.value(QStringLiteral("text")).toString();
+                    self->viewerOcrBlocks_ = mapped.value(QStringLiteral("blocks")).toList();
+                    self->viewerOcrError_.clear();
+                } else {
+                    self->viewerOcrText_.clear();
+                    self->viewerOcrBlocks_.clear();
+                    self->viewerOcrError_ = mapped.value(QStringLiteral("error")).toString();
+                }
+                emit self->viewerOcrChanged();
+            },
+            Qt::QueuedConnection);
+    });
+    QObject::connect(worker, &QThread::finished, worker, &QObject::deleteLater);
+    worker->start();
+}
+
+void AppController::clearViewerOcr() {
+    ++viewerOcrSeq_;
+    viewerOcrBusy_ = false;
+    viewerOcrBlocks_.clear();
+    viewerOcrText_.clear();
+    viewerOcrEngine_.clear();
+    viewerOcrPath_.clear();
+    viewerOcrError_.clear();
+    emit viewerOcrChanged();
+}
+
+void AppController::showViewerOcrDialog() {
+    if (viewerOcrPath_.isEmpty()) return;
+    if (viewerOcrBusy_) {
+        ocrImagePath_ = viewerOcrPath_;
+        ocrBusy_ = true;
+        ocrText_.clear();
+        ocrEngine_.clear();
+        ocrError_.clear();
+        emit ocrStateChanged();
+        emit ocrDialogRequested();
+        return;
+    }
+    recognizeImageText(viewerOcrPath_);
+}
+
+void AppController::recognizeAttachmentText(const QString& attachmentId) {
+    if (attachmentId.isEmpty()) {
+        emit toast(QStringLiteral("无法定位图片附件"), 1);
+        return;
+    }
+    const auto att = findAttachment(attachmentId);
+    if (!att.has_value()) {
+        emit toast(QStringLiteral("未找到该图片附件"), 1);
+        return;
+    }
+    const QString path = qs(att->local_path);
+    if (path.isEmpty() || !QFileInfo::exists(path)) {
+        emit toast(QStringLiteral("图片尚未下载到本地，请先打开或下载"), 1);
+        return;
+    }
+    recognizeImageText(path);
+}
+
+void AppController::clearOcrResult() {
+    ++ocrSeq_;
+    ocrBusy_ = false;
+    ocrText_.clear();
+    ocrEngine_.clear();
+    ocrError_.clear();
+    emit ocrStateChanged();
+}
+
+void AppController::insertTextIntoComposer(const QString& text) {
+    if (text.isEmpty()) return;
+    emit insertComposerTextRequested(text);
+}
 
 } // namespace lw

@@ -17,11 +17,18 @@ Rectangle {
 
     height: 72
     radius: theme.radiusLarge
-    color: theme.surfaceAlt
-    border.width: 0
+    color: cardMouse.containsMouse ? theme.surfaceHover : theme.surface
+    border.width: 1
+    border.color: cardMouse.containsMouse ? theme.controlBorder : theme.border
+
+    Behavior on color { ColorAnimation { duration: theme.motionFast } }
+    Behavior on border.color { ColorAnimation { duration: theme.motionFast } }
 
     MouseArea {
+        id: cardMouse
         anchors.fill: parent
+        hoverEnabled: true
+        cursorShape: Qt.PointingHandCursor
         acceptedButtons: Qt.LeftButton
         onClicked: root.openClicked()
     }

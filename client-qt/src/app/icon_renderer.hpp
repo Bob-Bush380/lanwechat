@@ -14,7 +14,7 @@ enum class Icon {
     Emoji, Scissors, FileSend, More, Back, Send, Image, File, Download,
     Pause, Play, Retry, Trash, Reply, Pin, PinFilled, Mute, Check, Shield,
     Camera, Video, Phone, Wifi, WifiOff, ArrowDown, Edit, Bell, BellOff,
-    Logout, Key, Info, Copy, Eye, Sun, Moon,
+    Logout, Key, Info, Copy, Eye, Sun, Moon, Ocr,
 };
 
 void drawIconShape(QPainter& p, Icon icon, const QColor& color);

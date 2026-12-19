@@ -178,7 +178,8 @@ Item {
                         height: profileCol.implicitHeight + 40
                         radius: theme.radiusXLarge
                         color: theme.surface
-                        border.width: 0
+                        border.width: 1
+                        border.color: theme.border
 
                         Column {
                             id: profileCol
@@ -316,9 +317,9 @@ Item {
                                 }
                             }
 
-                            Grid {
-                                columns: 8
-                                spacing: 6
+                            Flow {
+                                width: parent.width
+                                spacing: 8
                                 Repeater {
                                     model: bridge.presetAvatarList
                                     delegate: Rectangle {
@@ -326,8 +327,8 @@ Item {
                                         height: 46
                                         radius: theme.radiusLarge
                                         color: "transparent"
-                                        border.width: settingsPage.draftAvatar === modelData.id ? 2 : 0
-                                        border.color: theme.accent
+                                        border.width: settingsPage.draftAvatar === modelData.id ? 2 : (avMouse.containsMouse ? 1 : 0)
+                                        border.color: settingsPage.draftAvatar === modelData.id ? theme.accent : theme.controlBorder
 
                                         Avatar {
                                             anchors.centerIn: parent
@@ -347,7 +348,9 @@ Item {
                                             Icon { anchors.centerIn: parent; name: "check"; color: theme.accentText; size: 9 }
                                         }
                                         MouseArea {
+                                            id: avMouse
                                             anchors.fill: parent
+                                            hoverEnabled: true
                                             cursorShape: Qt.PointingHandCursor
                                             onClicked: {
                                                 settingsPage.draftAvatar = modelData.id
@@ -390,7 +393,8 @@ Item {
                         height: appearanceCol.implicitHeight + 8
                         radius: theme.radiusXLarge
                         color: theme.surface
-                        border.width: 0
+                        border.width: 1
+                        border.color: theme.border
 
                         Column {
                             id: appearanceCol
@@ -417,7 +421,8 @@ Item {
                                     height: 34
                                     radius: theme.radiusLarge
                                     color: theme.subtleBg
-                                    border.width: 0
+                                    border.width: 1
+                                    border.color: theme.border
 
                                     Row {
                                         x: 3
@@ -481,8 +486,8 @@ Item {
                                                 height: 36
                                                 radius: theme.radiusXLarge
                                                 color: "transparent"
-                                                border.width: accentOption.selected ? 2 : 0
-                                                border.color: theme.accent
+                                                border.width: accentOption.selected ? 2 : (accentMouse.containsMouse ? 1 : 0)
+                                                border.color: accentOption.selected ? theme.accent : theme.controlBorder
                                                 Rectangle {
                                                     anchors.centerIn: parent
                                                     width: 28
@@ -509,6 +514,7 @@ Item {
                                                 font.weight: theme.fontWeight
                                             }
                                             MouseArea {
+                                                id: accentMouse
                                                 anchors.fill: parent
                                                 hoverEnabled: true
                                                 cursorShape: Qt.PointingHandCursor
@@ -548,7 +554,8 @@ Item {
                                     height: 34
                                     radius: theme.radiusLarge
                                     color: theme.subtleBg
-                                    border.width: 0
+                                    border.width: 1
+                                    border.color: theme.border
 
                                     Row {
                                         x: 3
@@ -593,7 +600,8 @@ Item {
                         height: chatCol.implicitHeight + 8
                         radius: theme.radiusXLarge
                         color: theme.surface
-                        border.width: 0
+                        border.width: 1
+                        border.color: theme.border
 
                         Column {
                             id: chatCol
@@ -643,7 +651,8 @@ Item {
                         height: serverCol.implicitHeight + 40
                         radius: theme.radiusXLarge
                         color: theme.surface
-                        border.width: 0
+                        border.width: 1
+                        border.color: theme.border
 
                         Column {
                             id: serverCol
@@ -681,7 +690,8 @@ Item {
                         height: dataCol.implicitHeight + 40
                         radius: theme.radiusXLarge
                         color: theme.surface
-                        border.width: 0
+                        border.width: 1
+                        border.color: theme.border
 
                         Column {
                             id: dataCol
@@ -698,14 +708,12 @@ Item {
                                 font.pixelSize: theme.fontSecondary
                                 wrapMode: Text.WrapAnywhere
                             }
-                            Row {
+                            Flow {
+                                width: parent.width
                                 spacing: 8
                                 AppButton { height: 34; padH: 14; fontSize: theme.fontSecondary; kind: "ghost"; text: "打开数据目录"; onClicked: bridge.openDataDir() }
                                 AppButton { height: 34; padH: 14; fontSize: theme.fontSecondary; kind: "ghost"; text: "导出身份密钥备份"; onClicked: exportDialog.open() }
                                 AppButton { height: 34; padH: 14; fontSize: theme.fontSecondary; kind: "ghost"; text: "导入备份"; onClicked: importDialog.open() }
-                            }
-                            Row {
-                                spacing: 8
                                 AppButton { height: 34; padH: 14; fontSize: theme.fontSecondary; kind: "ghost"; text: "导出完整迁移备份…"; onClicked: exportMigrationDialog.open() }
                                 AppButton { height: 34; padH: 14; fontSize: theme.fontSecondary; kind: "ghost"; text: "上传完整迁移备份"; onClicked: settingsPage.openPrompt("上传完整迁移备份", "设置独立备份密码（至少 8 位）", "", true, function(pass) { bridge.uploadMigrationBackup(pass, true) }) }
                                 AppButton { height: 34; padH: 14; fontSize: theme.fontSecondary; kind: "ghost"; text: "从服务器恢复…"; onClicked: settingsPage.openPrompt("从服务器恢复迁移备份", "输入备份密码（覆盖本地数据前会自动备份）", "", true, function(pass) { bridge.restoreMigrationBackupFromServer(bridge.myId, pass) }) }
@@ -745,7 +753,8 @@ Item {
                         height: accountCol.implicitHeight + 40
                         radius: theme.radiusXLarge
                         color: theme.surface
-                        border.width: 0
+                        border.width: 1
+                        border.color: theme.border
 
                         Column {
                             id: accountCol

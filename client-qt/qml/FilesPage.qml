@@ -73,33 +73,49 @@ Item {
 
         Item { width: 4; height: 1 }
 
-        Repeater {
-            model: [{ id: "all", label: "全部" }, { id: "files", label: "文件" }, { id: "images", label: "图片" }]
-            delegate: Rectangle {
-                anchors.verticalCenter: parent.verticalCenter
-                width: tabText.implicitWidth + 24
-                height: 30
-                radius: theme.radiusMedium
-                color: filesPage.filterKind === modelData.id
-                       ? theme.accent
-                       : (tabMouse.containsMouse ? theme.surfaceHover : "transparent")
-                Text {
-                    id: tabText
-                    anchors.centerIn: parent
-                    text: modelData.label
-                    color: filesPage.filterKind === modelData.id ? theme.accentText : theme.textSecondary
-                    font.family: theme.fontFamily
-                    font.pixelSize: theme.fontSecondary
-                    font.weight: Font.Medium
-                }
-                MouseArea {
-                    id: tabMouse
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: {
-                        filesPage.filterKind = modelData.id
-                        bridge.setFilesFilter(filesPage.filterKind, filesPage.query)
+        Rectangle {
+            anchors.verticalCenter: parent.verticalCenter
+            height: 34
+            width: filterRow.implicitWidth + 6
+            radius: theme.radiusLarge
+            color: theme.subtleBg
+            border.width: 1
+            border.color: theme.border
+
+            Row {
+                id: filterRow
+                x: 3
+                y: 3
+                spacing: 2
+
+                Repeater {
+                    model: [{ id: "all", label: "全部" }, { id: "files", label: "文件" }, { id: "images", label: "图片" }]
+                    delegate: Rectangle {
+                        width: tabText.implicitWidth + 24
+                        height: 28
+                        radius: theme.radiusMedium
+                        color: filesPage.filterKind === modelData.id
+                               ? theme.accent
+                               : (tabMouse.containsMouse ? theme.surfaceHover : "transparent")
+                        Text {
+                            id: tabText
+                            anchors.centerIn: parent
+                            text: modelData.label
+                            color: filesPage.filterKind === modelData.id ? theme.accentText : theme.textSecondary
+                            font.family: theme.fontFamily
+                            font.pixelSize: theme.fontSecondary
+                            font.weight: Font.Medium
+                        }
+                        MouseArea {
+                            id: tabMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: {
+                                filesPage.filterKind = modelData.id
+                                bridge.setFilesFilter(filesPage.filterKind, filesPage.query)
+                            }
+                        }
                     }
                 }
             }
@@ -140,7 +156,8 @@ Item {
             height: 74
             radius: theme.radiusXLarge
             color: rowMouse.containsMouse ? theme.surfaceHover : theme.surface
-            border.width: 0
+            border.width: 1
+            border.color: rowMouse.containsMouse ? theme.controlBorder : theme.border
 
             Rectangle {
                 id: thumbBox

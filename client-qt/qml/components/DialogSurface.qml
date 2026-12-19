@@ -6,7 +6,7 @@ Item {
     id: root
     property real radius: theme.radiusXLarge
     property color fill: theme.surface
-    property color edge: theme.dark ? "transparent" : theme.border
+    property color edge: theme.dark ? theme.border : theme.controlBorder
     property bool elevated: true
 
     Rectangle {

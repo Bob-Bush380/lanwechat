@@ -28,6 +28,8 @@ add_executable(wechat-ui WIN32
     src/app/icon_renderer.cpp
     src/app/models.hpp
     src/app/models.cpp
+    src/app/ocr_engine.hpp
+    src/app/ocr_engine.cpp
     src/app/providers.hpp
     src/app/providers.cpp
     src/app/theme_bridge.hpp
