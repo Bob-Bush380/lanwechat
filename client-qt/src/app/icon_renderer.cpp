@@ -11,7 +11,7 @@
 namespace lw::icons {
 
 void drawIconShape(QPainter& p, Icon icon, const QColor& c) {
-    QPen pen(c, 1.55, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
+    QPen pen(c, 1.8, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
     p.setPen(pen);
     p.setBrush(Qt::NoBrush);
     switch (icon) {

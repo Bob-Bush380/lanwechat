@@ -3,7 +3,7 @@ import QtQuick
 Item {
     id: root
     property string name: ""
-    property string color: theme.text
+    property string color: theme.textPrimary
     property int size: 20
     implicitWidth: size
     implicitHeight: size

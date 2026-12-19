@@ -1,19 +1,20 @@
 import QtQuick
 import QtQuick.Controls
 
+// Shared dropdown: filled 8 px field, floating menu with 6 px row radius.
 Item {
     id: root
     property var options: []       // [{ id: "", name: "..." }]
     property string currentId: ""
     property string placeholder: ""
     property bool open: false
-    property color fillColor: theme.cardBg
+    property color fillColor: theme.surfaceAlt
     property color edgeColor: theme.controlBorder
-    property color textColor: theme.text
-    property color mutedColor: theme.muted
-    property real boxRadius: height / 2
-    property int fontSize: 14
-    implicitHeight: 40
+    property color textColor: theme.textPrimary
+    property color mutedColor: theme.textTertiary
+    property real boxRadius: theme.radiusLarge
+    property int fontSize: theme.fontSecondary
+    implicitHeight: theme.buttonHeight
     signal selected(string id)
 
     function currentName() {
@@ -31,9 +32,11 @@ Item {
         border.width: 1
         border.color: root.open ? theme.accent : root.edgeColor
 
+        Behavior on border.color { ColorAnimation { duration: theme.motionFast } }
+
         Text {
             anchors.left: parent.left
-            anchors.leftMargin: 16
+            anchors.leftMargin: 12
             anchors.right: arrow.left
             anchors.rightMargin: 8
             anchors.verticalCenter: parent.verticalCenter
@@ -46,11 +49,11 @@ Item {
         Icon {
             id: arrow
             anchors.right: parent.right
-            anchors.rightMargin: 12
+            anchors.rightMargin: 10
             anchors.verticalCenter: parent.verticalCenter
             name: "arrow-down"
-            color: root.mutedColor
-            size: 14
+            color: theme.textTertiary
+            size: 13
         }
     }
 
@@ -66,11 +69,12 @@ Item {
 
     Popup {
         id: pop
-        y: box.height + 6
+        y: box.height + 4
         width: box.width
-        padding: 6
+        focus: true
+        padding: 4
         closePolicy: Popup.CloseOnPressOutside | Popup.CloseOnEscape
-        background: DialogSurface { radius: 12 }
+        background: DialogSurface { radius: theme.radiusLarge }
         onClosed: root.open = false
 
         contentItem: ListView {
@@ -80,23 +84,33 @@ Item {
             boundsBehavior: Flickable.StopAtBounds
             WheelFix {}
             delegate: Rectangle {
-                width: pop.width - 12
-                height: 36
-                radius: 8
-                color: optMouse.containsMouse || String(modelData.id) === String(root.currentId)
-                           ? theme.hoverBg : "transparent"
+                width: pop.width - 8
+                height: 34
+                radius: theme.radiusMedium
+                color: String(modelData.id) === String(root.currentId) ? theme.accentSoft
+                       : (optMouse.containsMouse ? theme.surfaceHover : "transparent")
                 Text {
                     anchors.left: parent.left
                     anchors.leftMargin: 10
+                    anchors.right: optCheck.visible ? optCheck.left : parent.right
+                    anchors.rightMargin: 8
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: modelData.name
+                    color: String(modelData.id) === String(root.currentId) ? theme.accent : theme.textPrimary
+                    font.pixelSize: root.fontSize
+                    font.family: theme.fontFamily
+                    font.weight: theme.fontWeight
+                    elide: Text.ElideRight
+                }
+                Icon {
+                    id: optCheck
+                    visible: String(modelData.id) === String(root.currentId)
                     anchors.right: parent.right
                     anchors.rightMargin: 10
                     anchors.verticalCenter: parent.verticalCenter
-                    text: modelData.name
-                    color: String(modelData.id) === String(root.currentId) ? theme.accent : theme.text
-                    font.pixelSize: 14
-                    font.family: theme.fontFamily
-                    font.weight: String(modelData.id) === String(root.currentId) ? Font.DemiBold : Font.Normal
-                    elide: Text.ElideRight
+                    name: "check"
+                    color: theme.accent
+                    size: 13
                 }
                 MouseArea {
                     id: optMouse

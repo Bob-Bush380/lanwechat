@@ -5,26 +5,25 @@ Item {
     property bool checked: false
     signal toggled(bool checked)
 
-    width: 44
-    height: 24
+    width: 40
+    height: 22
 
     Rectangle {
         anchors.fill: parent
         radius: height / 2
-        color: root.checked ? theme.accent : (theme.dark ? "#4A4A4D" : "#CCCCCC")
-        Behavior on color { ColorAnimation { duration: 110 } }
+        color: root.checked ? theme.accent : theme.offline
+        opacity: root.checked ? 1.0 : 0.45
+        Behavior on color { ColorAnimation { duration: theme.motionFast } }
     }
 
     Rectangle {
-        width: 18
-        height: 18
-        radius: 9
+        width: 16
+        height: 16
+        radius: 8
         y: 3
         x: root.checked ? root.width - width - 3 : 3
-        color: "#FFFFFF"
-        border.width: 1
-        border.color: "#1F000000"
-        Behavior on x { NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
+        color: theme.controlKnob
+        Behavior on x { NumberAnimation { duration: theme.motionFast; easing.type: Easing.OutCubic } }
     }
 
     MouseArea {

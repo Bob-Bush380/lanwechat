@@ -9,6 +9,9 @@ Item {
     property string sessionQuery: ""
     property var ctxConv: null
     property var ctxItems: []
+    property real listWidth: theme.listWidth
+    property real dragStartX: 0
+    property real dragStartW: 0
 
     function stageExternalFile(path) { chatView.addStagedPaths([path]) }
 
@@ -16,236 +19,139 @@ Item {
         anchors.fill: parent
         spacing: 0
 
-        // ---------------- session panel ----------------
+        // ---------------- conversation panel: raised panel tone, no divider ----------------
         Rectangle {
-            width: 280
+            id: sessionPanel
+            width: chatsPage.listWidth
             height: parent.height
-            color: theme.panelBg
-            border.width: 0
+            color: theme.panel
+            topLeftRadius: theme.radiusXLarge
+            antialiasing: true
 
-            Rectangle {
-                anchors.right: parent.right
-                width: 1
-                height: parent.height
-                color: theme.divider
-                z: 2
-            }
-
-            Rectangle {
+            // compact search row
+            Item {
                 id: sessionHeader
                 width: parent.width
-                height: 106
-                color: "transparent"
+                height: 56
 
-                Column {
-                    x: 16
-                    y: 24
-                    width: parent.width - 30
-                    spacing: 10
+                SearchField {
+                    id: sessionSearch
+                    x: 12
+                    y: 12
+                    width: parent.width - plusBtn.width - 24 - 8
+                    placeholder: "搜索"
+                    onTextEdited: bridge.setSessionSearch(text)
+                }
 
-                    Text {
-                        text: "聊天"
-                        color: theme.text
-                        font.family: theme.fontFamily
-                        font.pixelSize: 28
-                        font.weight: Font.DemiBold
-                        font.letterSpacing: -0.3
-                    }
+                IconButton {
+                    id: plusBtn
+                    anchors.right: parent.right
+                    anchors.rightMargin: 12
+                    anchors.verticalCenter: sessionSearch.verticalCenter
+                    icon: "plus"
+                    tip: "新建会话"
+                    iconColor: theme.textSecondary
+                    iconSize: 16
+                    size: 30
+                    bordered: true
+                    round: true
+                    onClicked: plusMenu.open()
 
-                    Row {
-                        width: parent.width
-                        spacing: 8
-
-                        Rectangle {
-                            width: parent.width - 42
-                            height: 34
-                            radius: 17
-                            color: theme.searchBg
-                            border.width: 1
-                            border.color: sessionSearch.activeFocus ? theme.accent : theme.controlBorder
-
-                            Icon {
-                                x: 11
-                                anchors.verticalCenter: parent.verticalCenter
-                                name: "search"
-                                color: theme.muted
-                                size: 14
-                            }
-                            TextInput {
-                                id: sessionSearch
-                                anchors.left: parent.left
-                                anchors.leftMargin: 32
-                                anchors.right: parent.right
-                                anchors.rightMargin: 10
-                                anchors.verticalCenter: parent.verticalCenter
-                                color: theme.text
-                                font.family: theme.fontFamily
-                                font.pixelSize: 13
-                                selectionColor: theme.accent
-                                selectedTextColor: "#FFFFFF"
-                                clip: true
-                                onTextChanged: bridge.setSessionSearch(text)
-                            }
-                            Text {
-                                visible: sessionSearch.text.length === 0 && sessionSearch.preeditText.length === 0
-                                anchors.left: parent.left
-                                anchors.leftMargin: 32
-                                anchors.verticalCenter: parent.verticalCenter
-                                text: "搜索会话与消息"
-                                color: theme.muted
-                                font.family: theme.fontFamily
-                                font.pixelSize: 13
-                            }
-                        }
-
-                        IconButton {
-                            id: plusBtn
-                            icon: "plus"
-                            iconColor: theme.text
-                            iconSize: 15
-                            size: 34
-                            bordered: true
-                            onClicked: plusMenu.open()
-
-                            Popup {
-                                id: plusMenu
-                                y: plusBtn.height + 4
-                                x: -150
-                                width: 180
-                                padding: 6
-                                closePolicy: Popup.CloseOnPressOutside | Popup.CloseOnEscape
-                                background: DialogSurface { radius: 12 }
-                                contentItem: Column {
-                                    spacing: 2
-                                    Repeater {
-                                        model: ["发起群聊", "添加联系人", "搜索"]
-                                        delegate: Rectangle {
-                                            width: 168; height: 34; radius: 8
-                                            color: pm.containsMouse ? theme.accent : "transparent"
-                                            Text {
-                                                anchors.left: parent.left; anchors.leftMargin: 12
-                                                anchors.verticalCenter: parent.verticalCenter
-                                                text: modelData
-                                                color: pm.containsMouse ? "#FFFFFF" : theme.text
-                                                font.family: theme.fontFamily
-                                                font.pixelSize: 14
-                                            }
-                                            MouseArea {
-                                                id: pm
-                                                anchors.fill: parent
-                                                hoverEnabled: true
-                                                cursorShape: Qt.PointingHandCursor
-                                                onClicked: {
-                                                    plusMenu.close()
-                                                    if (index === 0) host.openGroupCreate()
-                                                    else if (index === 1) host.openAddContact()
-                                                    else host.openSearch()
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
+                    Popup {
+                        id: plusMenu
+                        y: plusBtn.height + 6
+                        x: -(width - plusBtn.width)
+                        width: 168
+                        padding: 4
+                        closePolicy: Popup.CloseOnPressOutside | Popup.CloseOnEscape
+                        background: DialogSurface { radius: theme.radiusLarge }
+                        contentItem: Column {
+                            width: parent.width
+                            spacing: 2
+                            MenuItem { text: "发起群聊"; onTriggered: { plusMenu.close(); host.openGroupCreate() } }
+                            MenuItem { text: "添加联系人"; onTriggered: { plusMenu.close(); host.openAddContact() } }
+                            MenuItem { text: "搜索"; onTriggered: { plusMenu.close(); host.openSearch() } }
                         }
                     }
                 }
             }
 
-            Text {
-                id: connLabel
-                x: 16
-                y: sessionHeader.height - 4
-                width: parent.width - 28
-                height: visible ? 18 : 0
-                visible: bridge.connectionLabelText.length > 0
-                text: bridge.connectionLabelText
-                color: bridge.connectionOk ? theme.accent : theme.danger
-                font.family: theme.fontFamily
-                font.pixelSize: 11
-                font.weight: Font.DemiBold
-                elide: Text.ElideRight
-            }
-
             ListView {
                 id: sessionList
-                anchors.top: connLabel.bottom
-                anchors.topMargin: 4
+                anchors.top: sessionHeader.bottom
                 anchors.left: parent.left
                 anchors.right: parent.right
                 anchors.bottom: parent.bottom
                 clip: true
                 model: bridge.conversationsModel
-                spacing: 2
+                spacing: 0
                 boundsBehavior: Flickable.StopAtBounds
                 WheelFix {}
 
                 delegate: Item {
                     id: sessRow
                     width: sessionList.width
-                    height: 68
+                    height: theme.listItemHeight
 
                     readonly property bool selected: bridge.currentConvId === convId
                     readonly property bool isGroup: model.isGroup
 
                     Rectangle {
                         anchors.fill: parent
-                        anchors.leftMargin: 8
-                        anchors.rightMargin: 8
-                        anchors.topMargin: 3
-                        anchors.bottomMargin: 3
-                        radius: 11
-                        color: sessRow.selected ? theme.accentSoft
-                                                : (sessMouse.containsMouse ? theme.hoverBg : "transparent")
+                        radius: 0
+                        color: sessRow.selected ? theme.accent
+                                                : (sessMouse.containsMouse ? theme.surfaceHover : "transparent")
 
-                        Image {
+                        Avatar {
                             id: sessAvatar
                             x: 10
                             anchors.verticalCenter: parent.verticalCenter
-                            width: 42; height: 42
-                            sourceSize.width: 42; sourceSize.height: 42
+                            size: theme.avatarSize
                             source: bridge.avatarUrl(model.avatarKey, sessRow.isGroup) + "?v=" + bridge.avatarRevision
                         }
 
                         Item {
                             id: unreadBadge
                             visible: model.unread
-                            width: badgeText.implicitWidth + 12
-                            height: 17
-                            x: sessAvatar.x + sessAvatar.width - width / 2
-                            y: sessAvatar.y - 3
+                            width: badgeText.implicitWidth + 10
+                            height: 16
+                            x: sessAvatar.x + sessAvatar.width - width / 2 - 1
+                            y: sessAvatar.y - 4
+                            z: 3
                             Rectangle {
                                 anchors.fill: parent
-                                radius: 8.5
-                                color: model.muted ? theme.muted : theme.badge
+                                radius: theme.radiusPill
+                                color: model.muted ? theme.offline : theme.badge
                                 border.width: 1.5
-                                border.color: sessRow.selected ? theme.accentSoft : theme.panelBg
+                                border.color: sessRow.selected ? theme.accent
+                                                               : (sessMouse.containsMouse ? theme.surfaceHover : theme.panel)
                             }
                             Text {
                                 id: badgeText
                                 anchors.centerIn: parent
                                 text: model.unreadText
-                                color: "#FFFFFF"
+                                color: theme.badgeText
                                 font.family: theme.fontFamily
-                                font.pixelSize: 10
-                                font.weight: Font.DemiBold
+                                font.pixelSize: Math.max(10, theme.fontCaption - 2)
+                                font.weight: Font.Medium
                             }
                         }
 
                         Column {
                             anchors.left: sessAvatar.right
-                            anchors.leftMargin: 11
+                            anchors.leftMargin: 12
                             anchors.right: timeText.left
-                            anchors.rightMargin: 6
+                            anchors.rightMargin: 8
                             anchors.verticalCenter: parent.verticalCenter
-                            spacing: 3
+                            spacing: 4
 
                             Text {
                                 width: parent.width
                                 text: model.title
-                                color: theme.text
+                                color: sessRow.selected ? theme.accentText : theme.textPrimary
                                 font.family: theme.fontFamily
-                                font.pixelSize: 14
-                                font.weight: sessRow.selected ? Font.DemiBold : Font.Normal
+                                font.pixelSize: theme.fontBody
+                                font.weight: theme.fontWeight
                                 elide: Text.ElideRight
                             }
                             Row {
@@ -255,23 +161,26 @@ Item {
                                     id: draftTag
                                     visible: model.draft.length > 0
                                     text: "[草稿]"
-                                    color: theme.danger
+                                    color: sessRow.selected ? theme.accentText : theme.danger
                                     font.family: theme.fontFamily
-                                    font.pixelSize: 12
+                                    font.pixelSize: theme.fontSecondary
                                 }
                                 Text {
                                     width: Math.max(0, Math.min(implicitWidth, parent.width - (draftTag.visible ? draftTag.implicitWidth + 4 : 0) - (muteIcon.visible ? muteIcon.width + 4 : 0)))
                                     text: model.draft.length > 0 ? model.draft : model.preview
-                                    color: model.draft.length > 0 ? theme.danger : theme.subText
+                                    color: sessRow.selected ? theme.accentText
+                                                            : (model.draft.length > 0 ? theme.danger : theme.textTertiary)
+                                    opacity: sessRow.selected ? 0.82 : 1.0
                                     font.family: theme.fontFamily
-                                    font.pixelSize: 12
+                                    font.pixelSize: theme.fontSecondary
                                     elide: Text.ElideRight
                                 }
                                 Icon {
                                     id: muteIcon
                                     visible: model.muted
                                     name: "bell-off"
-                                    color: theme.muted
+                                    color: sessRow.selected ? theme.accentText : theme.textTertiary
+                                    opacity: sessRow.selected ? 0.82 : 1.0
                                     size: 13
                                     anchors.verticalCenter: parent.verticalCenter
                                 }
@@ -281,13 +190,14 @@ Item {
                         Text {
                             id: timeText
                             anchors.right: parent.right
-                            anchors.rightMargin: 10
+                            anchors.rightMargin: 12
                             anchors.top: parent.top
-                            anchors.topMargin: 12
+                            anchors.topMargin: 13
                             text: model.time
-                            color: theme.muted
+                            color: sessRow.selected ? theme.accentText : theme.textTertiary
+                            opacity: sessRow.selected ? 0.78 : 1.0
                             font.family: theme.fontFamily
-                            font.pixelSize: 11
+                            font.pixelSize: theme.fontCaption
                         }
                     }
 
@@ -321,57 +231,71 @@ Item {
                     }
                 }
             }
+
+            // invisible 5 px drag handle to resize the list (240–360 px)
+            Item {
+                id: splitHandle
+                anchors.right: parent.right
+                anchors.top: parent.top
+                anchors.bottom: parent.bottom
+                width: 6
+                z: 4
+                MouseArea {
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.SizeHorCursor
+                    onPressed: function(mouse) {
+                        var p = mapToItem(chatsPage, mouse.x, 0)
+                        chatsPage.dragStartX = p.x
+                        chatsPage.dragStartW = chatsPage.listWidth
+                    }
+                    onPositionChanged: function(mouse) {
+                        if (!pressed) return
+                        var p = mapToItem(chatsPage, mouse.x, 0)
+                        chatsPage.listWidth = Math.max(theme.listMinWidth,
+                                                       Math.min(theme.listMaxWidth,
+                                                                chatsPage.dragStartW + (p.x - chatsPage.dragStartX)))
+                    }
+                }
+            }
         }
 
         // ---------------- chat panel ----------------
         ChatPanel {
             id: chatView
-            width: chatsPage.width - 280
+            width: chatsPage.width - chatsPage.listWidth
             height: chatsPage.height
             host: chatsPage.host
         }
     }
 
-    // session context menu
+    // conversation context menu
     Popup {
         id: sessMenu
         width: 176
-        padding: 6
+        padding: 4
         closePolicy: Popup.CloseOnPressOutside | Popup.CloseOnEscape
-        background: DialogSurface { radius: 12 }
+        background: DialogSurface { radius: theme.radiusLarge }
         contentItem: Column {
+            width: parent.width
             spacing: 2
             Repeater {
                 model: chatsPage.ctxItems
-                delegate: Rectangle {
-                    width: 164; height: 34; radius: 8
-                    color: cm.containsMouse ? (modelData.danger ? (theme.dark ? "#3A1E1E" : "#FDECEC") : theme.accent) : "transparent"
-                    Text {
-                        anchors.left: parent.left; anchors.leftMargin: 12
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: modelData.label
-                        color: modelData.danger ? theme.danger : (cm.containsMouse ? "#FFFFFF" : theme.text)
-                        font.family: theme.fontFamily
-                        font.pixelSize: 14
-                    }
-                    MouseArea {
-                        id: cm
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: {
-                            sessMenu.close()
-                            var c = chatsPage.ctxConv
-                            if (!c) return
-                            var a = modelData.action
-                            if (a === "read") bridge.markReadConversation(c.convId)
-                            else if (a === "pin") bridge.setConversationFlags(c.convId, !c.pinned, c.muted)
-                            else if (a === "mute") bridge.setConversationFlags(c.convId, c.pinned, !c.muted)
-                            else if (a === "info") {
-                                if (c.isGroup) host.openGroupInfo(c.convId)
-                                else host.openChatInfo(c.convId, false)
-                            } else if (a === "delete") bridge.deleteConversation(c.convId)
-                        }
+                delegate: MenuItem {
+                    text: modelData.label
+                    danger: modelData.danger
+                    onTriggered: {
+                        sessMenu.close()
+                        var c = chatsPage.ctxConv
+                        if (!c) return
+                        var a = modelData.action
+                        if (a === "read") bridge.markReadConversation(c.convId)
+                        else if (a === "pin") bridge.setConversationFlags(c.convId, !c.pinned, c.muted)
+                        else if (a === "mute") bridge.setConversationFlags(c.convId, c.pinned, !c.muted)
+                        else if (a === "info") {
+                            if (c.isGroup) host.openGroupInfo(c.convId)
+                            else host.openChatInfo(c.convId, false)
+                        } else if (a === "delete") bridge.deleteConversation(c.convId)
                     }
                 }
             }

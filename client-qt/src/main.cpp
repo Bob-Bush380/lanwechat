@@ -33,10 +33,13 @@ int main(int argc, char** argv) {
         QFontDatabase::addApplicationFont(QString::fromLatin1(path));
     }
     QFont font;
-    font.setFamilies({QStringLiteral("Inter"), QStringLiteral("Microsoft YaHei UI"),
-                      QStringLiteral("PingFang SC"), QStringLiteral("Noto Sans CJK SC"),
-                      QStringLiteral("Microsoft YaHei"), QStringLiteral("Segoe UI")});
+    font.setFamilies({QStringLiteral("Microsoft YaHei UI"), QStringLiteral("Microsoft YaHei"),
+                      QStringLiteral("Segoe UI"), QStringLiteral("Noto Sans CJK SC"),
+                      QStringLiteral("Noto Sans")});
     font.setPixelSize(14);
+    // Medium (500) renders as a solid normal weight on Windows instead of the
+    // thin Light face that the bundled Inter family could resolve to.
+    font.setWeight(QFont::Medium);
     QApplication::setFont(font);
 
     // Weak Linux targets (no DRI device, or explicit opt-in) can run the flat QML

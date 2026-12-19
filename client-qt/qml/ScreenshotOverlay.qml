@@ -97,11 +97,11 @@ Window {
     }
 
     // dim outside selection (also live during drag!)
-    Rectangle { anchors.fill: parent; visible: !shotRoot.activeRegion; color: "#66000000" }
-    Rectangle { x: 0; y: 0; width: parent.width; height: Math.max(0, shotRoot.selY); color: "#66000000"; visible: shotRoot.activeRegion }
-    Rectangle { x: 0; y: shotRoot.selY + shotRoot.selH; width: parent.width; height: Math.max(0, parent.height - y); color: "#66000000"; visible: shotRoot.activeRegion }
-    Rectangle { x: 0; y: shotRoot.selY; width: Math.max(0, shotRoot.selX); height: Math.max(0, shotRoot.selH); color: "#66000000"; visible: shotRoot.activeRegion }
-    Rectangle { x: shotRoot.selX + shotRoot.selW; y: shotRoot.selY; width: Math.max(0, parent.width - x); height: Math.max(0, shotRoot.selH); color: "#66000000"; visible: shotRoot.activeRegion }
+    Rectangle { anchors.fill: parent; visible: !shotRoot.activeRegion; color: theme.scrim }
+    Rectangle { x: 0; y: 0; width: parent.width; height: Math.max(0, shotRoot.selY); color: theme.scrim; visible: shotRoot.activeRegion }
+    Rectangle { x: 0; y: shotRoot.selY + shotRoot.selH; width: parent.width; height: Math.max(0, parent.height - y); color: theme.scrim; visible: shotRoot.activeRegion }
+    Rectangle { x: 0; y: shotRoot.selY; width: Math.max(0, shotRoot.selX); height: Math.max(0, shotRoot.selH); color: theme.scrim; visible: shotRoot.activeRegion }
+    Rectangle { x: shotRoot.selX + shotRoot.selW; y: shotRoot.selY; width: Math.max(0, parent.width - x); height: Math.max(0, shotRoot.selH); color: theme.scrim; visible: shotRoot.activeRegion }
 
     Canvas {
         id: canvas
@@ -117,8 +117,8 @@ Window {
             ctx.rect(shotRoot.selX, shotRoot.selY, shotRoot.selW, shotRoot.selH)
             ctx.clip()
             ctx.lineWidth = 3
-            ctx.strokeStyle = "#FF453A"
-            ctx.fillStyle = "#FF453A"
+            ctx.strokeStyle = theme.danger
+            ctx.fillStyle = theme.danger
             ctx.lineCap = "round"
             ctx.lineJoin = "round"
             var list = shotRoot.marks.slice()
@@ -164,7 +164,7 @@ Window {
                         if (shotRoot.drawing && shotRoot.liveMark === m) {
                             ctx.save()
                             ctx.lineWidth = 1
-                            ctx.strokeStyle = "rgba(10,132,255,0.85)"
+                            ctx.strokeStyle = theme.info
                             ctx.strokeRect(sx + 0.5, sy + 0.5, Math.max(0, sw - 1), Math.max(0, sh - 1))
                             ctx.restore()
                         }
@@ -181,7 +181,7 @@ Window {
         width: shotRoot.selW; height: shotRoot.selH
         color: "transparent"
         border.width: 2
-        border.color: "#0A84FF"
+        border.color: theme.accent
     }
 
     // Live selection size badge
@@ -191,16 +191,16 @@ Window {
         y: shotRoot.selY >= 32 ? (shotRoot.selY - 28) : (shotRoot.selY + 8)
         width: sizeLabel.implicitWidth + 16
         height: 22
-        radius: 6
-        color: "#CC1D1D1F"
+        radius: theme.radiusMedium
+        color: theme.overlayBar
         z: 6
         Text {
             id: sizeLabel
             anchors.centerIn: parent
             text: Math.round(shotRoot.selW) + " × " + Math.round(shotRoot.selH)
-            color: "#FFFFFF"
+            color: theme.overlayText
             font.family: theme.fontFamily
-            font.pixelSize: 11
+            font.pixelSize: Math.max(10, theme.fontCaption - 1)
             font.weight: Font.DemiBold
         }
     }
@@ -277,15 +277,15 @@ Window {
         y: 24
         width: hintText.implicitWidth + 28
         height: 36
-        radius: 18
-        color: "#CC1D1D1F"
+        radius: theme.radiusMedium
+        color: theme.overlayBar
         Text {
             id: hintText
             anchors.centerIn: parent
             text: "拖动选择截图区域 · Esc 取消"
-            color: "#FFFFFF"
+            color: theme.overlayText
             font.family: theme.fontFamily
-            font.pixelSize: 13
+            font.pixelSize: theme.fontSecondary
         }
     }
 
@@ -295,10 +295,10 @@ Window {
         visible: shotRoot.hasSelection && !shotRoot.selecting
         width: toolRow.width + 16
         height: 44
-        radius: 14
-        color: "#E61D1D1F"
+        radius: theme.radiusXLarge
+        color: theme.overlayBar
         border.width: 1
-        border.color: "#33FFFFFF"
+        border.color: theme.overlayBorder
         x: Math.max(8, Math.min(shotRoot.width - width - 8,
                      shotRoot.selX + (shotRoot.selW - width) / 2))
         y: (shotRoot.selY + shotRoot.selH + 12 + 44 <= shotRoot.height - 8)

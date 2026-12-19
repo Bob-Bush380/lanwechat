@@ -13,105 +13,60 @@ Item {
         anchors.fill: parent
         spacing: 0
 
-        // left panel
+        // left panel: raised tone, no divider; rounded upper-left corner against chrome
         Rectangle {
-            width: 280
+            width: theme.listWidth
             height: parent.height
-            color: theme.panelBg
+            color: theme.panel
+            topLeftRadius: theme.radiusXLarge
+            antialiasing: true
 
-            Rectangle {
-                anchors.right: parent.right
-                width: 1
-                height: parent.height
-                color: theme.divider
-                z: 2
-            }
+            Item {
+                id: contactHeader
+                width: parent.width
+                height: 56
 
-            Column {
-                x: 16
-                y: 24
-                width: parent.width - 30
-                spacing: 10
-
-                Text {
-                    text: "通讯录"
-                    color: theme.text
-                    font.family: theme.fontFamily
-                    font.pixelSize: 28
-                    font.weight: Font.DemiBold
-                    font.letterSpacing: -0.3
+                SearchField {
+                    id: contactSearch
+                    x: 12
+                    y: 12
+                    width: parent.width - addBtn.width - folderBtn.width - 24 - 16
+                    placeholder: "搜索"
+                    onTextEdited: bridge.setContactSearch(text)
                 }
-
-                Row {
-                    width: parent.width
-                    spacing: 8
-
-                    Rectangle {
-                        width: parent.width - 84
-                        height: 34
-                        radius: 17
-                        color: theme.searchBg
-                        border.width: 1
-                        border.color: contactSearch.activeFocus ? theme.accent : theme.controlBorder
-
-                        Icon {
-                            x: 11
-                            anchors.verticalCenter: parent.verticalCenter
-                            name: "search"
-                            color: theme.muted
-                            size: 14
-                        }
-                        TextInput {
-                            id: contactSearch
-                            anchors.left: parent.left
-                            anchors.leftMargin: 32
-                            anchors.right: parent.right
-                            anchors.rightMargin: 10
-                            anchors.verticalCenter: parent.verticalCenter
-                            color: theme.text
-                            font.family: theme.fontFamily
-                            font.pixelSize: 13
-                            selectionColor: theme.accent
-                            selectedTextColor: "#FFFFFF"
-                            clip: true
-                            onTextChanged: bridge.setContactSearch(text)
-                        }
-                        Text {
-                            visible: contactSearch.text.length === 0 && contactSearch.preeditText.length === 0
-                            anchors.left: parent.left
-                            anchors.leftMargin: 32
-                            anchors.verticalCenter: parent.verticalCenter
-                            text: "搜索联系人"
-                            color: theme.muted
-                            font.family: theme.fontFamily
-                            font.pixelSize: 13
-                        }
-                    }
-
-                    IconButton {
-                        icon: "plus"
-                        iconColor: theme.text
-                        iconSize: 15
-                        size: 34
-                        bordered: true
-                        onClicked: host.openAddContact()
-                    }
-                    IconButton {
-                        id: groupBtn
-                        icon: "folder"
-                        iconColor: theme.text
-                        iconSize: 15
-                        size: 34
-                        bordered: true
-                        onClicked: groupMenu.open()
-                    }
+                IconButton {
+                    id: addBtn
+                    anchors.right: folderBtn.left
+                    anchors.rightMargin: 8
+                    anchors.verticalCenter: contactSearch.verticalCenter
+                    icon: "plus"
+                    tip: "添加联系人"
+                    iconColor: theme.textSecondary
+                    iconSize: 16
+                    size: 30
+                    bordered: true
+                    round: true
+                    onClicked: host.openAddContact()
+                }
+                IconButton {
+                    id: folderBtn
+                    anchors.right: parent.right
+                    anchors.rightMargin: 12
+                    anchors.verticalCenter: contactSearch.verticalCenter
+                    icon: "folder"
+                    tip: "分组管理"
+                    iconColor: theme.textSecondary
+                    iconSize: 16
+                    size: 30
+                    bordered: true
+                    round: true
+                    onClicked: groupMenu.open()
                 }
             }
 
             ListView {
                 id: contactList
-                anchors.top: parent.top
-                anchors.topMargin: 112
+                anchors.top: contactHeader.bottom
                 anchors.left: parent.left
                 anchors.right: parent.right
                 anchors.bottom: parent.bottom
@@ -123,36 +78,31 @@ Item {
                 delegate: Item {
                     id: contactRow
                     width: contactList.width
-                    height: isHeader ? 30 : 64
+                    height: isHeader ? 30 : theme.listItemHeight
 
                     Text {
                         visible: isHeader
                         x: 18
                         anchors.verticalCenter: parent.verticalCenter
                         text: isHeader ? model.title : ""
-                        color: theme.muted
+                        color: theme.textTertiary
                         font.family: theme.fontFamily
-                        font.pixelSize: 11
-                        font.weight: Font.DemiBold
+                        font.pixelSize: Math.max(10, theme.fontCaption - 1)
+                        font.weight: Font.Medium
                     }
 
                     Rectangle {
                         visible: !isHeader
                         anchors.fill: parent
-                        anchors.leftMargin: 8
-                        anchors.rightMargin: 8
-                        anchors.topMargin: 2
-                        anchors.bottomMargin: 2
-                        radius: 11
+                        radius: 0
                         color: !isHeader && bridge.selectedContact.userId === model.userId
-                               ? theme.accentSoft : (cMouse.containsMouse ? theme.hoverBg : "transparent")
+                               ? theme.accent : (cMouse.containsMouse ? theme.surfaceHover : "transparent")
 
-                        Image {
+                        Avatar {
                             id: cAvatar
                             x: 10
                             anchors.verticalCenter: parent.verticalCenter
-                            width: 40; height: 40
-                            sourceSize.width: 40; sourceSize.height: 40
+                            size: theme.avatarSize
                             source: !isHeader ? (bridge.avatarUrl(model.avatarKey, false) + "?v=" + bridge.avatarRevision) : ""
                         }
                         Column {
@@ -161,22 +111,23 @@ Item {
                             anchors.right: parent.right
                             anchors.rightMargin: 10
                             anchors.verticalCenter: parent.verticalCenter
-                            spacing: 2
+                            spacing: 3
                             Text {
                                 width: parent.width
                                 text: model.title || ""
-                                color: theme.text
+                                color: bridge.selectedContact.userId === model.userId ? theme.accentText : theme.textPrimary
                                 font.family: theme.fontFamily
-                                font.pixelSize: 14
-                                font.weight: Font.DemiBold
+                                font.pixelSize: theme.fontBody
+                                font.weight: Font.Medium
                                 elide: Text.ElideRight
                             }
                             Text {
                                 width: parent.width
                                 text: model.subtitle || ""
-                                color: theme.subText
+                                color: bridge.selectedContact.userId === model.userId ? theme.accentText : theme.textTertiary
+                                opacity: bridge.selectedContact.userId === model.userId ? 0.82 : 1.0
                                 font.family: theme.fontFamily
-                                font.pixelSize: 12
+                                font.pixelSize: theme.fontSecondary
                                 elide: Text.ElideRight
                             }
                         }
@@ -225,97 +176,79 @@ Item {
             }
         }
 
-        // detail
+        // detail on canvas tone
         Rectangle {
-            width: contactsPage.width - 280
+            width: contactsPage.width - theme.listWidth
             height: contactsPage.height
-            color: theme.windowBg
+            color: theme.canvas
 
-            Column {
+            EmptyState {
                 anchors.centerIn: parent
-                width: Math.min(520, parent.width - 80)
-                spacing: 10
+                width: Math.min(parent.width - 64, 360)
                 visible: !bridge.selectedContact.userId
-
-                Rectangle {
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    width: 84; height: 84; radius: 24
-                    color: theme.accentSoft
-                    Icon { anchors.centerIn: parent; name: "contacts"; color: theme.accent; size: 40 }
-                }
-                Text {
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    text: "选择一个联系人"
-                    color: theme.text
-                    font.family: theme.fontFamily
-                    font.pixelSize: 28
-                    font.weight: Font.DemiBold
-                }
-                Text {
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    text: "查看资料、分组并发起聊天"
-                    color: theme.muted
-                    font.family: theme.fontFamily
-                    font.pixelSize: 14
-                }
+                icon: "contacts"
+                title: "选择一个联系人"
+                description: "查看资料、分组并发起聊天"
             }
 
             Column {
                 anchors.centerIn: parent
-                width: Math.min(520, parent.width - 80)
+                width: Math.min(420, parent.width - 64)
                 spacing: 10
                 visible: !!bridge.selectedContact.userId
 
-                Image {
+                Avatar {
                     anchors.horizontalCenter: parent.horizontalCenter
-                    width: 104; height: 104
-                    sourceSize.width: 104; sourceSize.height: 104
+                    size: 84
                     source: bridge.avatarUrl(bridge.selectedContact.avatarKey || "", false) + "?v=" + bridge.avatarRevision
                 }
                 Item { width: 1; height: 4 }
                 Text {
                     anchors.horizontalCenter: parent.horizontalCenter
+                    width: parent.width
+                    horizontalAlignment: Text.AlignHCenter
                     text: bridge.selectedContact.title || ""
-                    color: theme.text
+                    color: theme.textPrimary
                     font.family: theme.fontFamily
-                    font.pixelSize: 34
-                    font.weight: Font.DemiBold
-                    font.letterSpacing: -0.4
+                    font.pixelSize: theme.fontPageTitle + 2
+                    font.weight: Font.Medium
+                    elide: Text.ElideRight
                 }
                 Text {
                     anchors.horizontalCenter: parent.horizontalCenter
                     text: bridge.selectedContact.subtitle || ""
-                    color: theme.subText
+                    color: theme.textTertiary
                     font.family: theme.fontFamily
-                    font.pixelSize: 14
+                    font.pixelSize: theme.fontSecondary
                 }
                 Row {
                     anchors.horizontalCenter: parent.horizontalCenter
                     spacing: 6
                     Rectangle {
-                        width: 8; height: 8; radius: 4
+                        width: 7; height: 7; radius: 3.5
                         anchors.verticalCenter: parent.verticalCenter
-                        color: bridge.selectedContact.online ? theme.accent : theme.muted
+                        color: bridge.selectedContact.online ? theme.success : theme.offline
                     }
                     Text {
                         text: bridge.selectedContact.isSelf ? "当前账号" : (bridge.selectedContact.online ? "在线" : "离线")
-                        color: bridge.selectedContact.online ? theme.accent : theme.muted
+                        color: bridge.selectedContact.online ? theme.success : theme.textSecondary
                         font.family: theme.fontFamily
-                        font.pixelSize: 13
+                        font.pixelSize: theme.fontSecondary
                     }
                 }
                 Text {
                     anchors.horizontalCenter: parent.horizontalCenter
                     text: (bridge.selectedContact.groupName && bridge.selectedContact.groupName.length)
                           ? ("分组：" + bridge.selectedContact.groupName) : "未分组"
-                    color: theme.subText
+                    color: theme.textTertiary
                     font.family: theme.fontFamily
-                    font.pixelSize: 13
+                    font.pixelSize: theme.fontSecondary
                 }
                 Item { width: 1; height: 10 }
                 AppButton {
                     anchors.horizontalCenter: parent.horizontalCenter
-                    height: 44
+                    height: 36
+                    padH: 22
                     kind: "primary"
                     text: bridge.selectedContact.isSelf ? "编辑个人资料 / 分组" : "发送消息"
                     onClicked: {
@@ -330,54 +263,44 @@ Item {
     // manage groups menu
     Popup {
         id: groupMenu
-        x: 268
-        y: 62
-        width: 210
-        padding: 6
+        x: theme.listWidth - 216
+        y: 58
+        width: 208
+        padding: 4
         closePolicy: Popup.CloseOnPressOutside | Popup.CloseOnEscape
-        background: DialogSurface { radius: 12 }
+        background: DialogSurface { radius: theme.radiusLarge }
         contentItem: Column {
+            width: parent.width
             spacing: 2
-            Rectangle {
-                width: 198; height: 34; radius: 8
-                color: gm0.containsMouse ? theme.accent : "transparent"
-                Text { anchors.left: parent.left; anchors.leftMargin: 12; anchors.verticalCenter: parent.verticalCenter; text: "新建分组…"; color: gm0.containsMouse ? "#FFFFFF" : theme.text; font.family: theme.fontFamily; font.pixelSize: 14 }
-                MouseArea { id: gm0; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: { groupMenu.close(); host.askText("新建分组", "分组名称", "", false, function(t) { if (t && t.trim().length) bridge.createContactGroup(t.trim()) }) } }
+            MenuItem {
+                text: "新建分组…"
+                onTriggered: {
+                    groupMenu.close()
+                    host.askText("新建分组", "分组名称", "", false, function(t) {
+                        if (t && t.trim().length) bridge.createContactGroup(t.trim())
+                    })
+                }
             }
-            Rectangle { width: parent.width; height: 1; color: theme.divider }
-            Text { x: 10; height: 22; text: "设置我的分组"; color: theme.muted; font.family: theme.fontFamily; font.pixelSize: 11; font.weight: Font.DemiBold; verticalAlignment: Text.AlignVCenter }
+            Item { width: parent.width; height: 2 }
+            Text {
+                x: 8
+                height: 24
+                width: parent.width - 16
+                verticalAlignment: Text.AlignVCenter
+                text: "设置我的分组"
+                color: theme.textTertiary
+                font.family: theme.fontFamily
+                font.pixelSize: Math.max(10, theme.fontCaption - 1)
+                font.weight: Font.Medium
+            }
             Repeater {
                 model: bridge.profileGroups
-                delegate: Rectangle {
-                    width: 198; height: 34; radius: 8
-                    color: gmi.containsMouse ? theme.hoverBg : "transparent"
-                    readonly property bool active: String(modelData.id) === String(bridge.profileInfo.groupId || "")
-                    Text {
-                        anchors.left: parent.left; anchors.leftMargin: 12
-                        anchors.right: checkIcon.left; anchors.rightMargin: 6
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: modelData.name
-                        color: parent.active ? theme.accent : theme.text
-                        font.family: theme.fontFamily
-                        font.pixelSize: 14
-                        elide: Text.ElideRight
-                    }
-                    Icon {
-                        id: checkIcon
-                        visible: parent.active
-                        anchors.right: parent.right; anchors.rightMargin: 10
-                        anchors.verticalCenter: parent.verticalCenter
-                        name: "check"; color: theme.accent; size: 14
-                    }
-                    MouseArea {
-                        id: gmi
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: {
-                            groupMenu.close()
-                            bridge.assignMyGroup(modelData.id)
-                        }
+                delegate: MenuItem {
+                    text: modelData.name
+                    checked: String(modelData.id) === String(bridge.profileInfo.groupId || "")
+                    onTriggered: {
+                        groupMenu.close()
+                        bridge.assignMyGroup(modelData.id)
                     }
                 }
             }
@@ -387,33 +310,27 @@ Item {
     // contact context menu
     Popup {
         id: cMenu
-        width: 176
-        padding: 6
+        width: 184
+        padding: 4
         closePolicy: Popup.CloseOnPressOutside | Popup.CloseOnEscape
-        background: DialogSurface { radius: 12 }
+        background: DialogSurface { radius: theme.radiusLarge }
         contentItem: Column {
+            width: parent.width
             spacing: 2
             Repeater {
                 model: contactsPage.ctxItems
-                delegate: Rectangle {
-                    width: 164; height: 34; radius: 8
-                    color: cm2.containsMouse ? theme.accent : "transparent"
-                    Text { anchors.left: parent.left; anchors.leftMargin: 12; anchors.verticalCenter: parent.verticalCenter; text: modelData.label; color: cm2.containsMouse ? "#FFFFFF" : theme.text; font.family: theme.fontFamily; font.pixelSize: 14 }
-                    MouseArea {
-                        id: cm2
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: {
-                            cMenu.close()
-                            var c = contactsPage.ctxContact
-                            if (!c) return
-                            var a = modelData.action
-                            if (a === "profile") host.goPage(3)
-                            else if (a === "chat") bridge.openDirectChat(c.userId, c.title)
-                            else if (a === "pin") bridge.setConversationFlags(c.convId, !c.pinned, c.muted)
-                            else if (a === "mute") bridge.setConversationFlags(c.convId, c.pinned, !c.muted)
-                        }
+                delegate: MenuItem {
+                    text: modelData.label
+                    danger: modelData.danger
+                    onTriggered: {
+                        cMenu.close()
+                        var c = contactsPage.ctxContact
+                        if (!c) return
+                        var a = modelData.action
+                        if (a === "profile") host.goPage(3)
+                        else if (a === "chat") bridge.openDirectChat(c.userId, c.title)
+                        else if (a === "pin") bridge.setConversationFlags(c.convId, !c.pinned, c.muted)
+                        else if (a === "mute") bridge.setConversationFlags(c.convId, c.pinned, !c.muted)
                     }
                 }
             }

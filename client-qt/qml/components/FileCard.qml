@@ -1,5 +1,6 @@
 import QtQuick
 
+// Shared file message card: rounded tonal card (8 px), no outline, 4 px progress.
 Rectangle {
     id: root
     property string fileName: ""
@@ -14,11 +15,10 @@ Rectangle {
     signal openClicked()
     signal actionClicked()
 
-    height: 74
-    radius: 11
-    color: theme.cardBg
-    border.width: 1
-    border.color: theme.border
+    height: 72
+    radius: theme.radiusLarge
+    color: theme.surfaceAlt
+    border.width: 0
 
     MouseArea {
         anchors.fill: parent
@@ -28,11 +28,11 @@ Rectangle {
 
     Rectangle {
         id: badge
-        x: 12
-        y: 12
+        x: 10
+        y: 16
         width: 34
-        height: 42
-        radius: 7
+        height: 38
+        radius: theme.radiusMedium
         color: theme.accentSoft
 
         Text {
@@ -41,7 +41,7 @@ Rectangle {
             color: theme.accent
             font.family: theme.fontFamily
             font.pixelSize: root.fileExt.length >= 4 ? 9 : 11
-            font.weight: Font.DemiBold
+            font.weight: Font.Medium
         }
     }
 
@@ -56,18 +56,18 @@ Rectangle {
         Text {
             width: parent.width
             text: root.fileName
-            color: theme.text
+            color: theme.textPrimary
             font.family: theme.fontFamily
-            font.pixelSize: 13
-            font.weight: Font.DemiBold
+            font.pixelSize: theme.fontSecondary
+            font.weight: Font.Medium
             elide: Text.ElideMiddle
         }
         Text {
             width: parent.width
             text: root.stateText
-            color: (root.failed || root.unavailable) ? theme.danger : theme.muted
+            color: (root.failed || root.unavailable) ? theme.danger : theme.textTertiary
             font.family: theme.fontFamily
-            font.pixelSize: 11
+            font.pixelSize: theme.fontCaption
             elide: Text.ElideRight
         }
     }
@@ -76,11 +76,11 @@ Rectangle {
         id: actionBtn
         visible: root.actionText.length > 0 && root.actionKind !== "none"
         anchors.right: parent.right
-        anchors.rightMargin: 10
+        anchors.rightMargin: 8
         anchors.verticalCenter: parent.verticalCenter
-        height: 28
+        height: 26
         padH: 10
-        fontSize: 12
+        fontSize: theme.fontCaption
         kind: "ghost"
         text: root.actionText
         onClicked: root.actionClicked()
@@ -91,19 +91,18 @@ Rectangle {
         anchors.left: badge.right
         anchors.leftMargin: 10
         anchors.right: parent.right
-        anchors.rightMargin: 12
+        anchors.rightMargin: 10
         anchors.bottom: parent.bottom
         anchors.bottomMargin: 8
-        height: 4
-        radius: 2
+        height: theme.progressHeight
+        radius: height / 2
         color: theme.border
 
         Rectangle {
             width: parent.width * Math.max(0, Math.min(1, root.progress))
             height: parent.height
-            radius: 2
+            radius: height / 2
             color: root.failed ? theme.danger : theme.accent
         }
     }
-
 }

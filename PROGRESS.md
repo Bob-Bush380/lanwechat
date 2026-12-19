@@ -363,3 +363,54 @@
 6. Blob HTTP 接口（`init / chunks / complete / download`）未做签名或登录校验，仅依赖不可猜测的 `upload_id` / `blob_id`；只有 `DELETE /api/v1/blobs/{id}` 与 `/api/v1/profile` 验签。纯内网场景已评估暂不修改。
 7. `POST /api/v1/register` 缺少对存量账号的身份证明，存在重放修改资料/注入 OPK 的理论风险（待决定是否修补）。
 8. 联系人备注/屏蔽 UI 经确认不做；群管理 UI 保持现状（仅修复核心权限与协议行为）。
+
+## UI 重构：按 qt6_lan_im_design 设计规范（2026-12-18）
+
+状态：**已完成并编译、实机截图验证（Light / Dark，960×640 最小尺寸）**
+
+- **设计 Token**（`client-qt/src/app/theme_bridge.{hpp,cpp}`）：按 `docs/design/DESIGN_SYSTEM.md` 重写语义 Token——Light/Dark 两套表面、文字、图标、消息、状态色（success/warning/danger/info/offline）、遮罩/浮层/Toast/Tooltip 等；主强调色默认保留微信绿，并内置经典蓝（规范色 #3390EC/#5AA9F5）、暮光紫、活力橙、玫瑰红；出站气泡改为主题色低饱和底色（不再大面积高饱和填充）；同步 `QPalette` 让 Qt Quick Controls 的 Tooltip/ScrollBar 跟随主题。
+- **克制的小圆角**：统一为 4 / 6 / 8 px（输入框、按钮、菜单项 4；消息气泡、菜单、面板、列表行、文件卡片 6；弹窗 8），仅未读徽标与开关保留胶囊形；窗口改为直角无边框（`windowRadius=0`），去掉 Apple 风格的大圆角卡片与重阴影。
+- **布局与尺寸**：主窗口默认 1280×800、最小 960×640；主导航栏 68 px；会话/通讯录列表 320 px（260–400 px 可拖拽，拖动分隔线生效）；会话条目 72 px、头像 46 px；聊天顶部栏 62 px（头像 + 标题 + 状态 + 搜索/更多）；搜索框 40 px；按钮 36 px；输入区最小高度收紧；进度条 5 px。
+- **组件**：新增 `Avatar`（微信式小圆角方形头像，`providers.cpp` 同步改为圆角方形裁剪与回退色）、`SearchField`（40 px、内置清空、Esc 清空/关闭）、`MenuItem`、`EmptyState`；重写 `AppButton/IconButton/TextField/DialogSurface/Dropdown/Check/ToggleSwitch/FileCard/DarkButton`；移除 `SettingsCard`。Tooltip 改为自绘 Popup（延迟 500 ms、跟随主题），图标按钮补齐 Tooltip 与 `Accessible.name`；图标线宽统一为 1.8 px。
+- **页面**：`ChatsPage` 列表行与选中态改为整行扁平高亮；`ChatPanel` 标题栏新增头像、气泡 6 px 圆角 + 小尾巴、去阴影、输入区改为贴底扁平分隔（不再是大圆角卡片）；`ContactsPage`、`FilesPage` 重排为 4 px 间距体系与空状态；`SettingsPage` 改为左侧分类 + 右侧单面板扁平内容（个人资料/外观/聊天/服务器/数据管理/账号）；`LoginPage` 改为无大面积彩色背景的克制双栏；`MainShell` 各菜单/弹窗/打印对话框/图片查看器/搜索浮层全部迁移到新 Token 与小圆角；`ScreenshotOverlay` 颜色 Token 化。QML 中硬编码色值清零。
+- **交互修复**：模态 Popup 增加 `focus: true`，Esc 可关闭聊天信息/群信息/搜索等浮层；搜索浮层在搜索词为空时按 Esc 直接关闭；输入框聚焦时隐藏占位文本；`焦点` 与 Tooltip 状态在 Light/Dark 两套主题下均验证。
+- **验证**：`cmake --build client-qt/build-release --config Release --target wechat-ui` 通过；使用 scratch profile（`tmp/ui_check`）连接本机 relay 实际登录后截图核对 Light/Dark 登录页、聊天、通讯录、聊天文件、设置各分类、搜索浮层、聊天气泡/图片消息、右键菜单、聊天信息弹窗、群信息弹窗、个人菜单与列表拖拽。
+
+## UI 重构（第二轮）：对照参考截图改为桌面微信式色块分层风格（2026-12-18）
+
+状态：**已完成并编译、实机 Light / Dark 截图验证**
+
+- **背景**：第一轮"全直角 + 1 px 分隔线连接面板"的方案被否决，改为参考桌面微信的色调分层：顶栏/导航栏 `chrome`（深色 `#252525`）、会话/通讯录/设置分类栏 `panel`（`#2F2F2F`）、聊天/详情/文件/设置内容 `canvas`（`#1E1E1E`），面板之间不再画分隔线。
+- **窗口**：Windows 上无边框窗口恢复圆角 `windowRadius=10` 并加 1 px `windowBorder` 细线（Linux 仍为直角）；TopBar 压到 36 px，去掉左侧品牌文字，仅保留右上角置顶/最小化/最大化/关闭（40×36，悬停高亮，关闭为 danger）。
+- **导航栏**：宽 60 px，纯 `chrome` 底色；激活项不设背景底板，仅图标改用主题色和填充版图标（聊天激活绿色 `#00A461`），未激活为 `icon` 灰；头像 36 px，底部设置与连接状态点。
+- **Token**：新增 `chrome/panel/canvas/subtleBg/composerBg/composerBorder/searchFill/windowBorder` 与 `radiusXLarge=10`；圆角统一为 4/6/8/10（无大圆角）；`surfaceSelected` 改为中性灰；五套主题色均定义独立气泡色（深色绿气泡 `#35D28D` + 深色字 `#05291A`，浅色 `#95EC69` + `#10261A`）。
+- **聊天页**：标题栏 48 px、无头像、单行标题（群聊内联"群聊 · N 人"），搜索/更多 32 px 图标；消息区 `canvas` 底；气泡圆角 8、无边框、无尾巴、无阴影，接收 `#2F2F2F`、发出 `#35D28D`，文字 14 px / 行高 1.42；头像 36 px；时间分隔居中灰字；输入区为圆角 10 悬浮容器（暗色 `#1E1E1E` + 1 px `#2B2B2B` 边框，亮色白底 + `#E0E3E8` 边框），工具栏 30 px，发送按钮 64×30（禁用 `#292929` 灰字，可用主题绿）。
+- **会话列表**：顶部不再有大标题，仅 56 px 搜索行（填充式圆角 8 搜索框 + 圆形描边"+"按钮）；行高 66、头像 42；选中/悬停为内缩 6/2 的圆角 8 色块；无行分隔线。
+- **其他页面**：通讯录左栏 `panel` + 搜索/圆形"+"与分组按钮、行内缩圆角 8 选中，右详情 `canvas`；聊天文件 `canvas` 底 + 圆角 10 无边框文件卡片（间距 6）；设置左分类 200 px `panel`（选中 `surfaceSelected` + 主题色图标）、右侧单张圆角 10 `surface` 卡片；登录页去掉 1 px 分栏线与大色块，左 `chrome` 右 `surface`，输入框圆角 8、主按钮高 42；搜索浮层、聊天信息/群信息/发起群聊/添加联系人/聊天文件/转发/打印等弹窗及菜单全部迁移到新 Token（弹窗圆角 10、菜单 8、无重描边）。
+- **验证**：`cmake --build client-qt/build-release --config Release --target wechat-ui` 通过；使用 scratch profile 实机登录（连接本机 `LAN-TEST` 服务），截图核对 Light/Dark 的登录页、会话列表、单聊（收发气泡/图片消息/时间分隔/草稿）、悬浮输入框（空态/输入态/发送按钮禁用与可用）、表情面板、通讯录、聊天文件、设置外观、搜索浮层、聊天信息弹窗、发起群聊弹窗与个人菜单。截图归档：`tmp_qml_preview/redesign/final_{login_light,chat_light,chat_dark,contacts_dark,files_dark,settings_dark}.png`。
+
+## UI 调整（第三轮）：参考桌面微信 4 配色、全量主题色选中态、彩色圆角头像、输入区可拖拽（2026-12-18）
+
+状态：**已完成并编译、实机截图验证（Light / Dark / Dark+经典蓝）**
+
+- **色值对齐参考截图**（`theme_bridge.{hpp,cpp}`）：
+  - 浅色：`chrome #E0E0E0`、`panel #EEEEF0`、`canvas #FAFAFA`、`surface #FFFFFF`、`surfaceAlt #F2F2F4`、`surfaceHover #E4E4E6`、`subtleBg #F0F0F2`、`border #E0E0E2`、`searchFill #FAFAFA` + `searchBorder #DDDDDD`、`inputSurface #F5F5F6`、`composerBg #FAFAFA` + `composerBorder #E2E2E2`、`textPrimary #19191A`、`textSecondary #4C4C4D`、`textTertiary #9F9FA6`、`icon #656565`、`messageIncoming #FFFFFF`；状态色对齐微信（成功 `#07C160`、警告 `#E6A23C`、危险 `#FA5151`、信息 `#10AEFF`）。
+  - 深色：`chrome #252526`、`panel #2F2F30`、`canvas #1E1E1F`、`surface #2C2C2E`、`surfaceAlt #39393A`、`surfaceHover #3A3A3C`、`subtleBg #2A2A2B`、`border #3E3E41`、`searchFill #39393A`、`inputSurface #39393A`、`composerBg #1E1E1F` + `composerBorder #2E2E30`、`textPrimary #E1E1E5`、`textSecondary #B0B0B5`、`textTertiary #7B7B80`、`icon #98989D`、`messageIncoming #2F2F30`。
+  - 微信绿默认强调色：浅色 `#07C160`（气泡 `#95EC69`/`#10261A`），深色 `#0DA869`、悬停 `#16AB6E`（气泡 `#0DA869`/`#062117`）；新增 `searchBorder` token，`accentChoices` 附带 `textColor` 供主题色色块勾选图标取色。
+- **所有选中/激活态统一跟随主题色**：会话列表与通讯录选中行改为整行实心 `theme.accent` + `theme.accentText`（时间/预览约 78–82% 不透明度）；设置分类选中、聊天文件/搜索浮层的筛选标签与范围标签、外观浅/深色分段选中均改为 `theme.accent` 填充 + `theme.accentText`；`MenuItem`/`Dropdown` 选中与悬停使用 `accentSoft` + `accent` 文本/勾选图标；预设头像与主题色色块选中改为 `accent` 描边 + 勾选徽标；复选框、开关、聚焦边框、主按钮、发送按钮、进度条、导航激活图标均由 `theme.accent` 驱动（实机切到经典蓝验证：会话选中行、导航图标、按钮、空态底板、弹窗主按钮全部变为蓝色）。
+- **彩色圆角默认头像**（`providers.cpp`、`Avatar.qml`）：圆角比例从 12% 提升为约 22%（`max(4, size*0.22)`）；无自定义头像时按显示名 FNV-1a 哈希从 12 色调色板确定性取色（白字），群组默认头像按群 ID 取色，群成员格各自取色；设置页草稿头像按昵称取色，与导航栏真实头像一致。
+- **聊天输入区支持拖拽调整高度**（`ChatPanel.qml`）：悬浮输入容器上边缘增加 11 px 拖拽热区与居中细手柄（悬停/拖动时变为主题色并加宽），拖动可实时改变输入区高度，范围 44 px～画布剩余约 60%（`composerUserHeight`），消息区高度随之自适应；双击手柄恢复内容自适应；显示引用条/待发送文件时最小高度自动抬高，输入文字的行高度仍按内容自动扩展（最大 112 px）。
+- **验证**：`cmake --build client-qt/build-release --config Release --target wechat-ui` 通过；使用 scratch profile 实机注册/登录（`LAN-TEST`），截图核对浅色（#E0E0E0/#EEEEF0/#FAFAFA）登录页、会话选中行（实心绿）、彩色头像通讯录、输入区拖拽前/后及双击复位；深色（#252526/#2F2F30/#1E1E1F）聊天页与设置页；将主题切换为经典蓝后核对登录页、主界面选中行、导航激活图标、按钮与弹窗。截图归档：`tmp_qml_preview/redesign/final_{login_dark_blue,chat_light,chat_dark,chat_dark_blue,contacts_light,settings_dark,composer_resized}.png`。
+
+## UI 调整（第四轮）：登录页重设计、头像亮色与白角修复、控件外框、字重/字号、退出登录确认、Tooltip 侧显（2026-12-18）
+
+状态：**已完成并编译、实机浅/深色截图验证（960×640，含大/特大字号）**
+
+- **GitHub 同步核对**：`git fetch origin` 后确认 `origin/master` 仍为 `b3f5c5b`（与本地一致，无新提交），`origin/main` 仅为旧 Initial commit，因此未合并任何远端改动，直接在工作区继续修改。
+- **登录页重设计**（`LoginPage.qml`、`theme_bridge.{hpp,cpp}`）：新增 `brandPanel/brandOn/brandMuted` 语义色，由当前主题色与 `canvas` 按比例混合（浅色 16%、深色 30%），左侧品牌区不再是纯白/纯黑，改为淡雅主题色底 + 两枚低透明装饰圆环 + 品牌标记 + 三行特性列表；右侧改为 `canvas` 底，表单包裹在 `Flickable` 中，特大字号下自动滚动不裁切；窗口控制按钮固定在右上角。
+- **默认头像亮色与圆角白角修复**（`providers.cpp`、`Avatar.qml`）：调色板改为 12 色明亮色值（`#6C9BF5 #F2996E #5BC98C #9B8AFB #F486A8 #4FC3D0 #F2C14E #7C8CF8 #E88BBF #6FBF73 #E9856B #5DA9E9`），按显示名 FNV-1a 哈希取色；首字母根据底色亮度自动选 `#1F2329` 深色或白色；`Avatar.qml` 容器底色改 `transparent`，消除选中行/彩色背景上圆角四角露白的问题。
+- **控件外框与对比度**（新增 `controlBorder`：浅 `#D2D2D6` / 深 `#505055`）：`AppButton` 的 ghost / danger / 禁用 send 态增加 1 px 外框与 `surfaceAlt` 底色，悬停时 ghost 边框切 `accent`、danger 切 `danger`；`TextField`、`Dropdown` 默认使用 `controlBorder`；打印对话框 `DialogSurface`、预览区与全部设置卡片、下拉框、份数输入框统一恢复 1 px 外框，暗/亮色下选项位置清晰可辨。
+- **字重与字号调节**（`theme_bridge.{hpp,cpp}`、`main.cpp`、QML）：默认字体族改为 `Microsoft YaHei UI` 优先，全局字重改为 Medium(500)，各组件显式 `Font.Normal` 改为 `theme.fontWeight`；新增 `fontScale/fontSizeId/fontSizeChoices/setFontSize`，提供 小(0.90)/标准(1.0)/大(1.12)/特大(1.25) 四档，`QSettings("ui/fontSizeId")` 持久化；外观设置新增“字体大小”分段控件；全 QML 写死的像素字号全部替换为可缩放语义 token（含 `AppButton.fontSize`）。
+- **切换服务器确认**（`SettingsPage.qml`）：登录后点击“切换服务器”不再只弹 Toast，而是弹出确认框“登录后无法直接切换服务器，需要先退出当前账号并在登录页重新选择服务器。是否退出登录？”，确认按钮 `退出登录` 执行 `bridge.logout()`。
+- **Tooltip 改到左右侧**（`IconButton.qml`）：移除上下定位，新增 `tipSide: "auto|left|right"`；`auto` 按按钮距窗口右缘距离自动靠左或靠右，Tooltip 与按钮垂直居中；输入区工具栏按钮“表情”等提示现在显示在按钮右侧（或右侧空间不足时左侧），不再出现在下方被窗口底边遮挡。
+- **验证**：`cmake --build client-qt/build-release --config Release --target wechat-ui` 通过；scratch profile 实机连接 `LAN-TEST` 注册/登录（`qaui02`），截图核对：浅/深色登录页（淡绿/深绿品牌区 + canvas 表单区，窗口控制按钮 Tooltip 在左侧）、浅/深色外观设置（含四档字号，实际切换 大/特大）、浅/深色聊天页（选中会话行彩色头像无白角）、深/浅色通讯录、浅/深色打印对话框（全部卡片有外框）、切换服务器确认弹窗、退出登录后的特大字号登录页、输入区工具栏“表情”Tooltip 右侧显示。

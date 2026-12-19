@@ -1,25 +1,26 @@
 import QtQuick
 
+// Compact text button used on dark overlay bars (image viewer, screenshot toolbar).
 Rectangle {
     id: root
     property string text: ""
     property bool active: false
-    property color baseColor: "#E61D1D1F"
+    property color baseColor: theme.overlayBar
     signal clicked()
 
-    implicitWidth: label.implicitWidth + 22
-    implicitHeight: 30
-    radius: 9
-    color: active ? theme.accent : (mouse.containsMouse ? "#33FFFFFF" : "transparent")
+    implicitWidth: label.implicitWidth + 20
+    implicitHeight: 28
+    radius: theme.radiusMedium
+    color: active ? theme.accent : (mouse.containsMouse ? theme.overlayHover : "transparent")
 
     Text {
         id: label
         anchors.centerIn: parent
         text: root.text
-        color: "#FFFFFF"
+        color: root.active ? theme.accentText : theme.overlayText
         font.family: theme.fontFamily
-        font.pixelSize: 12
-        font.weight: Font.DemiBold
+        font.pixelSize: theme.fontCaption
+        font.weight: Font.Medium
     }
     MouseArea {
         id: mouse

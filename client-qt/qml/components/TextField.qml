@@ -1,5 +1,6 @@
 import QtQuick
 
+// Shared form field: filled rounded rect (8 px), accent focus ring, no idle outline.
 Rectangle {
     id: root
     property alias text: input.text
@@ -7,29 +8,30 @@ Rectangle {
     property string placeholder: ""
     property bool password: false
     property bool readOnly: false
-    property bool roundPill: true
-    property int fontSize: 14
-    property color fillColor: theme.cardBg
-    property color borderColor: theme.controlBorder
+    property bool roundPill: false
+    property int fontSize: theme.fontBody
+    property color fillColor: theme.inputSurface
     signal accepted()
     signal editingFinished()
 
-    implicitHeight: 42
-    radius: roundPill ? height / 2 : 12
+    implicitHeight: 38
+    radius: theme.radiusLarge
     color: readOnly ? "transparent" : fillColor
     border.width: readOnly ? 0 : 1
-    border.color: input.activeFocus ? theme.accent : borderColor
+    border.color: input.activeFocus ? theme.accent : theme.controlBorder
     clip: true
+
+    Behavior on border.color { ColorAnimation { duration: theme.motionFast } }
 
     Text {
         anchors.left: parent.left
-        anchors.leftMargin: root.roundPill ? 16 : 12
+        anchors.leftMargin: 12
         anchors.right: parent.right
-        anchors.rightMargin: root.roundPill ? 16 : 12
+        anchors.rightMargin: 12
         anchors.verticalCenter: parent.verticalCenter
         visible: input.text.length === 0 && input.preeditText.length === 0
         text: root.placeholder
-        color: theme.muted
+        color: theme.textTertiary
         font.pixelSize: root.fontSize
         font.family: theme.fontFamily
         elide: Text.ElideRight
@@ -38,15 +40,15 @@ Rectangle {
     TextInput {
         id: input
         anchors.left: parent.left
-        anchors.leftMargin: root.roundPill ? 16 : 12
+        anchors.leftMargin: 12
         anchors.right: parent.right
-        anchors.rightMargin: root.roundPill ? 16 : 12
+        anchors.rightMargin: 12
         anchors.verticalCenter: parent.verticalCenter
-        color: theme.text
+        color: theme.textPrimary
         font.pixelSize: root.fontSize
         font.family: theme.fontFamily
         selectionColor: theme.accent
-        selectedTextColor: "#FFFFFF"
+        selectedTextColor: theme.accentText
         echoMode: root.password ? TextInput.Password : TextInput.Normal
         readOnly: root.readOnly
         clip: true

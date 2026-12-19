@@ -12,23 +12,25 @@ Item {
     Row {
         anchors.left: parent.left
         anchors.verticalCenter: parent.verticalCenter
-        spacing: 10
+        spacing: theme.space8
 
         Rectangle {
             id: box
-            width: 18
-            height: 18
-            radius: 5
+            width: 16
+            height: 16
+            radius: 4
             anchors.verticalCenter: parent.verticalCenter
             color: root.checked ? theme.accent : "transparent"
-            border.width: 1.5
-            border.color: root.checked ? theme.accent : theme.controlBorder
+            border.width: 1
+            border.color: root.checked ? theme.accent : theme.offline
+
+            Behavior on color { ColorAnimation { duration: theme.motionFast } }
 
             Icon {
                 anchors.centerIn: parent
                 name: "check"
-                color: "#FFFFFF"
-                size: 12
+                color: theme.accentText
+                size: 11
                 visible: root.checked
             }
         }
@@ -36,8 +38,8 @@ Item {
         Text {
             anchors.verticalCenter: parent.verticalCenter
             text: root.label
-            color: theme.text
-            font.pixelSize: 14
+            color: theme.textPrimary
+            font.pixelSize: theme.fontBody
             font.family: theme.fontFamily
         }
     }

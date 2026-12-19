@@ -371,7 +371,7 @@ Item {
     Shortcut { sequence: "Ctrl+F"; onActivated: mainShell.openSearch() }
     Shortcut { sequence: "Ctrl+Alt+A"; onActivated: bridge.startScreenshot() }
 
-    // -------- top bar --------
+    // -------- top bar: minimal chrome, only window controls --------
     Column {
         anchors.fill: parent
         spacing: 0
@@ -379,15 +379,8 @@ Item {
         Rectangle {
             id: topBar
             width: parent.width
-            height: 44
-            color: theme.topBar
-
-            Rectangle {
-                anchors.bottom: parent.bottom
-                width: parent.width
-                height: 1
-                color: theme.border
-            }
+            height: 36
+            color: theme.chrome
 
             MouseArea {
                 anchors.fill: parent
@@ -397,58 +390,32 @@ Item {
             }
 
             Row {
-                x: 18
-                anchors.verticalCenter: parent.verticalCenter
-                spacing: 10
-
-                Rectangle {
-                    width: 22; height: 22; radius: 6
-                    color: theme.accent
-                    Icon { anchors.centerIn: parent; name: "chat"; color: "#FFFFFF"; size: 14 }
-                }
-                Text {
-                    text: "邻犀"
-                    color: theme.onTopBar
-                    font.family: theme.fontFamily
-                    font.pixelSize: 14
-                    font.weight: Font.DemiBold
-                }
-                Text {
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: "局域网 · 端到端加密"
-                    color: theme.onTopBarMuted
-                    font.family: theme.fontFamily
-                    font.pixelSize: 12
-                }
-            }
-
-            Row {
                 anchors.right: parent.right
                 anchors.top: parent.top
-                height: 43
+                height: 36
 
                 Rectangle {
-                    width: 46; height: 43
-                    color: pinMouse.containsMouse ? theme.hoverBg : "transparent"
-                    Icon { anchors.centerIn: parent; name: bridge.alwaysOnTop ? "pin-filled" : "pin"; color: bridge.alwaysOnTop ? theme.accent : theme.onTopBarMuted; size: 15 }
+                    width: 40; height: 36
+                    color: pinMouse.containsMouse ? theme.surfaceHover : "transparent"
+                    Icon { anchors.centerIn: parent; name: bridge.alwaysOnTop ? "pin-filled" : "pin"; color: bridge.alwaysOnTop ? theme.accent : theme.textTertiary; size: 14 }
                     MouseArea { id: pinMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: bridge.setAlwaysOnTop(!bridge.alwaysOnTop) }
                 }
                 Rectangle {
-                    width: 46; height: 43
-                    color: minMouse.containsMouse ? theme.hoverBg : "transparent"
-                    Icon { anchors.centerIn: parent; name: "minus"; color: theme.onTopBarMuted; size: 15 }
+                    width: 40; height: 36
+                    color: minMouse.containsMouse ? theme.surfaceHover : "transparent"
+                    Icon { anchors.centerIn: parent; name: "minus"; color: theme.textTertiary; size: 14 }
                     MouseArea { id: minMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: bridge.minimizeWindow() }
                 }
                 Rectangle {
-                    width: 46; height: 43
-                    color: maxMouse.containsMouse ? theme.hoverBg : "transparent"
-                    Icon { anchors.centerIn: parent; name: (Window.window && Window.window.visibility === Window.Maximized) ? "restore" : "maximize"; color: theme.onTopBarMuted; size: 15 }
+                    width: 40; height: 36
+                    color: maxMouse.containsMouse ? theme.surfaceHover : "transparent"
+                    Icon { anchors.centerIn: parent; name: (Window.window && Window.window.visibility === Window.Maximized) ? "restore" : "maximize"; color: theme.textTertiary; size: 14 }
                     MouseArea { id: maxMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: bridge.toggleMaximize() }
                 }
                 Rectangle {
-                    width: 46; height: 43
-                    color: closeMouse.containsMouse ? "#D70015" : "transparent"
-                    Icon { anchors.centerIn: parent; name: "close"; color: closeMouse.containsMouse ? "#FFFFFF" : theme.onTopBarMuted; size: 15 }
+                    width: 40; height: 36
+                    color: closeMouse.containsMouse ? theme.danger : "transparent"
+                    Icon { anchors.centerIn: parent; name: "close"; color: closeMouse.containsMouse ? theme.accentText : theme.textTertiary; size: 14 }
                     MouseArea {
                         id: closeMouse
                         anchors.fill: parent
@@ -464,28 +431,25 @@ Item {
 
         Row {
             width: parent.width
-            height: parent.height - 44
+            height: parent.height - 36
             spacing: 0
 
-            // -------- nav rail --------
+            // -------- nav rail: 60 px, chrome tone, active = accent icon only --------
             Rectangle {
-                width: 76
+                width: theme.navWidth
                 height: parent.height
-                color: theme.sidebarBg
-
-                Rectangle { anchors.right: parent.right; width: 1; height: parent.height; color: theme.border }
+                color: theme.chrome
 
                 Column {
                     anchors.top: parent.top
-                    anchors.topMargin: 16
+                    anchors.topMargin: 12
                     width: parent.width
-                    spacing: 10
+                    spacing: 6
 
-                    Image {
+                    Avatar {
                         id: profileAvatar
                         anchors.horizontalCenter: parent.horizontalCenter
-                        width: 40; height: 40
-                        sourceSize.width: 40; sourceSize.height: 40
+                        size: 36
                         source: bridge.avatarUrl(bridge.myId, false) + "?v=" + bridge.avatarRevision
                         MouseArea {
                             anchors.fill: parent
@@ -494,7 +458,7 @@ Item {
                         }
                     }
 
-                    Item { width: 1; height: 4 }
+                    Item { width: 1; height: 6 }
 
                     Repeater {
                         model: [
@@ -502,42 +466,78 @@ Item {
                             { idx: 1, icon: "contacts", active: "contacts-filled", tip: "通讯录" },
                             { idx: 2, icon: "folder", active: "folder-filled", tip: "聊天文件" }
                         ]
-                        delegate: Rectangle {
+                        delegate: Item {
                             anchors.horizontalCenter: parent.horizontalCenter
-                            width: 44; height: 44; radius: 14
-                            color: mainShell.page === modelData.idx ? theme.accentSoft
-                                                                    : (navMouse.containsMouse ? theme.hoverBg : "transparent")
+                            width: 44; height: 44
+
+                            Rectangle {
+                                anchors.fill: parent
+                                radius: theme.radiusLarge
+                                color: navMouse.containsMouse && mainShell.page !== modelData.idx
+                                       ? theme.surfaceHover : "transparent"
+                            }
                             Icon {
                                 anchors.centerIn: parent
                                 name: mainShell.page === modelData.idx ? modelData.active : modelData.icon
-                                color: mainShell.page === modelData.idx ? theme.accent : theme.muted
+                                color: mainShell.page === modelData.idx
+                                       ? theme.accent
+                                       : (navMouse.containsMouse ? theme.textPrimary : theme.textSecondary)
                                 size: 22
                             }
                             Rectangle {
                                 visible: modelData.idx === 0 && bridge.totalUnread > 0
-                                width: badgeText.implicitWidth + 10
-                                height: 16
-                                radius: 8
-                                x: 26; y: 2
+                                width: badgeText.implicitWidth + 9
+                                height: 15
+                                radius: theme.radiusPill
+                                x: 25; y: 3
                                 color: theme.badge
                                 border.width: 1.5
-                                border.color: theme.sidebarBg
+                                border.color: theme.chrome
                                 Text {
                                     id: badgeText
                                     anchors.centerIn: parent
                                     text: bridge.totalUnread > 99 ? "99+" : String(bridge.totalUnread)
-                                    color: "#FFFFFF"
+                                    color: theme.badgeText
                                     font.family: theme.fontFamily
-                                    font.pixelSize: 9
-                                    font.weight: Font.DemiBold
+                                    font.pixelSize: Math.max(9, theme.fontCaption - 3)
+                                    font.weight: Font.Medium
                                 }
                             }
+                            Accessible.role: Accessible.Button
+                            Accessible.name: modelData.tip
                             MouseArea {
                                 id: navMouse
                                 anchors.fill: parent
                                 hoverEnabled: true
                                 cursorShape: Qt.PointingHandCursor
-                                onClicked: mainShell.page = modelData.idx
+                                onEntered: navTipTimer.restart()
+                                onExited: { navTipTimer.stop(); navTip.close() }
+                                onClicked: { navTip.close(); mainShell.page = modelData.idx }
+                            }
+                            Timer {
+                                id: navTipTimer
+                                interval: theme.motionTooltip
+                                repeat: false
+                                onTriggered: if (navMouse.containsMouse) navTip.open()
+                            }
+                            Popup {
+                                id: navTip
+                                padding: 6
+                                x: parent.width + 4
+                                y: Math.round((parent.height - height) / 2)
+                                closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
+                                background: Rectangle {
+                                    color: theme.tooltipBg
+                                    radius: theme.radiusMedium
+                                    border.width: 1
+                                    border.color: theme.tooltipBorder
+                                }
+                                contentItem: Text {
+                                    text: modelData.tip
+                                    color: theme.tooltipText
+                                    font.family: theme.fontFamily
+                                    font.pixelSize: theme.fontCaption
+                                }
                             }
                         }
                     }
@@ -545,53 +545,98 @@ Item {
 
                 Column {
                     anchors.bottom: parent.bottom
-                    anchors.bottomMargin: 28
+                    anchors.bottomMargin: 16
                     width: parent.width
-                    spacing: 14
+                    spacing: 8
 
-                    Rectangle {
+                    Item {
                         anchors.horizontalCenter: parent.horizontalCenter
-                        width: 44; height: 44; radius: 14
-                        color: mainShell.page === 3 ? theme.accentSoft : (setMouse.containsMouse ? theme.hoverBg : "transparent")
-                        Icon { anchors.centerIn: parent; name: mainShell.page === 3 ? "settings-filled" : "settings"; color: mainShell.page === 3 ? theme.accent : theme.muted; size: 22 }
-                        MouseArea { id: setMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: mainShell.page = 3 }
+                        width: 44; height: 44
+                        Rectangle {
+                            anchors.fill: parent
+                            radius: theme.radiusLarge
+                            color: setMouse.containsMouse && mainShell.page !== 3 ? theme.surfaceHover : "transparent"
+                        }
+                        Icon { anchors.centerIn: parent; name: mainShell.page === 3 ? "settings-filled" : "settings"; color: mainShell.page === 3 ? theme.accent : (setMouse.containsMouse ? theme.textPrimary : theme.textSecondary); size: 22 }
+                        Accessible.role: Accessible.Button
+                        Accessible.name: "设置"
+                        MouseArea {
+                            id: setMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onEntered: setTipTimer.restart()
+                            onExited: { setTipTimer.stop(); setTip.close() }
+                            onClicked: { setTip.close(); mainShell.page = 3 }
+                        }
+                        Timer {
+                            id: setTipTimer
+                            interval: theme.motionTooltip
+                            repeat: false
+                            onTriggered: if (setMouse.containsMouse) setTip.open()
+                        }
+                        Popup {
+                            id: setTip
+                            padding: 6
+                            x: parent.width + 4
+                            y: Math.round((parent.height - height) / 2)
+                            closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
+                            background: Rectangle {
+                                color: theme.tooltipBg
+                                radius: theme.radiusMedium
+                                border.width: 1
+                                border.color: theme.tooltipBorder
+                            }
+                            contentItem: Text {
+                                text: "设置"
+                                color: theme.tooltipText
+                                font.family: theme.fontFamily
+                                font.pixelSize: theme.fontCaption
+                            }
+                        }
                     }
 
                     Rectangle {
                         anchors.horizontalCenter: parent.horizontalCenter
-                        width: 8; height: 8; radius: 4
-                        color: bridge.connectionOk ? theme.accent : theme.muted
+                        width: 7; height: 7; radius: 3.5
+                        color: bridge.connectionOk ? theme.success : theme.offline
                     }
                 }
             }
 
             // -------- content --------
             Rectangle {
-                width: parent.width - 76
+                width: parent.width - theme.navWidth
                 height: parent.height
-                color: theme.windowBg
+                // Chrome behind pages so rounded panel corners blend into the
+                // window frame instead of showing the canvas tone.
+                color: theme.chrome
 
                 Column {
                     anchors.fill: parent
                     spacing: 0
 
-                    Text {
+                    Rectangle {
                         width: parent.width
-                        height: visible ? 24 : 0
+                        height: visible ? 28 : 0
                         visible: !bridge.connectionOk && bridge.connectionBannerText.length > 0
-                        horizontalAlignment: Text.AlignHCenter
-                        verticalAlignment: Text.AlignVCenter
-                        text: bridge.connectionBannerText
-                        color: (text.indexOf("失败") >= 0 || text.indexOf("断线") >= 0) ? theme.danger : theme.accent
-                        font.family: theme.fontFamily
-                        font.pixelSize: 12
-                        font.weight: Font.DemiBold
-                        elide: Text.ElideRight
+                        color: theme.subtleBg
+                        Text {
+                            anchors.centerIn: parent
+                            width: parent.width - 24
+                            horizontalAlignment: Text.AlignHCenter
+                            text: bridge.connectionBannerText
+                            color: (text.indexOf("失败") >= 0 || text.indexOf("断线") >= 0) ? theme.danger : theme.textSecondary
+                            font.family: theme.fontFamily
+                            font.pixelSize: theme.fontCaption
+                            font.weight: Font.Medium
+                            elide: Text.ElideRight
+                        }
                     }
 
                     Item {
                         width: parent.width
-                        height: parent.height - (bridge.connectionOk || bridge.connectionBannerText.length === 0 ? 0 : 24)
+                        height: parent.height - (bridge.connectionOk || bridge.connectionBannerText.length === 0 ? 0 : 28)
 
                         ChatsPage { id: chatsPage; anchors.fill: parent; visible: mainShell.page === 0; host: mainShell }
                         ContactsPage { id: contactsPage; anchors.fill: parent; visible: mainShell.page === 1; host: mainShell }
@@ -608,10 +653,10 @@ Item {
         id: profileMenu
         property Item anchorItem: null
         property Item scrollTarget: null
-        width: 210
-        padding: 6
+        width: 208
+        padding: 4
         closePolicy: Popup.CloseOnPressOutside | Popup.CloseOnEscape
-        background: DialogSurface { radius: 12 }
+        background: DialogSurface { radius: theme.radiusLarge }
         onOpened: mainShell.repositionProfileMenu()
         onHeightChanged: { if (opened) mainShell.repositionProfileMenu() }
         Connections {
@@ -627,18 +672,19 @@ Item {
             function onContentYChanged() { mainShell.repositionProfileMenu() }
         }
         contentItem: Column {
+            width: parent.width
             spacing: 2
             Text {
-                x: 10; height: 34
+                x: 8; height: 32
                 verticalAlignment: Text.AlignVCenter
-                width: 190
+                width: parent.width - 16
                 text: (bridge.myNick || bridge.myId) + "  (" + bridge.myId + ")"
-                color: theme.muted
+                color: theme.textTertiary
                 font.family: theme.fontFamily
-                font.pixelSize: 13
+                font.pixelSize: theme.fontCaption
                 elide: Text.ElideRight
             }
-            Rectangle { width: parent.width; height: 1; color: theme.divider }
+            Item { width: parent.width; height: 2 }
             Repeater {
                 model: [
                     { label: "编辑个人资料 / 分组", action: "profile" },
@@ -646,29 +692,14 @@ Item {
                     { label: "退出登录", action: "logout" },
                     { label: "退出程序", action: "quit" }
                 ]
-                delegate: Rectangle {
-                    width: 190; height: 34; radius: 8
-                    color: pmMouse.containsMouse ? theme.accent : "transparent"
-                    Text {
-                        anchors.left: parent.left; anchors.leftMargin: 12
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: modelData.label
-                        color: pmMouse.containsMouse ? "#FFFFFF" : theme.text
-                        font.family: theme.fontFamily
-                        font.pixelSize: 14
-                    }
-                    MouseArea {
-                        id: pmMouse
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: {
-                            profileMenu.close()
-                            if (modelData.action === "profile") mainShell.page = 3
-                            else if (modelData.action === "theme") bridge.toggleTheme()
-                            else if (modelData.action === "logout") bridge.logout()
-                            else if (modelData.action === "quit") bridge.quitApp()
-                        }
+                delegate: MenuItem {
+                    text: modelData.label
+                    onTriggered: {
+                        profileMenu.close()
+                        if (modelData.action === "profile") mainShell.page = 3
+                        else if (modelData.action === "theme") bridge.toggleTheme()
+                        else if (modelData.action === "logout") bridge.logout()
+                        else if (modelData.action === "quit") bridge.quitApp()
                     }
                 }
             }
@@ -678,28 +709,29 @@ Item {
     // -------- generic prompt --------
     Popup {
         id: promptDlg
-        width: 400
-        height: 220
+        width: 380
+        height: 214
         modal: true
+        focus: true
         x: (mainShell.width - width) / 2
         y: (mainShell.height - height) / 2
-        padding: 24
+        padding: 20
         closePolicy: Popup.CloseOnEscape
-        Overlay.modal: Rectangle { color: "#66000000" }
-        background: DialogSurface { radius: 18 }
+        Overlay.modal: Rectangle { color: theme.scrim }
+        background: DialogSurface { radius: theme.radiusLarge }
         contentItem: Column {
             spacing: 10
-            Text { id: promptTitle; color: theme.text; font.family: theme.fontFamily; font.pixelSize: 19; font.weight: Font.DemiBold }
-            Text { id: promptLabel; color: theme.muted; font.family: theme.fontFamily; font.pixelSize: 12 }
-            TextField { id: promptInput; width: parent.width; height: 42; onAccepted: promptOk.clicked() }
-            Text { id: promptError; color: theme.danger; font.family: theme.fontFamily; font.pixelSize: 12 }
+            Text { id: promptTitle; color: theme.textPrimary; font.family: theme.fontFamily; font.pixelSize: theme.fontTitle; font.weight: Font.DemiBold }
+            Text { id: promptLabel; color: theme.textSecondary; font.family: theme.fontFamily; font.pixelSize: theme.fontCaption }
+            TextField { id: promptInput; width: parent.width; height: 40; onAccepted: promptOk.clicked() }
+            Text { id: promptError; color: theme.danger; font.family: theme.fontFamily; font.pixelSize: theme.fontCaption }
             Row {
                 anchors.right: parent.right
                 spacing: 8
-                AppButton { height: 34; padH: 14; fontSize: 13; kind: "ghost"; text: "取消"; onClicked: promptDlg.close() }
+                AppButton { height: 34; padH: 14; fontSize: theme.fontButton; kind: "ghost"; text: "取消"; onClicked: promptDlg.close() }
                 AppButton {
                     id: promptOk
-                    height: 34; padH: 16; fontSize: 13; kind: "primary"; text: "确定"
+                    height: 34; padH: 16; fontSize: theme.fontButton; kind: "primary"; text: "确定"
                     onClicked: {
                         var t = promptInput.text
                         if (mainShell.promptPassword && t.length < 8) { promptError.text = "口令至少 8 位"; return }
@@ -716,27 +748,28 @@ Item {
     // -------- generic confirm --------
     Popup {
         id: confirmDlg
-        width: 380
-        height: 200
+        width: 360
+        height: 196
         modal: true
+        focus: true
         x: (mainShell.width - width) / 2
         y: (mainShell.height - height) / 2
-        padding: 24
+        padding: 20
         closePolicy: Popup.CloseOnEscape
-        Overlay.modal: Rectangle { color: "#66000000" }
-        background: DialogSurface { radius: 18 }
+        Overlay.modal: Rectangle { color: theme.scrim }
+        background: DialogSurface { radius: theme.radiusLarge }
         contentItem: Column {
             spacing: 10
-            Text { id: confirmTitle; color: theme.text; font.family: theme.fontFamily; font.pixelSize: 19; font.weight: Font.DemiBold }
-            Text { id: confirmText; width: parent.width; color: theme.subText; font.family: theme.fontFamily; font.pixelSize: 13; wrapMode: Text.WordWrap }
+            Text { id: confirmTitle; color: theme.textPrimary; font.family: theme.fontFamily; font.pixelSize: theme.fontTitle; font.weight: Font.DemiBold }
+            Text { id: confirmText; width: parent.width; color: theme.textSecondary; font.family: theme.fontFamily; font.pixelSize: theme.fontSecondary; wrapMode: Text.WordWrap }
             Item { width: 1; height: 4 }
             Row {
                 anchors.right: parent.right
                 spacing: 8
-                AppButton { height: 34; padH: 14; fontSize: 13; kind: "ghost"; text: "取消"; onClicked: confirmDlg.close() }
+                AppButton { height: 34; padH: 14; fontSize: theme.fontButton; kind: "ghost"; text: "取消"; onClicked: confirmDlg.close() }
                 AppButton {
                     id: confirmOk
-                    height: 34; padH: 16; fontSize: 13; kind: "danger"; text: "确定"
+                    height: 34; padH: 16; fontSize: theme.fontButton; kind: "danger"; text: "确定"
                     onClicked: {
                         var cb = mainShell.confirmCallback
                         confirmDlg.close()
@@ -753,7 +786,7 @@ Item {
         visible: mainShell.searchOpen
         z: 80
 
-        Rectangle { anchors.fill: parent; color: "#80000000" }
+        Rectangle { anchors.fill: parent; color: theme.scrim }
         MouseArea { anchors.fill: parent; onClicked: mainShell.searchOpen = false }
 
         Rectangle {
@@ -761,10 +794,9 @@ Item {
             y: 48
             width: Math.min(720, parent.width - 120)
             height: Math.min(600, parent.height - 100)
-            radius: 18
-            color: theme.cardBg
-            border.width: 1
-            border.color: theme.border
+            radius: theme.radiusXLarge
+            color: theme.surface
+            border.width: 0
 
             MouseArea { anchors.fill: parent }
 
@@ -781,29 +813,26 @@ Item {
 
                     Item {
                         width: parent.width
-                        height: 36
-                        Text { anchors.left: parent.left; anchors.verticalCenter: parent.verticalCenter; text: "搜索"; color: theme.text; font.family: theme.fontFamily; font.pixelSize: 21; font.weight: Font.DemiBold }
-                        IconButton { anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter; icon: "close"; iconColor: theme.subText; size: 32; iconSize: 15; onClicked: mainShell.searchOpen = false }
+                        height: 32
+                        Text { anchors.left: parent.left; anchors.verticalCenter: parent.verticalCenter; text: "搜索"; color: theme.textPrimary; font.family: theme.fontFamily; font.pixelSize: theme.fontTitle; font.weight: Font.Medium }
+                        IconButton { anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter; icon: "close"; tip: "关闭搜索"; iconColor: theme.textSecondary; size: 30; iconSize: 14; onClicked: mainShell.searchOpen = false }
                     }
 
-                    TextField {
+                    SearchField {
                         id: searchInput
                         width: parent.width
-                        height: 42
+                        height: theme.searchHeight
                         placeholder: "搜索联系人、群聊、消息与文件"
-                        Keys.onEscapePressed: mainShell.searchOpen = false
-                        Connections {
-                            target: searchInput.input
-                            function onTextChanged() {
-                                mainShell.searchText = searchInput.text
-                                searchTimer.restart()
-                            }
+                        onEscapePressed: mainShell.searchOpen = false
+                        onTextEdited: {
+                            mainShell.searchText = searchInput.text
+                            searchTimer.restart()
                         }
                     }
 
                     Row {
                         width: parent.width
-                        spacing: 8
+                        spacing: 6
                         Repeater {
                             model: [
                                 { id: "all", label: "全部" },
@@ -814,22 +843,24 @@ Item {
                             ]
                             delegate: Rectangle {
                                 width: tabLabel.implicitWidth + 24
-                                height: 30; radius: 15
-                                color: mainShell.searchTab === modelData.id ? theme.accentSoft : theme.searchBg
-                                border.width: 1
-                                border.color: mainShell.searchTab === modelData.id ? theme.accent : "transparent"
+                                height: 30; radius: theme.radiusMedium
+                                color: mainShell.searchTab === modelData.id ? theme.accent
+                                                                            : (tabMouse.containsMouse ? theme.accentSoft : "transparent")
+                                border.width: 0
                                 Text {
                                     id: tabLabel
                                     anchors.centerIn: parent
                                     text: modelData.id === "all" ? "全部"
                                           : (modelData.label + (mainShell.countSearchCategory(modelData.id) > 0 ? " " + mainShell.countSearchCategory(modelData.id) : ""))
-                                    color: mainShell.searchTab === modelData.id ? theme.accent : theme.muted
+                                    color: mainShell.searchTab === modelData.id ? theme.accentText : theme.textSecondary
                                     font.family: theme.fontFamily
-                                    font.pixelSize: 12
-                                    font.weight: Font.DemiBold
+                                    font.pixelSize: theme.fontCaption
+                                    font.weight: Font.Medium
                                 }
                                 MouseArea {
+                                    id: tabMouse
                                     anchors.fill: parent
+                                    hoverEnabled: true
                                     cursorShape: Qt.PointingHandCursor
                                     onClicked: { mainShell.searchTab = modelData.id; mainShell.rebuildSearchView() }
                                 }
@@ -860,40 +891,39 @@ Item {
                             x: 8
                             anchors.verticalCenter: parent.verticalCenter
                             text: modelData.kind === "header" ? modelData.title : ""
-                            color: theme.muted
+                            color: theme.textTertiary
                             font.family: theme.fontFamily
-                            font.pixelSize: 11
-                            font.weight: Font.DemiBold
+                            font.pixelSize: Math.max(10, theme.fontCaption - 1)
+                            font.weight: Font.Medium
                         }
 
                         Rectangle {
                             visible: modelData.kind !== "header"
                             anchors.fill: parent
-                            anchors.leftMargin: 4
-                            anchors.rightMargin: 4
-                            radius: 11
-                            color: srMouse.containsMouse ? theme.hoverBg : "transparent"
+                            anchors.leftMargin: 0
+                            anchors.rightMargin: 0
+                            radius: theme.radiusMedium
+                            color: srMouse.containsMouse ? theme.surfaceHover : "transparent"
 
                             Rectangle {
                                 id: srIconBox
                                 x: 8
                                 anchors.verticalCenter: parent.verticalCenter
-                                width: 36; height: 36; radius: 16
-                                color: theme.accentSoft
+                                width: 36; height: 36; radius: theme.radiusMedium
+                                color: theme.subtleBg
                                 visible: modelData.kind === "message" || modelData.kind === "file"
                                 Icon {
                                     anchors.centerIn: parent
-                                    name: modelData.kind === "file" ? "file" : (modelData.isGroup ? "chat" : "chat")
-                                    color: theme.accent
+                                    name: modelData.kind === "file" ? "file" : "chat"
+                                    color: theme.textSecondary
                                     size: 18
                                 }
                             }
-                            Image {
+                            Avatar {
                                 visible: modelData.kind === "contact" || modelData.kind === "group"
                                 x: 8
                                 anchors.verticalCenter: parent.verticalCenter
-                                width: 36; height: 36
-                                sourceSize.width: 36; sourceSize.height: 36
+                                size: 36
                                 source: bridge.avatarUrl(modelData.avatarKey || "", modelData.isGroup === true) + "?v=" + bridge.avatarRevision
                             }
                             Column {
@@ -906,18 +936,18 @@ Item {
                                 Text {
                                     width: parent.width
                                     text: modelData.title || ""
-                                    color: theme.text
+                                    color: theme.textPrimary
                                     font.family: theme.fontFamily
-                                    font.pixelSize: 14
-                                    font.weight: Font.DemiBold
+                                    font.pixelSize: theme.fontBody
+                                    font.weight: Font.Medium
                                     elide: Text.ElideRight
                                 }
                                 Text {
                                     width: parent.width
                                     text: modelData.subtitle || ""
-                                    color: theme.subText
+                                    color: theme.textSecondary
                                     font.family: theme.fontFamily
-                                    font.pixelSize: 12
+                                    font.pixelSize: theme.fontCaption
                                     elide: Text.ElideRight
                                 }
                             }
@@ -935,6 +965,15 @@ Item {
                         }
                     }
                 }
+
+                Text {
+                    anchors.centerIn: parent
+                    visible: mainShell.searchText.trim().length > 0 && mainShell.searchModel.length === 0
+                    text: "没有找到匹配结果"
+                    color: theme.textTertiary
+                    font.family: theme.fontFamily
+                    font.pixelSize: theme.fontSecondary
+                }
             }
         }
     }
@@ -944,35 +983,36 @@ Item {
     Popup {
         id: chatInfoDlg
         width: 360
-        height: 360
+        height: chatInfoCol.implicitHeight + 40
         modal: true
+        focus: true
         x: (mainShell.width - width) / 2
         y: (mainShell.height - height) / 2
         padding: 22
         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
         onClosed: mainShell.chatInfoOpen = false
-        Overlay.modal: Rectangle { color: "#66000000" }
-        background: DialogSurface { radius: 18 }
+        Overlay.modal: Rectangle { color: theme.scrim }
+        background: DialogSurface { radius: theme.radiusLarge }
         contentItem: Column {
+            id: chatInfoCol
             spacing: 12
             Row {
                 spacing: 12
-                Image {
-                    width: 48; height: 48
-                    sourceSize.width: 48; sourceSize.height: 48
+                Avatar {
+                    size: 48
                     source: bridge.avatarUrl(bridge.chatInfo.peerId || "", false) + "?v=" + bridge.avatarRevision
                 }
                 Column {
                     anchors.verticalCenter: parent.verticalCenter
                     spacing: 2
-                    Text { text: bridge.chatInfo.title || ""; color: theme.text; font.family: theme.fontFamily; font.pixelSize: 16; font.weight: Font.DemiBold }
-                    Text { visible: (bridge.chatInfo.peerId || "").length > 0; text: "账号：" + (bridge.chatInfo.peerId || ""); color: theme.subText; font.family: theme.fontFamily; font.pixelSize: 12 }
+                    Text { text: bridge.chatInfo.title || ""; color: theme.textPrimary; font.family: theme.fontFamily; font.pixelSize: theme.fontTitle; font.weight: Font.DemiBold }
+                    Text { visible: (bridge.chatInfo.peerId || "").length > 0; text: "账号：" + (bridge.chatInfo.peerId || ""); color: theme.textSecondary; font.family: theme.fontFamily; font.pixelSize: theme.fontCaption }
                 }
             }
             Row {
                 spacing: 8
-                AppButton { height: 34; padH: 12; fontSize: 12; kind: "ghost"; text: "查找聊天内容"; onClicked: { mainShell.chatInfoOpen = false; mainShell.openSearch() } }
-                AppButton { height: 34; padH: 12; fontSize: 12; kind: "ghost"; text: "聊天文件"; onClicked: { var c = bridge.chatInfo.convId; mainShell.chatInfoOpen = false; mainShell.openChatFiles(c) } }
+                AppButton { height: 34; padH: 12; fontSize: theme.fontCaption; kind: "ghost"; text: "查找聊天内容"; onClicked: { mainShell.chatInfoOpen = false; mainShell.openSearch() } }
+                AppButton { height: 34; padH: 12; fontSize: theme.fontCaption; kind: "ghost"; text: "聊天文件"; onClicked: { var c = bridge.chatInfo.convId; mainShell.chatInfoOpen = false; mainShell.openChatFiles(c) } }
             }
             Check {
                 label: "置顶聊天"
@@ -996,14 +1036,14 @@ Item {
                 height: 34
                 AppButton {
                     anchors.left: parent.left
-                    height: 34; padH: 14; fontSize: 12; kind: "danger"; text: "删除会话"
+                    height: 34; padH: 14; fontSize: theme.fontCaption; kind: "danger"; text: "删除会话"
                     onClicked: {
                         var c = bridge.chatInfo.convId
                         mainShell.chatInfoOpen = false
                         bridge.deleteConversation(c)
                     }
                 }
-                AppButton { anchors.right: parent.right; height: 34; padH: 14; fontSize: 12; kind: "ghost"; text: "关闭"; onClicked: mainShell.chatInfoOpen = false }
+                AppButton { anchors.right: parent.right; height: 34; padH: 14; fontSize: theme.fontCaption; kind: "ghost"; text: "关闭"; onClicked: mainShell.chatInfoOpen = false }
             }
         }
     }
@@ -1012,8 +1052,9 @@ Item {
     Popup {
         id: groupInfoDlg
         width: 440
-        height: 640
+        height: Math.min(620, mainShell.height - 40)
         modal: true
+        focus: true
         x: (mainShell.width - width) / 2
         y: Math.max(12, (mainShell.height - height) / 2)
         padding: 22
@@ -1022,8 +1063,8 @@ Item {
             mainShell.groupInfoOpen = false
             mainShell.groupAddOpen = false
         }
-        Overlay.modal: Rectangle { color: "#66000000" }
-        background: DialogSurface { radius: 18 }
+        Overlay.modal: Rectangle { color: theme.scrim }
+        background: DialogSurface { radius: theme.radiusLarge }
         contentItem: Item {
             width: groupInfoDlg.availableWidth
             height: groupInfoDlg.availableHeight
@@ -1040,23 +1081,23 @@ Item {
                     Column {
                         width: parent.width - 44
                         spacing: 3
-                        Text { width: parent.width; text: bridge.groupInfo.name || "群聊信息"; color: theme.text; font.family: theme.fontFamily; font.pixelSize: 26; font.weight: Font.DemiBold; elide: Text.ElideRight }
-                        Text { text: (bridge.groupInfo.memberCount || 0) + " 人 · 群 ID " + (bridge.groupInfo.groupId || "").substring(0, 8); color: theme.subText; font.family: theme.fontFamily; font.pixelSize: 13 }
+                        Text { width: parent.width; text: bridge.groupInfo.name || "群聊信息"; color: theme.textPrimary; font.family: theme.fontFamily; font.pixelSize: theme.fontPageTitle; font.weight: Font.DemiBold; elide: Text.ElideRight }
+                        Text { text: (bridge.groupInfo.memberCount || 0) + " 人 · 群 ID " + (bridge.groupInfo.groupId || "").substring(0, 8); color: theme.textSecondary; font.family: theme.fontFamily; font.pixelSize: theme.fontSecondary }
                     }
-                    IconButton { icon: "close"; iconColor: theme.subText; size: 30; iconSize: 14; onClicked: mainShell.groupInfoOpen = false }
+                    IconButton { icon: "close"; iconColor: theme.textSecondary; size: 30; iconSize: 14; onClicked: mainShell.groupInfoOpen = false }
                 }
-                Text { text: "群公告"; color: theme.text; font.family: theme.fontFamily; font.pixelSize: 15; font.weight: Font.DemiBold }
+                Text { text: "群公告"; color: theme.textPrimary; font.family: theme.fontFamily; font.pixelSize: theme.fontBody; font.weight: Font.Medium }
                 Text {
                     width: parent.width
                     text: (bridge.groupInfo.announcement || "").length ? bridge.groupInfo.announcement : "暂无公告"
-                    color: theme.subText
+                    color: theme.textSecondary
                     font.family: theme.fontFamily
-                    font.pixelSize: 13
+                    font.pixelSize: theme.fontSecondary
                     wrapMode: Text.WordWrap
                     maximumLineCount: 3
                     elide: Text.ElideRight
                 }
-                Text { text: "成员"; color: theme.text; font.family: theme.fontFamily; font.pixelSize: 15; font.weight: Font.DemiBold }
+                Text { text: "成员"; color: theme.textPrimary; font.family: theme.fontFamily; font.pixelSize: theme.fontBody; font.weight: Font.Medium }
             }
 
             ListView {
@@ -1075,13 +1116,12 @@ Item {
                 delegate: Rectangle {
                     width: ListView.view ? ListView.view.width : 380
                     height: 46
-                    radius: 10
-                    color: mainShell.groupSelectedMember === modelData.userId ? theme.accentSoft
-                           : (gmMouse.containsMouse ? theme.hoverBg : "transparent")
-                    Image {
+                    radius: theme.radiusMedium
+                    color: mainShell.groupSelectedMember === modelData.userId ? theme.accent
+                           : (gmMouse.containsMouse ? theme.surfaceHover : "transparent")
+                    Avatar {
                         x: 6; anchors.verticalCenter: parent.verticalCenter
-                        width: 32; height: 32
-                        sourceSize.width: 32; sourceSize.height: 32
+                        size: 32
                         source: bridge.avatarUrl(modelData.avatarKey || "", false) + "?v=" + bridge.avatarRevision
                     }
                     Column {
@@ -1089,8 +1129,8 @@ Item {
                         anchors.right: parent.right; anchors.rightMargin: 8
                         anchors.verticalCenter: parent.verticalCenter
                         spacing: 1
-                        Text { width: parent.width; text: modelData.name || ""; color: theme.text; font.family: theme.fontFamily; font.pixelSize: 13; font.weight: Font.DemiBold; elide: Text.ElideRight }
-                        Text { width: parent.width; text: modelData.roleLabel + " · " + modelData.userId; color: theme.muted; font.family: theme.fontFamily; font.pixelSize: 11; elide: Text.ElideRight }
+                        Text { width: parent.width; text: modelData.name || ""; color: mainShell.groupSelectedMember === modelData.userId ? theme.accentText : theme.textPrimary; font.family: theme.fontFamily; font.pixelSize: theme.fontSecondary; font.weight: Font.DemiBold; elide: Text.ElideRight }
+                        Text { width: parent.width; text: modelData.roleLabel + " · " + modelData.userId; color: mainShell.groupSelectedMember === modelData.userId ? theme.accentText : theme.textTertiary; opacity: mainShell.groupSelectedMember === modelData.userId ? 0.82 : 1.0; font.family: theme.fontFamily; font.pixelSize: Math.max(10, theme.fontCaption - 1); elide: Text.ElideRight }
                     }
                     MouseArea {
                         id: gmMouse
@@ -1109,9 +1149,9 @@ Item {
 
                 Row {
                     spacing: 6
-                    AppButton { height: 32; padH: 12; fontSize: 12; kind: "ghost"; text: "添加成员"; onClicked: { mainShell.groupAddSelected = ({}); mainShell.rebuildGroupAddCandidates(); mainShell.groupAddOpen = true } }
-                    AppButton { height: 32; padH: 12; fontSize: 12; kind: "ghost"; text: "修改公告"; onClicked: mainShell.askText("修改群公告", "公告内容", bridge.groupInfo.announcement || "", false, function(t) { bridge.updateGroupAnnouncement(mainShell.activeGroupConvId, t) }) }
-                    AppButton { height: 32; padH: 12; fontSize: 12; kind: "ghost"; text: "我的群昵称"; onClicked: mainShell.askText("我的群昵称", "昵称", bridge.groupInfo.myAlias || "", false, function(t) { bridge.updateGroupAlias(mainShell.activeGroupConvId, t) }) }
+                    AppButton { height: 32; padH: 12; fontSize: theme.fontCaption; kind: "ghost"; text: "添加成员"; onClicked: { mainShell.groupAddSelected = ({}); mainShell.rebuildGroupAddCandidates(); mainShell.groupAddOpen = true } }
+                    AppButton { height: 32; padH: 12; fontSize: theme.fontCaption; kind: "ghost"; text: "修改公告"; onClicked: mainShell.askText("修改群公告", "公告内容", bridge.groupInfo.announcement || "", false, function(t) { bridge.updateGroupAnnouncement(mainShell.activeGroupConvId, t) }) }
+                    AppButton { height: 32; padH: 12; fontSize: theme.fontCaption; kind: "ghost"; text: "我的群昵称"; onClicked: mainShell.askText("我的群昵称", "昵称", bridge.groupInfo.myAlias || "", false, function(t) { bridge.updateGroupAlias(mainShell.activeGroupConvId, t) }) }
                 }
                 Item {
                     width: parent.width
@@ -1124,7 +1164,7 @@ Item {
                         AppButton {
                             visible: bridge.groupInfo.isOwner === true || bridge.groupInfo.canManage === true
                             enabled: mainShell.groupSelectedMember.length > 0 && mainShell.groupSelectedMember !== bridge.myId
-                            height: 32; padH: 12; fontSize: 12; kind: "danger"; text: "移出成员"
+                            height: 32; padH: 12; fontSize: theme.fontCaption; kind: "danger"; text: "移出成员"
                             onClicked: {
                                 var id = mainShell.groupSelectedMember
                                 if (id.length === 0) return
@@ -1138,7 +1178,7 @@ Item {
                         height: parent.height
                         spacing: 8
                         AppButton {
-                            height: 32; padH: 12; fontSize: 12; kind: "danger"; text: "退出群聊"
+                            height: 32; padH: 12; fontSize: theme.fontCaption; kind: "danger"; text: "退出群聊"
                             onClicked: mainShell.askConfirm("退出群聊", "确定退出该群聊？", "退出", function() {
                                 var c = mainShell.activeGroupConvId
                                 mainShell.groupInfoOpen = false
@@ -1147,7 +1187,7 @@ Item {
                         }
                         AppButton {
                             visible: bridge.groupInfo.isOwner === true
-                            height: 32; padH: 12; fontSize: 12; kind: "danger"; text: "解散群聊"
+                            height: 32; padH: 12; fontSize: theme.fontCaption; kind: "danger"; text: "解散群聊"
                             onClicked: mainShell.askConfirm("解散群聊", "解散后所有成员将被移出，且无法恢复。确定解散？", "解散", function() {
                                 var c = mainShell.activeGroupConvId
                                 mainShell.groupInfoOpen = false
@@ -1166,13 +1206,14 @@ Item {
         width: 360
         height: 430
         modal: true
+        focus: true
         x: (mainShell.width - width) / 2
         y: (mainShell.height - height) / 2
         padding: 20
         closePolicy: Popup.CloseOnEscape
         onClosed: mainShell.groupAddOpen = false
-        Overlay.modal: Rectangle { color: "#66000000" }
-        background: DialogSurface { radius: 16 }
+        Overlay.modal: Rectangle { color: theme.scrim }
+        background: DialogSurface { radius: theme.radiusLarge }
         contentItem: Item {
             width: groupAddDlg.availableWidth
             height: groupAddDlg.availableHeight
@@ -1183,8 +1224,8 @@ Item {
                 anchors.left: parent.left
                 anchors.right: parent.right
                 height: 30
-                Text { anchors.left: parent.left; anchors.verticalCenter: parent.verticalCenter; text: "添加成员"; color: theme.text; font.family: theme.fontFamily; font.pixelSize: 19; font.weight: Font.DemiBold }
-                IconButton { anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter; icon: "close"; iconColor: theme.subText; size: 28; iconSize: 13; onClicked: mainShell.groupAddOpen = false }
+                Text { anchors.left: parent.left; anchors.verticalCenter: parent.verticalCenter; text: "添加成员"; color: theme.textPrimary; font.family: theme.fontFamily; font.pixelSize: theme.fontTitle; font.weight: Font.DemiBold }
+                IconButton { anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter; icon: "close"; iconColor: theme.textSecondary; size: 28; iconSize: 13; onClicked: mainShell.groupAddOpen = false }
             }
             ListView {
                 anchors.top: gaTop.bottom
@@ -1200,8 +1241,8 @@ Item {
                 WheelFix {}
                 delegate: Rectangle {
                     width: ListView.view ? ListView.view.width : 320
-                    height: 44; radius: 9
-                    color: gaMouse.containsMouse ? theme.hoverBg : "transparent"
+                    height: 44; radius: theme.radiusMedium
+                    color: gaMouse.containsMouse ? theme.surfaceHover : "transparent"
                     Check {
                         anchors.left: parent.left; anchors.leftMargin: 4
                         anchors.verticalCenter: parent.verticalCenter
@@ -1219,9 +1260,9 @@ Item {
                         anchors.right: parent.right; anchors.rightMargin: 8
                         anchors.verticalCenter: parent.verticalCenter
                         text: (modelData.title || modelData.userId) + "  @" + modelData.userId
-                        color: theme.text
+                        color: theme.textPrimary
                         font.family: theme.fontFamily
-                        font.pixelSize: 13
+                        font.pixelSize: theme.fontSecondary
                         elide: Text.ElideRight
                     }
                     MouseArea {
@@ -1243,9 +1284,9 @@ Item {
                 anchors.bottom: parent.bottom
                 anchors.right: parent.right
                 spacing: 8
-                AppButton { height: 34; padH: 14; fontSize: 13; kind: "ghost"; text: "取消"; onClicked: mainShell.groupAddOpen = false }
+                AppButton { height: 34; padH: 14; fontSize: theme.fontSecondary; kind: "ghost"; text: "取消"; onClicked: mainShell.groupAddOpen = false }
                 AppButton {
-                    height: 34; padH: 16; fontSize: 13; kind: "primary"; text: "添加"
+                    height: 34; padH: 16; fontSize: theme.fontSecondary; kind: "primary"; text: "添加"
                     onClicked: {
                         var ids = []
                         for (var k in mainShell.groupAddSelected) if (mainShell.groupAddSelected[k] === true) ids.push(k)
@@ -1264,13 +1305,14 @@ Item {
         width: 400
         height: 520
         modal: true
+        focus: true
         x: (mainShell.width - width) / 2
         y: (mainShell.height - height) / 2
         padding: 22
         closePolicy: Popup.CloseOnEscape
         onClosed: mainShell.groupCreateOpen = false
-        Overlay.modal: Rectangle { color: "#66000000" }
-        background: DialogSurface { radius: 18 }
+        Overlay.modal: Rectangle { color: theme.scrim }
+        background: DialogSurface { radius: theme.radiusLarge }
         contentItem: Item {
             width: groupCreateDlg.availableWidth
             height: groupCreateDlg.availableHeight
@@ -1282,7 +1324,7 @@ Item {
                 anchors.right: parent.right
                 spacing: 10
 
-                Text { text: "发起群聊"; color: theme.text; font.family: theme.fontFamily; font.pixelSize: 24; font.weight: Font.DemiBold }
+                Text { text: "发起群聊"; color: theme.textPrimary; font.family: theme.fontFamily; font.pixelSize: theme.fontPageTitle; font.weight: Font.DemiBold }
                 TextField { id: groupNameInput; width: parent.width; height: 42; placeholder: "群聊名称（默认：群聊）" }
                 TextField {
                     id: groupSearchInput
@@ -1319,8 +1361,8 @@ Item {
                         anchors.fill: parent
                         anchors.topMargin: 1
                         anchors.bottomMargin: 1
-                        radius: 9
-                        color: gcMouse.containsMouse ? theme.hoverBg : "transparent"
+                        radius: theme.radiusMedium
+                        color: gcMouse.containsMouse ? theme.surfaceHover : "transparent"
                         Check {
                             anchors.left: parent.left; anchors.leftMargin: 4
                             anchors.verticalCenter: parent.verticalCenter
@@ -1333,11 +1375,10 @@ Item {
                                 mainShell.groupCreateSelected = m
                             }
                         }
-                        Image {
+                        Avatar {
                             visible: rowShown
                             x: 38; anchors.verticalCenter: parent.verticalCenter
-                            width: 30; height: 30
-                            sourceSize.width: 30; sourceSize.height: 30
+                            size: 30
                             source: rowShown ? (bridge.avatarUrl(model.avatarKey || model.userId, false) + "?v=" + bridge.avatarRevision) : ""
                         }
                         Text {
@@ -1345,9 +1386,9 @@ Item {
                             anchors.right: parent.right; anchors.rightMargin: 8
                             anchors.verticalCenter: parent.verticalCenter
                             text: rowShown ? (model.title || model.userId) : ""
-                            color: theme.text
+                            color: theme.textPrimary
                             font.family: theme.fontFamily
-                            font.pixelSize: 13
+                            font.pixelSize: theme.fontSecondary
                             elide: Text.ElideRight
                         }
                         MouseArea {
@@ -1371,9 +1412,9 @@ Item {
                 anchors.bottom: parent.bottom
                 anchors.right: parent.right
                 spacing: 8
-                AppButton { height: 36; padH: 16; fontSize: 13; kind: "ghost"; text: "取消"; onClicked: mainShell.groupCreateOpen = false }
+                AppButton { height: 36; padH: 16; fontSize: theme.fontSecondary; kind: "ghost"; text: "取消"; onClicked: mainShell.groupCreateOpen = false }
                 AppButton {
-                    height: 36; padH: 18; fontSize: 13; kind: "primary"; text: "创建"
+                    height: 36; padH: 18; fontSize: theme.fontSecondary; kind: "primary"; text: "创建"
                     onClicked: {
                         var ids = []
                         for (var k in mainShell.groupCreateSelected) if (mainShell.groupCreateSelected[k] === true) ids.push(k)
@@ -1392,17 +1433,18 @@ Item {
         width: 450
         height: 500
         modal: true
+        focus: true
         x: (mainShell.width - width) / 2
         y: (mainShell.height - height) / 2
         padding: 24
         closePolicy: Popup.CloseOnEscape
         onClosed: mainShell.addContactOpen = false
-        Overlay.modal: Rectangle { color: "#66000000" }
-        background: DialogSurface { radius: 18 }
+        Overlay.modal: Rectangle { color: theme.scrim }
+        background: DialogSurface { radius: theme.radiusLarge }
         contentItem: Column {
             spacing: 10
-            Text { text: "添加联系人"; color: theme.text; font.family: theme.fontFamily; font.pixelSize: 26; font.weight: Font.DemiBold }
-            Text { text: "搜索同一局域网内的用户，或直接输入对方 ID。"; color: theme.muted; font.family: theme.fontFamily; font.pixelSize: 12 }
+            Text { text: "添加联系人"; color: theme.textPrimary; font.family: theme.fontFamily; font.pixelSize: theme.fontPageTitle; font.weight: Font.DemiBold }
+            Text { text: "搜索同一局域网内的用户，或直接输入对方 ID。"; color: theme.textTertiary; font.family: theme.fontFamily; font.pixelSize: theme.fontCaption }
             Row {
                 width: parent.width
                 spacing: 8
@@ -1414,15 +1456,14 @@ Item {
                     onAccepted: bridge.directorySearch(addSearchInput.text)
                     Connections { target: addSearchInput.input; function onTextChanged() { addSearchTimer.restart() } }
                 }
-                AppButton { id: addSearchBtn; height: 40; padH: 16; fontSize: 13; kind: "ghost"; text: "搜索"; onClicked: bridge.directorySearch(addSearchInput.text) }
+                AppButton { id: addSearchBtn; height: 40; padH: 16; fontSize: theme.fontSecondary; kind: "ghost"; text: "搜索"; onClicked: bridge.directorySearch(addSearchInput.text) }
             }
             Rectangle {
                 width: parent.width
                 height: 170
-                radius: 12
-                color: theme.searchBg
-                border.width: 1
-                border.color: theme.border
+                radius: theme.radiusMedium
+                color: theme.surfaceAlt
+                border.width: 0
 
                 ListView {
                     anchors.fill: parent
@@ -1434,16 +1475,16 @@ Item {
                     WheelFix {}
                     delegate: Rectangle {
                         width: ListView.view ? ListView.view.width : 360
-                        height: 42; radius: 8
-                        color: acMouse.containsMouse && !modelData.exists ? theme.hoverBg : "transparent"
+                        height: 40; radius: theme.radiusMedium
+                        color: acMouse.containsMouse && !modelData.exists ? theme.surfaceHover : "transparent"
                         opacity: modelData.exists ? 0.55 : 1.0
                         Text {
                             x: 10; anchors.verticalCenter: parent.verticalCenter
                             width: parent.width - 20
                             text: (modelData.nickname || modelData.userId) + "    @" + modelData.userId + (modelData.exists ? "  · 已是联系人" : "")
-                            color: theme.text
+                            color: theme.textPrimary
                             font.family: theme.fontFamily
-                            font.pixelSize: 13
+                            font.pixelSize: theme.fontSecondary
                             elide: Text.ElideRight
                         }
                         MouseArea {
@@ -1462,20 +1503,20 @@ Item {
                     anchors.centerIn: parent
                     visible: bridge.directoryResults.length === 0
                     text: "没有找到匹配的用户"
-                    color: theme.muted
+                    color: theme.textTertiary
                     font.family: theme.fontFamily
-                    font.pixelSize: 12
+                    font.pixelSize: theme.fontCaption
                 }
             }
             TextField { id: addContactId; width: parent.width; height: 40; placeholder: "用户 ID" }
             TextField { id: addContactNick; width: parent.width; height: 40; placeholder: "备注昵称（可选）" }
-            Text { text: "双方需连接同一个局域网服务器。"; color: theme.muted; font.family: theme.fontFamily; font.pixelSize: 12 }
+            Text { text: "双方需连接同一个局域网服务器。"; color: theme.textTertiary; font.family: theme.fontFamily; font.pixelSize: theme.fontCaption }
             Row {
                 anchors.right: parent.right
                 spacing: 8
-                AppButton { height: 36; padH: 16; fontSize: 13; kind: "ghost"; text: "取消"; onClicked: mainShell.addContactOpen = false }
+                AppButton { height: 36; padH: 16; fontSize: theme.fontSecondary; kind: "ghost"; text: "取消"; onClicked: mainShell.addContactOpen = false }
                 AppButton {
-                    height: 36; padH: 18; fontSize: 13; kind: "primary"; text: "添加"
+                    height: 36; padH: 18; fontSize: theme.fontSecondary; kind: "primary"; text: "添加"
                     onClicked: {
                         if (addContactId.text.trim().length === 0) return
                         bridge.addContact(addContactId.text.trim(), addContactNick.text.trim())
@@ -1493,13 +1534,14 @@ Item {
         width: Math.min(780, mainShell.width - 80)
         height: Math.min(620, mainShell.height - 100)
         modal: true
+        focus: true
         x: (mainShell.width - width) / 2
         y: (mainShell.height - height) / 2
         padding: 22
         closePolicy: Popup.CloseOnEscape
         onClosed: mainShell.chatFilesOpen = false
-        Overlay.modal: Rectangle { color: "#66000000" }
-        background: DialogSurface { radius: 18 }
+        Overlay.modal: Rectangle { color: theme.scrim }
+        background: DialogSurface { radius: theme.radiusLarge }
         contentItem: Item {
             width: chatFilesDlg.availableWidth
             height: chatFilesDlg.availableHeight
@@ -1514,8 +1556,8 @@ Item {
                 Item {
                     width: parent.width
                     height: 32
-                    Text { anchors.left: parent.left; anchors.right: cfCloseBtn.left; anchors.rightMargin: 8; anchors.verticalCenter: parent.verticalCenter; text: bridge.chatFilesTitle; color: theme.text; font.family: theme.fontFamily; font.pixelSize: 22; font.weight: Font.DemiBold; elide: Text.ElideRight }
-                    IconButton { id: cfCloseBtn; anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter; icon: "close"; iconColor: theme.subText; size: 30; iconSize: 14; onClicked: mainShell.chatFilesOpen = false }
+                    Text { anchors.left: parent.left; anchors.right: cfCloseBtn.left; anchors.rightMargin: 8; anchors.verticalCenter: parent.verticalCenter; text: bridge.chatFilesTitle; color: theme.textPrimary; font.family: theme.fontFamily; font.pixelSize: theme.fontPageTitle; font.weight: Font.DemiBold; elide: Text.ElideRight }
+                    IconButton { id: cfCloseBtn; anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter; icon: "close"; iconColor: theme.textSecondary; size: 30; iconSize: 14; onClicked: mainShell.chatFilesOpen = false }
                 }
                 Row {
                     width: parent.width
@@ -1531,15 +1573,14 @@ Item {
                         model: [{ id: "all", label: "全部" }, { id: "files", label: "文件" }, { id: "images", label: "图片" }]
                         delegate: Rectangle {
                             width: cfTab.implicitWidth + 24
-                            height: 34; radius: 12
-                            color: mainShell.chatFilesFilterKind === modelData.id ? theme.accentSoft : theme.searchBg
-                            border.width: 1
-                            border.color: mainShell.chatFilesFilterKind === modelData.id ? theme.accent : "transparent"
-                            Text { id: cfTab; anchors.centerIn: parent; text: modelData.label; color: mainShell.chatFilesFilterKind === modelData.id ? theme.accent : theme.muted; font.family: theme.fontFamily; font.pixelSize: 12; font.weight: Font.DemiBold }
+                            height: 34; radius: theme.radiusMedium
+                            color: mainShell.chatFilesFilterKind === modelData.id ? theme.accent : theme.surfaceAlt
+                            border.width: 0
+                            Text { id: cfTab; anchors.centerIn: parent; text: modelData.label; color: mainShell.chatFilesFilterKind === modelData.id ? theme.accentText : theme.textSecondary; font.family: theme.fontFamily; font.pixelSize: theme.fontCaption; font.weight: Font.Medium }
                             MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: { mainShell.chatFilesFilterKind = modelData.id; bridge.setChatFilesFilter(modelData.id, mainShell.chatFilesQuery) } }
                         }
                     }
-                    AppButton { height: 34; padH: 12; fontSize: 12; kind: "ghost"; text: "刷新"; onClicked: bridge.loadChatFiles(mainShell.chatFilesTargetConv, mainShell.chatFilesScopeCurrent) }
+                    AppButton { height: 34; padH: 12; fontSize: theme.fontCaption; kind: "ghost"; text: "刷新"; onClicked: bridge.loadChatFiles(mainShell.chatFilesTargetConv, mainShell.chatFilesScopeCurrent) }
                 }
                 Item {
                     visible: mainShell.chatFilesTargetConv.length > 0
@@ -1550,21 +1591,21 @@ Item {
                         anchors.verticalCenter: parent.verticalCenter
                         spacing: 8
                         Rectangle {
-                            width: cs1.implicitWidth + 24; height: 28; radius: 14
-                            color: mainShell.chatFilesScopeCurrent ? theme.accentSoft : theme.searchBg
-                            border.width: 1; border.color: mainShell.chatFilesScopeCurrent ? theme.accent : "transparent"
-                            Text { id: cs1; anchors.centerIn: parent; text: "当前聊天"; color: mainShell.chatFilesScopeCurrent ? theme.accent : theme.muted; font.family: theme.fontFamily; font.pixelSize: 12; font.weight: Font.DemiBold }
+                            width: cs1.implicitWidth + 24; height: 28; radius: theme.radiusMedium
+                            color: mainShell.chatFilesScopeCurrent ? theme.accent : theme.surfaceAlt
+                            border.width: 0
+                            Text { id: cs1; anchors.centerIn: parent; text: "当前聊天"; color: mainShell.chatFilesScopeCurrent ? theme.accentText : theme.textSecondary; font.family: theme.fontFamily; font.pixelSize: theme.fontCaption; font.weight: Font.Medium }
                             MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: { mainShell.chatFilesScopeCurrent = true; bridge.loadChatFiles(mainShell.chatFilesTargetConv, true) } }
                         }
                         Rectangle {
-                            width: cs2.implicitWidth + 24; height: 28; radius: 14
-                            color: !mainShell.chatFilesScopeCurrent ? theme.accentSoft : theme.searchBg
-                            border.width: 1; border.color: !mainShell.chatFilesScopeCurrent ? theme.accent : "transparent"
-                            Text { id: cs2; anchors.centerIn: parent; text: "全部文件"; color: !mainShell.chatFilesScopeCurrent ? theme.accent : theme.muted; font.family: theme.fontFamily; font.pixelSize: 12; font.weight: Font.DemiBold }
+                            width: cs2.implicitWidth + 24; height: 28; radius: theme.radiusMedium
+                            color: !mainShell.chatFilesScopeCurrent ? theme.accent : theme.surfaceAlt
+                            border.width: 0
+                            Text { id: cs2; anchors.centerIn: parent; text: "全部文件"; color: !mainShell.chatFilesScopeCurrent ? theme.accentText : theme.textSecondary; font.family: theme.fontFamily; font.pixelSize: theme.fontCaption; font.weight: Font.Medium }
                             MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: { mainShell.chatFilesScopeCurrent = false; bridge.loadChatFiles(mainShell.chatFilesTargetConv, false) } }
                         }
                     }
-                    Text { anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter; text: chatFilesList.count + " 项"; color: theme.muted; font.family: theme.fontFamily; font.pixelSize: 12 }
+                    Text { anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter; text: chatFilesList.count + " 项"; color: theme.textTertiary; font.family: theme.fontFamily; font.pixelSize: theme.fontCaption }
                 }
             }
 
@@ -1583,37 +1624,36 @@ Item {
                 delegate: Rectangle {
                     width: ListView.view ? ListView.view.width : 600
                     height: 70
-                    radius: 12
-                    color: theme.searchBg
-                    border.width: 1
-                    border.color: theme.border
+                    radius: theme.radiusMedium
+                    color: theme.surfaceAlt
+                    border.width: 0
 
                     Rectangle {
                         id: cfThumb
                         x: 10; anchors.verticalCenter: parent.verticalCenter
-                        width: 44; height: 44; radius: 9
-                        color: theme.accentSoft
+                        width: 44; height: 44; radius: theme.radiusMedium
+                        color: theme.subtleBg
                         clip: true
                         Image { visible: model.isImage && model.imageUrl.length > 0; anchors.fill: parent; source: model.imageUrl; fillMode: Image.PreserveAspectCrop; asynchronous: true; cache: true }
-                        Text { visible: !(model.isImage && model.imageUrl.length > 0); anchors.centerIn: parent; text: model.fileExt; color: theme.accent; font.family: theme.fontFamily; font.pixelSize: model.fileExt.length >= 4 ? 9 : 11; font.weight: Font.DemiBold }
+                        Text { visible: !(model.isImage && model.imageUrl.length > 0); anchors.centerIn: parent; text: model.fileExt; color: theme.textSecondary; font.family: theme.fontFamily; font.pixelSize: model.fileExt.length >= 4 ? Math.max(10, theme.fontCaption - 2) : theme.fontCaption; font.weight: Font.Medium }
                     }
                     Column {
                         anchors.left: cfThumb.right; anchors.leftMargin: 10
                         anchors.right: cfActions.left; anchors.rightMargin: 8
                         anchors.verticalCenter: parent.verticalCenter
                         spacing: 3
-                        Text { width: parent.width; text: model.fileName; color: theme.text; font.family: theme.fontFamily; font.pixelSize: 13; font.weight: Font.DemiBold; elide: Text.ElideMiddle }
-                        Text { width: parent.width; text: model.sizeText + " · " + model.stateText; color: model.failed ? theme.danger : theme.muted; font.family: theme.fontFamily; font.pixelSize: 11; elide: Text.ElideRight }
+                        Text { width: parent.width; text: model.fileName; color: theme.textPrimary; font.family: theme.fontFamily; font.pixelSize: theme.fontSecondary; font.weight: Font.DemiBold; elide: Text.ElideMiddle }
+                        Text { width: parent.width; text: model.sizeText + " · " + model.stateText; color: model.failed ? theme.danger : theme.textTertiary; font.family: theme.fontFamily; font.pixelSize: Math.max(10, theme.fontCaption - 1); elide: Text.ElideRight }
                     }
                     Row {
                         id: cfActions
                         anchors.right: parent.right; anchors.rightMargin: 10
                         anchors.verticalCenter: parent.verticalCenter
                         spacing: 6
-                        AppButton { visible: model.actionKind !== "none"; height: 28; padH: 10; fontSize: 11; kind: "ghost"; text: model.actionText; onClicked: bridge.attachmentAction(model.attachmentId, model.actionKind) }
-                        AppButton { height: 28; padH: 10; fontSize: 11; kind: "ghost"; text: "打开"; onClicked: bridge.openAttachmentById(model.attachmentId) }
+                        AppButton { visible: model.actionKind !== "none"; height: 28; padH: 10; fontSize: Math.max(10, theme.fontCaption - 1); kind: "ghost"; text: model.actionText; onClicked: bridge.attachmentAction(model.attachmentId, model.actionKind) }
+                        AppButton { height: 28; padH: 10; fontSize: Math.max(10, theme.fontCaption - 1); kind: "ghost"; text: "打开"; onClicked: bridge.openAttachmentById(model.attachmentId) }
                         AppButton {
-                            height: 28; padH: 10; fontSize: 11; kind: "ghost"; text: "另存为"
+                            height: 28; padH: 10; fontSize: Math.max(10, theme.fontCaption - 1); kind: "ghost"; text: "另存为"
                             onClicked: {
                                 mainShell.chatFilesSaveAid = model.attachmentId
                                 saveFileDialog.currentFile = bridge.defaultSaveUrl(model.fileName)
@@ -1622,7 +1662,7 @@ Item {
                         }
                         AppButton {
                             visible: mainShell.chatFilesScopeCurrent && mainShell.chatFilesTargetConv.length > 0
-                            height: 28; padH: 10; fontSize: 11; kind: "ghost"; text: "定位"
+                            height: 28; padH: 10; fontSize: Math.max(10, theme.fontCaption - 1); kind: "ghost"; text: "定位"
                             onClicked: {
                                 var c = mainShell.chatFilesTargetConv
                                 var u = model.msgUuid
@@ -1642,13 +1682,14 @@ Item {
         width: 380
         height: 480
         modal: true
+        focus: true
         x: (mainShell.width - width) / 2
         y: (mainShell.height - height) / 2
         padding: 20
         closePolicy: Popup.CloseOnEscape
         onClosed: mainShell.forwardOpen = false
-        Overlay.modal: Rectangle { color: "#66000000" }
-        background: DialogSurface { radius: 18 }
+        Overlay.modal: Rectangle { color: theme.scrim }
+        background: DialogSurface { radius: theme.radiusLarge }
         contentItem: Item {
             width: forwardDlg.availableWidth
             height: forwardDlg.availableHeight
@@ -1659,8 +1700,8 @@ Item {
                 anchors.left: parent.left
                 anchors.right: parent.right
                 height: 30
-                Text { anchors.left: parent.left; anchors.verticalCenter: parent.verticalCenter; text: "转发图片"; color: theme.text; font.family: theme.fontFamily; font.pixelSize: 20; font.weight: Font.DemiBold }
-                IconButton { anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter; icon: "close"; iconColor: theme.subText; size: 28; iconSize: 13; onClicked: mainShell.forwardOpen = false }
+                Text { anchors.left: parent.left; anchors.verticalCenter: parent.verticalCenter; text: "转发图片"; color: theme.textPrimary; font.family: theme.fontFamily; font.pixelSize: theme.fontTitle; font.weight: Font.DemiBold }
+                IconButton { anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter; icon: "close"; iconColor: theme.textSecondary; size: 28; iconSize: 13; onClicked: mainShell.forwardOpen = false }
             }
             ListView {
                 anchors.top: fwTop.bottom
@@ -1675,12 +1716,11 @@ Item {
                 WheelFix {}
                 delegate: Rectangle {
                     width: ListView.view ? ListView.view.width : 330
-                    height: 52; radius: 10
-                    color: fwMouse.containsMouse ? theme.hoverBg : "transparent"
-                    Image {
+                    height: 52; radius: theme.radiusMedium
+                    color: fwMouse.containsMouse ? theme.surfaceHover : "transparent"
+                    Avatar {
                         x: 6; anchors.verticalCenter: parent.verticalCenter
-                        width: 36; height: 36
-                        sourceSize.width: 36; sourceSize.height: 36
+                        size: 36
                         source: bridge.avatarUrl(modelData.avatarKey || "", modelData.isGroup === true) + "?v=" + bridge.avatarRevision
                     }
                     Text {
@@ -1688,9 +1728,9 @@ Item {
                         anchors.right: parent.right; anchors.rightMargin: 8
                         anchors.verticalCenter: parent.verticalCenter
                         text: modelData.title || modelData.convId
-                        color: theme.text
+                        color: theme.textPrimary
                         font.family: theme.fontFamily
-                        font.pixelSize: 14
+                        font.pixelSize: theme.fontBody
                         elide: Text.ElideRight
                     }
                     MouseArea {
@@ -1731,18 +1771,18 @@ Item {
             }
         }
 
-        Rectangle { anchors.fill: parent; color: "#0B0B0C" }
+        Rectangle { anchors.fill: parent; color: theme.overlayBg }
 
         Rectangle {
             id: viewerTop
-            width: parent.width; height: 50
-            color: "#CC1D1D1F"
+            width: parent.width; height: 48
+            color: theme.overlayBar
             Row {
                 x: 12
                 anchors.verticalCenter: parent.verticalCenter
                 spacing: 8
-                Text { anchors.verticalCenter: parent.verticalCenter; text: mainShell.viewerTitle; color: "#FFFFFF"; font.family: theme.fontFamily; font.pixelSize: 14; font.weight: Font.DemiBold }
-                Text { anchors.verticalCenter: parent.verticalCenter; visible: mainShell.viewerItems.length > 1; text: (mainShell.viewerIndex + 1) + " / " + mainShell.viewerItems.length; color: "#B3FFFFFF"; font.family: theme.fontFamily; font.pixelSize: 12 }
+                Text { anchors.verticalCenter: parent.verticalCenter; text: mainShell.viewerTitle; color: theme.overlayText; font.family: theme.fontFamily; font.pixelSize: theme.fontBody; font.weight: Font.Medium }
+                Text { anchors.verticalCenter: parent.verticalCenter; visible: mainShell.viewerItems.length > 1; text: (mainShell.viewerIndex + 1) + " / " + mainShell.viewerItems.length; color: theme.overlayTextMuted; font.family: theme.fontFamily; font.pixelSize: theme.fontCaption }
             }
             Row {
                 anchors.right: parent.right
@@ -1757,7 +1797,7 @@ Item {
                 DarkButton { text: "定位"; visible: mainShell.viewerCurrent && (mainShell.viewerCurrent.convId || "").length > 0; onClicked: { var c = mainShell.viewerCurrent.convId, u = mainShell.viewerCurrent.msgUuid; mainShell.viewerOpen = false; bridge.locateMessageInChat(c, u) } }
                 DarkButton { text: "打开"; onClicked: { if (mainShell.viewerCurrent) bridge.openWithSystem(mainShell.viewerCurrent.path) } }
                 DarkButton { text: "另存为"; onClicked: { if (mainShell.viewerCurrent) viewerSaveDialog.currentFile = bridge.defaultSaveUrl(mainShell.viewerCurrent.title || "image.png"); viewerSaveDialog.open() } }
-                IconButton { icon: "close"; iconColor: "#FFFFFF"; size: 32; iconSize: 15; hoverColor: "#33FFFFFF"; onClicked: mainShell.viewerOpen = false }
+                IconButton { icon: "close"; tip: "关闭"; iconColor: theme.overlayText; size: 32; iconSize: 15; hoverColor: theme.overlayHover; onClicked: mainShell.viewerOpen = false }
             }
         }
 
@@ -1826,29 +1866,29 @@ Item {
                 visible: mainShell.viewerItems.length > 1
                 anchors.left: parent.left; anchors.leftMargin: 16
                 anchors.verticalCenter: parent.verticalCenter
-                icon: "back"; iconColor: "#FFFFFF"; size: 40; iconSize: 22; hoverColor: "#33FFFFFF"
+                icon: "back"; tip: "上一张"; iconColor: theme.overlayText; size: 40; iconSize: 22; hoverColor: theme.overlayHover
                 onClicked: mainShell.viewerGo(-1)
             }
             IconButton {
                 visible: mainShell.viewerItems.length > 1
                 anchors.right: parent.right; anchors.rightMargin: 16
                 anchors.verticalCenter: parent.verticalCenter
-                icon: "back"; iconColor: "#FFFFFF"; size: 40; iconSize: 22; hoverColor: "#33FFFFFF"; rotation: 180
+                icon: "back"; tip: "下一张"; iconColor: theme.overlayText; size: 40; iconSize: 22; hoverColor: theme.overlayHover; rotation: 180
                 onClicked: mainShell.viewerGo(1)
             }
         }
 
         Rectangle {
             id: viewerHint
-            width: parent.width; height: 32
+            width: parent.width; height: 30
             anchors.bottom: parent.bottom
-            color: "#CC1D1D1F"
+            color: theme.overlayBar
             Text {
                 anchors.centerIn: parent
                 text: "滚轮缩放 · 拖动平移 · 双击 1:1 · R 旋转 · 右键菜单 · ←/→ 切换 · Esc 关闭"
-                color: "#99FFFFFF"
+                color: theme.overlayTextMuted
                 font.family: theme.fontFamily
-                font.pixelSize: 11
+                font.pixelSize: Math.max(10, theme.fontCaption - 1)
             }
         }
     }
@@ -1857,33 +1897,17 @@ Item {
     Popup {
         id: viewerMenu
         width: 208
-        padding: 6
+        padding: 4
         closePolicy: Popup.CloseOnPressOutside | Popup.CloseOnEscape
-        background: DialogSurface { radius: 12 }
+        background: DialogSurface { radius: theme.radiusLarge }
         contentItem: Column {
+            width: parent.width
             spacing: 2
             Repeater {
                 model: mainShell.viewerMenuModel
-                delegate: Rectangle {
-                    width: 196; height: 34; radius: 8
-                    color: vmMouse.containsMouse ? theme.accent : "transparent"
-                    Text {
-                        anchors.left: parent.left; anchors.leftMargin: 12
-                        anchors.right: parent.right; anchors.rightMargin: 10
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: modelData.label
-                        color: vmMouse.containsMouse ? "#FFFFFF" : theme.text
-                        font.family: theme.fontFamily
-                        font.pixelSize: 13
-                        elide: Text.ElideRight
-                    }
-                    MouseArea {
-                        id: vmMouse
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: mainShell.handleViewerMenuAction(modelData.action)
-                    }
+                delegate: MenuItem {
+                    text: modelData.label
+                    onTriggered: mainShell.handleViewerMenuAction(modelData.action)
                 }
             }
         }
@@ -1906,24 +1930,25 @@ Item {
         width: Math.min(860, mainShell.width - 60)
         height: Math.min(620, mainShell.height - 60)
         modal: true
+        focus: true
         x: (mainShell.width - width) / 2
         y: (mainShell.height - height) / 2
         padding: 0
         closePolicy: Popup.CloseOnEscape
         onClosed: mainShell.printOpen = false
-        Overlay.modal: Rectangle { color: "#66000000" }
+        Overlay.modal: Rectangle { color: theme.scrim }
         background: DialogSurface {
-            radius: 14
-            fill: theme.dark ? "#1B1B1C" : "#F5F5F7"
-            edge: theme.dark ? "#2A2A2C" : "#D2D2D7"
+            radius: theme.radiusXLarge
+            fill: theme.surface
+            edge: theme.controlBorder
         }
 
-        readonly property color cardColor: theme.dark ? "#252527" : "#FFFFFF"
-        readonly property color cardEdge: theme.dark ? "#272729" : "#E0E0E0"
-        readonly property color labelColor: theme.dark ? "#E8E8EA" : "#1D1D1F"
-        readonly property color dividerColor: theme.dark ? "#272729" : "#E0E0E0"
-        readonly property color fieldColor: theme.dark ? "#272729" : "#FAFAFC"
-        readonly property color fieldEdge: theme.dark ? "#3A3A3C" : "#D2D2D7"
+        readonly property color cardColor: theme.surfaceAlt
+        readonly property color cardEdge: theme.controlBorder
+        readonly property color labelColor: theme.textPrimary
+        readonly property color dividerColor: theme.border
+        readonly property color fieldColor: theme.canvas
+        readonly property color fieldEdge: theme.controlBorder
         readonly property var baseMm: {
             if (mainShell.printPaper === "A3") return [297, 420]
             if (mainShell.printPaper === "A5") return [148, 210]
@@ -1947,17 +1972,17 @@ Item {
                     anchors.left: parent.left; anchors.leftMargin: 16
                     anchors.verticalCenter: parent.verticalCenter
                     text: "打印"
-                    color: theme.dark ? "#D2D2D7" : "#3A3A3C"
+                    color: theme.textPrimary
                     font.family: theme.fontFamily
-                    font.pixelSize: 12
-                    font.weight: Font.DemiBold
+                    font.pixelSize: theme.fontSecondary
+                    font.weight: Font.Medium
                 }
                 IconButton {
                     anchors.right: parent.right; anchors.rightMargin: 8
                     anchors.verticalCenter: parent.verticalCenter
-                    icon: "close"; iconColor: theme.dark ? "#CCCCCC" : "#1D1D1F"
-                    size: 30; iconSize: 12
-                    hoverColor: "#D70015"
+                    icon: "close"; tip: "关闭打印"; iconColor: theme.textSecondary
+                    size: 30; iconSize: 13
+                    hoverColor: theme.dangerSoft
                     onClicked: mainShell.printOpen = false
                 }
             }
@@ -1977,10 +2002,10 @@ Item {
                     id: previewPane
                     width: Math.floor((parent.width - 18) * 5 / 12)
                     height: parent.height
-                    radius: 10
-                    color: theme.dark ? "#1D1D1F" : "#E0E0E0"
+                    radius: theme.radiusMedium
+                    color: theme.subtleBg
                     border.width: 1
-                    border.color: theme.dark ? "#2A2A2C" : "#D2D2D7"
+                    border.color: printDlg.cardEdge
 
                     readonly property real availW: Math.max(10, width - 44)
                     readonly property real availH: Math.max(10, height - 44)
@@ -2005,14 +2030,14 @@ Item {
                         y: previewPane.sheetY + 4
                         width: previewPane.sheetW
                         height: previewPane.sheetH
-                        color: theme.dark ? "#60000000" : "#22000000"
+                        color: theme.shadowColor
                     }
                     Rectangle {
                         x: previewPane.sheetX
                         y: previewPane.sheetY
                         width: previewPane.sheetW
                         height: previewPane.sheetH
-                        color: "#FFFFFF"
+                        color: theme.overlayText
                         clip: true
 
                         Item {
@@ -2045,61 +2070,64 @@ Item {
 
                         // printer
                         Rectangle {
-                            width: parent.width; height: 52; radius: 10
+                            width: parent.width; height: 52; radius: theme.radiusMedium
                             color: printDlg.cardColor
-                            border.width: 1; border.color: printDlg.cardEdge
+                            border.width: 1
+                            border.color: printDlg.cardEdge
                             Text {
                                 anchors.left: parent.left; anchors.leftMargin: 16
                                 anchors.verticalCenter: parent.verticalCenter
                                 text: "打印机"
                                 color: printDlg.labelColor
                                 font.family: theme.fontFamily
-                                font.pixelSize: 14
+                                font.pixelSize: theme.fontBody
                                 font.weight: Font.DemiBold
                             }
                             Dropdown {
                                 anchors.right: parent.right; anchors.rightMargin: 16
                                 anchors.verticalCenter: parent.verticalCenter
-                                width: Math.min(220, parent.width * 0.56); height: 32
+                                width: Math.min(220, parent.width * 0.56); height: 34
                                 options: mainShell.printPrinterOptions
                                 currentId: mainShell.printPrinter
                                 placeholder: "选择打印机"
                                 fillColor: printDlg.fieldColor
                                 edgeColor: printDlg.fieldEdge
-                                textColor: theme.text
-                                boxRadius: 11
-                                fontSize: 13
+                                textColor: theme.textPrimary
+                                boxRadius: theme.radiusLarge
+                                fontSize: theme.fontSecondary
                                 onSelected: function(id) { mainShell.printPrinter = id }
                             }
                         }
 
                         // copies
                         Rectangle {
-                            width: parent.width; height: 52; radius: 10
+                            width: parent.width; height: 52; radius: theme.radiusMedium
                             color: printDlg.cardColor
-                            border.width: 1; border.color: printDlg.cardEdge
+                            border.width: 1
+                            border.color: printDlg.cardEdge
                             Text {
                                 anchors.left: parent.left; anchors.leftMargin: 16
                                 anchors.verticalCenter: parent.verticalCenter
                                 text: "份数"
                                 color: printDlg.labelColor
                                 font.family: theme.fontFamily
-                                font.pixelSize: 14
+                                font.pixelSize: theme.fontBody
                                 font.weight: Font.DemiBold
                             }
                             Rectangle {
                                 anchors.right: parent.right; anchors.rightMargin: 16
                                 anchors.verticalCenter: parent.verticalCenter
-                                width: 96; height: 32; radius: 11
+                                width: 96; height: 32; radius: theme.radiusLarge
                                 color: printDlg.fieldColor
-                                border.width: 1; border.color: printDlg.fieldEdge
+                                border.width: 1
+                                border.color: printDlg.fieldEdge
                                 Text {
                                     anchors.left: parent.left; anchors.leftMargin: 10
                                     anchors.verticalCenter: parent.verticalCenter
                                     text: String(mainShell.printCopies)
-                                    color: theme.text
+                                    color: theme.textPrimary
                                     font.family: theme.fontFamily
-                                    font.pixelSize: 13
+                                    font.pixelSize: theme.fontSecondary
                                 }
                                 Column {
                                     anchors.right: parent.right; anchors.rightMargin: 4
@@ -2107,7 +2135,7 @@ Item {
                                     spacing: 1
                                     Item {
                                         width: 20; height: 12
-                                        Icon { anchors.centerIn: parent; name: "arrow-down"; rotation: 180; color: theme.muted; size: 10 }
+                                        Icon { anchors.centerIn: parent; name: "arrow-down"; rotation: 180; color: theme.textTertiary; size: 10 }
                                         MouseArea {
                                             anchors.fill: parent
                                             cursorShape: Qt.PointingHandCursor
@@ -2116,7 +2144,7 @@ Item {
                                     }
                                     Item {
                                         width: 20; height: 12
-                                        Icon { anchors.centerIn: parent; name: "arrow-down"; color: theme.muted; size: 10 }
+                                        Icon { anchors.centerIn: parent; name: "arrow-down"; color: theme.textTertiary; size: 10 }
                                         MouseArea {
                                             anchors.fill: parent
                                             cursorShape: Qt.PointingHandCursor
@@ -2129,9 +2157,10 @@ Item {
 
                         // paper size + orientation
                         Rectangle {
-                            width: parent.width; height: 96; radius: 10
+                            width: parent.width; height: 96; radius: theme.radiusMedium
                             color: printDlg.cardColor
-                            border.width: 1; border.color: printDlg.cardEdge
+                            border.width: 1
+                            border.color: printDlg.cardEdge
                             Item {
                                 width: parent.width; height: 47
                                 Text {
@@ -2140,13 +2169,13 @@ Item {
                                     text: "纸张大小"
                                     color: printDlg.labelColor
                                     font.family: theme.fontFamily
-                                    font.pixelSize: 14
+                                    font.pixelSize: theme.fontBody
                                     font.weight: Font.DemiBold
                                 }
                                 Dropdown {
                                     anchors.right: parent.right; anchors.rightMargin: 16
                                     anchors.verticalCenter: parent.verticalCenter
-                                    width: Math.min(220, parent.width * 0.56); height: 32
+                                    width: Math.min(220, parent.width * 0.56); height: 34
                                     options: [
                                         { id: "A4", name: "A4 (210 x 297mm)" },
                                         { id: "A3", name: "A3 (297 x 420mm)" },
@@ -2157,9 +2186,9 @@ Item {
                                     currentId: mainShell.printPaper
                                     fillColor: printDlg.fieldColor
                                     edgeColor: printDlg.fieldEdge
-                                    textColor: theme.text
-                                    boxRadius: 11
-                                    fontSize: 13
+                                    textColor: theme.textPrimary
+                                    boxRadius: theme.radiusLarge
+                                    fontSize: theme.fontSecondary
                                     onSelected: function(id) { mainShell.printPaper = id }
                                 }
                             }
@@ -2172,20 +2201,20 @@ Item {
                                     text: "纸张方向"
                                     color: printDlg.labelColor
                                     font.family: theme.fontFamily
-                                    font.pixelSize: 14
+                                    font.pixelSize: theme.fontBody
                                     font.weight: Font.DemiBold
                                 }
                                 Dropdown {
                                     anchors.right: parent.right; anchors.rightMargin: 16
                                     anchors.verticalCenter: parent.verticalCenter
-                                    width: Math.min(220, parent.width * 0.56); height: 32
+                                    width: Math.min(220, parent.width * 0.56); height: 34
                                     options: [{ id: "portrait", name: "竖排" }, { id: "landscape", name: "横排" }]
                                     currentId: mainShell.printLandscape ? "landscape" : "portrait"
                                     fillColor: printDlg.fieldColor
                                     edgeColor: printDlg.fieldEdge
-                                    textColor: theme.text
-                                    boxRadius: 11
-                                    fontSize: 13
+                                    textColor: theme.textPrimary
+                                    boxRadius: theme.radiusLarge
+                                    fontSize: theme.fontSecondary
                                     onSelected: function(id) { mainShell.printLandscape = (id === "landscape") }
                                 }
                             }
@@ -2193,9 +2222,10 @@ Item {
 
                         // auto fill + auto rotate
                         Rectangle {
-                            width: parent.width; height: 96; radius: 10
+                            width: parent.width; height: 96; radius: theme.radiusMedium
                             color: printDlg.cardColor
-                            border.width: 1; border.color: printDlg.cardEdge
+                            border.width: 1
+                            border.color: printDlg.cardEdge
                             Item {
                                 width: parent.width; height: 47
                                 Text {
@@ -2204,7 +2234,7 @@ Item {
                                     text: "自动填充"
                                     color: printDlg.labelColor
                                     font.family: theme.fontFamily
-                                    font.pixelSize: 14
+                                    font.pixelSize: theme.fontBody
                                     font.weight: Font.DemiBold
                                 }
                                 ToggleSwitch {
@@ -2223,7 +2253,7 @@ Item {
                                     text: "自动旋转"
                                     color: printDlg.labelColor
                                     font.family: theme.fontFamily
-                                    font.pixelSize: 14
+                                    font.pixelSize: theme.fontBody
                                     font.weight: Font.DemiBold
                                 }
                                 ToggleSwitch {
@@ -2240,9 +2270,9 @@ Item {
                         anchors.right: parent.right
                         anchors.bottom: parent.bottom
                         spacing: 10
-                        AppButton { width: 94; height: 34; fontSize: 13; kind: "ghost"; text: "取消"; onClicked: mainShell.printOpen = false }
+                        AppButton { width: 94; height: theme.buttonHeight; fontSize: theme.fontButton; kind: "ghost"; text: "取消"; onClicked: mainShell.printOpen = false }
                         AppButton {
-                            width: 94; height: 34; fontSize: 13; kind: "primary"
+                            width: 94; height: theme.buttonHeight; fontSize: theme.fontButton; kind: "primary"
                             text: mainShell.printPrinter === "__EXPORT_PDF__" ? "导出" : "打印"
                             onClicked: mainShell.runPrintOrExport()
                         }
@@ -2283,10 +2313,11 @@ Item {
     Connections {
         target: bridge
         function onCurrentConversationChanged() {
-            if (bridge.currentConvId !== mainShell.lastConvId) {
-                mainShell.lastConvId = bridge.currentConvId
-                if (bridge.currentConvId.length > 0) mainShell.page = 0
-            }
+            mainShell.lastConvId = bridge.currentConvId
+            // Re-selecting the already-open conversation (e.g. clicking that
+            // contact again from Contacts or "发送消息") must still jump back
+            // to the chat page.
+            if (bridge.currentConvId.length > 0) mainShell.page = 0
         }
         function onOpenConversationRequested(convId, msgUuid) {
             bridge.selectConversation(convId, msgUuid)

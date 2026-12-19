@@ -91,7 +91,47 @@ static QImage loadRawAvatarSpec(const QString& spec) {
     return {};
 }
 
-static QImage circularImage(const QImage& src, int size) {
+static qreal avatarRadius(int size) {
+    // Reference WeChat 4 style: sticker-like rounded square (~22% corner radius).
+    return qMax<qreal>(4.0, size * 0.22);
+}
+
+// Deterministic "random" fallback avatar color derived from the account /
+// conversation id: stable per user, varied across users instead of one gray.
+static QColor avatarColorFor(const QString& seed) {
+    // Bright, fresh pastel-leaning palette (never dark/muddy) cycled
+    // deterministically by display name.
+    static const char* kColors[] = {
+        "#6C9BF5", // sky blue
+        "#F2996E", // apricot
+        "#5BC98C", // fresh green
+        "#9B8AFB", // lavender
+        "#F486A8", // pink
+        "#4FC3D0", // aqua
+        "#F2C14E", // sunny yellow
+        "#7C8CF8", // periwinkle
+        "#E88BBF", // orchid
+        "#6FBF73", // leaf
+        "#E9856B", // salmon
+        "#5DA9E9", // ocean
+    };
+    const QString key = seed.trimmed().isEmpty() ? QStringLiteral("?") : seed.trimmed();
+    uint32_t h = 2166136261u;
+    for (const QChar ch : key) {
+        h ^= static_cast<uint32_t>(ch.unicode());
+        h *= 16777619u;
+    }
+    const int n = int(sizeof(kColors) / sizeof(kColors[0]));
+    return QColor(QString::fromLatin1(kColors[h % uint32_t(n)]));
+}
+
+static QColor avatarTextColorFor(const QColor& bg) {
+    // Pick readable ink on bright backgrounds (dark text) and white on deeper ones.
+    const int y = qRound(0.299 * bg.red() + 0.587 * bg.green() + 0.114 * bg.blue());
+    return y >= 140 ? QColor(31, 35, 41) : QColor(255, 255, 255);
+}
+
+static QImage roundedImage(const QImage& src, int size) {
     if (src.isNull() || size <= 0) return {};
     const QImage scaled = src.scaled(size, size, Qt::KeepAspectRatioByExpanding,
                                      Qt::SmoothTransformation);
@@ -102,7 +142,8 @@ static QImage circularImage(const QImage& src, int size) {
     QPainter p(&out);
     p.setRenderHint(QPainter::Antialiasing, true);
     QPainterPath clip;
-    clip.addEllipse(QRectF(0, 0, size, size));
+    const qreal r = avatarRadius(size);
+    clip.addRoundedRect(QRectF(0, 0, size, size), r, r);
     p.setClipPath(clip);
     p.drawImage(0, 0, cropped);
     return out;
@@ -112,7 +153,7 @@ static QImage renderUserAvatar(const QString& id, const QString& name, bool dark
     const QString spec = AvatarStore::instance().spec(id);
     if (!spec.isEmpty()) {
         const QImage raw = loadRawAvatarSpec(spec);
-        const QImage out = circularImage(raw, size);
+        const QImage out = roundedImage(raw, size);
         if (!out.isNull()) return out;
     }
     QImage img(size, size, QImage::Format_ARGB32_Premultiplied);
@@ -120,16 +161,20 @@ static QImage renderUserAvatar(const QString& id, const QString& name, bool dark
     QPainter p(&img);
     p.setRenderHint(QPainter::Antialiasing, true);
     p.setPen(Qt::NoPen);
-    p.setBrush(dark ? QColor("#333336") : QColor("#E9E9ED"));
-    p.drawEllipse(QRectF(0.5, 0.5, size - 1.0, size - 1.0));
+    const QString nm = name.trimmed().isEmpty() ? id : name;
+    // Seed by display name so the settings preview ("__draft__") and the real
+    // account avatar share the same fallback color.
+    const QColor bg = avatarColorFor(nm.trimmed().isEmpty() ? id : nm);
+    p.setBrush(bg);
+    const qreal r = avatarRadius(size);
+    p.drawRoundedRect(QRectF(0.5, 0.5, size - 1.0, size - 1.0), r, r);
     QFont f;
-    f.setFamilies({QStringLiteral("Inter"), QStringLiteral("Microsoft YaHei UI"),
-                   QStringLiteral("PingFang SC"), QStringLiteral("Noto Sans CJK SC")});
+    f.setFamilies({QStringLiteral("Segoe UI"), QStringLiteral("Microsoft YaHei UI"),
+                   QStringLiteral("Noto Sans CJK SC"), QStringLiteral("Noto Sans")});
     f.setPixelSize(qMax(9, int(size * 0.4)));
     f.setWeight(QFont::DemiBold);
     p.setFont(f);
-    p.setPen(dark ? QColor("#F5F5F7") : QColor("#1D1D1F"));
-    const QString nm = name.trimmed().isEmpty() ? id : name;
+    p.setPen(avatarTextColorFor(bg));
     p.drawText(QRectF(0, 0, size, size), Qt::AlignCenter, initialsFor(nm));
     return img;
 }
@@ -139,17 +184,19 @@ static QImage renderGroupAvatar(const QString& convId, bool dark, int size) {
     img.fill(Qt::transparent);
     QPainter p(&img);
     p.setRenderHint(QPainter::Antialiasing, true);
-    QPainterPath circle;
-    circle.addEllipse(QRectF(0.5, 0.5, size - 1.0, size - 1.0));
-    p.fillPath(circle, dark ? QColor("#333336") : QColor("#E9E9ED"));
-    p.setClipPath(circle);
+    QPainterPath shape;
+    const qreal r = avatarRadius(size);
+    shape.addRoundedRect(QRectF(0.5, 0.5, size - 1.0, size - 1.0), r, r);
+    const QColor groupBg = avatarColorFor(convId.isEmpty() ? QStringLiteral("group") : convId);
+    p.fillPath(shape, groupBg);
+    p.setClipPath(shape);
 
     QStringList members = AvatarStore::instance().groupMembers(convId);
     if (members.isEmpty()) {
         p.setPen(Qt::NoPen);
-        p.setBrush(dark ? QColor("#A1A1A6") : QColor("#7A7A7A"));
-        const qreal r = size * 0.22;
-        p.drawEllipse(QPointF(size * 0.5, size * 0.44), r, r);
+        p.setBrush(avatarTextColorFor(groupBg));
+        const qreal r2 = size * 0.22;
+        p.drawEllipse(QPointF(size * 0.5, size * 0.44), r2, r2);
         QPainterPath body;
         body.addEllipse(QRectF(size * 0.22, size * 0.62, size * 0.56, size * 0.42));
         p.drawPath(body);
@@ -221,7 +268,7 @@ QImage AvatarImageProvider::requestImage(const QString& id, QSize* size, const Q
     QImage img;
     if (kind == QStringLiteral("spec")) {
         const QImage raw = loadRawAvatarSpec(key);
-        img = circularImage(raw, px);
+        img = roundedImage(raw, px);
     } else if (kind == QStringLiteral("group")) {
         img = renderGroupAvatar(key, dark, px);
     } else {
