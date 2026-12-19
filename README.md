@@ -13,7 +13,7 @@ LAN WECHAT 面向家庭、办公室、实验室等可信局域网。它不依赖
 | M3 | Qt Quick/QML 主界面（由早期 Widgets 界面重构）、登录、单聊、引用、离线重连、搜索、在线状态（撤回与安全码展示已移除） | 已完成 |
 | M4 | 三人群组、群状态链、群主移出成员与新 epoch 密钥隔离 | 已完成 |
 | M5 | 图片/文件分块 E2EE、断点续传、全屏图片查看器、截屏标注、拖拽暂存 | 已完成（Windows 实测；Linux 构建脚本已提供） |
-| M6 | FTS5 中文搜索、历史文件、密钥备份、跨平台脚本、Docker/systemd、文档 | Windows 已完成；Linux/ARM64 构建脚本已提供，图形环境验收待完成 |
+| M6 | FTS5 中文搜索、历史文件、密钥备份、跨平台脚本、Docker/systemd、文档 | Windows 已完成；Linux x86_64/ARM64/LoongArch64 构建与 deb 打包脚本已提供，图形环境验收待完成 |
 
 详细的逐项验证记录见 [PROGRESS.md](./PROGRESS.md)，模块与协议设计见 [ARCHITECTURE.md](./ARCHITECTURE.md)，交互优化记录见 [OPTIMIZATION.md](./OPTIMIZATION.md)。
 
@@ -122,20 +122,49 @@ start-server.ps1              # 可传 -Port / -Name / -DataDir / -NoMdns / -Log
 
 脚本自动定位 Qt（`-QtDir` 或 `QTDIR`，默认 `D:\Qt\6.12.1\msvc2022_64`），并只对客户端执行 `windeployqt`；支持 `-SkipRust`、`-SkipUi`、`-SkipInstaller`、`-Offline` 等参数。仓库未包含 CI 配置文件，打包以脚本实际行为为准。
 
-### Linux x86_64 / ARM64
+### Linux x86_64 / ARM64 / LoongArch64
 
 ```bash
-bash scripts/build-linux.sh
+bash scripts/build-linux.sh                # 全量：客户端 + 中继服务端
+bash scripts/build-linux.sh --client-only  # 仅客户端：不编译中继、不打服务端 tar.gz
 ```
 
-脚本按当前架构生成：
+架构由 `ARCH`（默认 `uname -m`）决定，支持 `x86_64|amd64`、`aarch64|arm64`、`loongarch64|loong64`。脚本生成：
 
-- `dist/LanWeChat-linux-<arch>/`：可运行目录（含客户端、核心；非 `--client-only` 时同时包含 `wechat-server` 与文档）；
-- `dist/LanWeChat-linux-<arch>/LanWeChat_<version>_<amd64|arm64>.deb`（含 `.desktop` 与图标）；
+- `dist/LanWeChat-linux-<arch>/`：可运行目录（客户端 `wechat-ui`/`wechat-core` 与运行库；非 `--client-only` 时同时包含 `wechat-server` 与文档）；
+- `dist/LanWeChat-linux-<arch>/LanWeChat_<version>_<amd64|arm64|loong64>.deb`（含 `.desktop` 与图标）；
 - `dist/AppDir-<arch>/`，安装 `linuxdeploy` + `linuxdeploy-plugin-qt` 后产出 AppImage 并复制到 `dist/LanWeChat-linux-<arch>/`；
 - `dist/LanWeChat-linux-<arch>/wechat-server-<arch>.tar.gz`（中继二进制 + systemd 单元；仅 `--client-only` 时跳过）。
 
-ARM64 建议在原生 `ubuntu-24.04-arm` Runner 或 `linux/arm64` 容器内构建，避免 Qt 交叉 sysroot。
+#### 单独打客户端 deb
+
+只打包已有客户端产物，不编译、不涉及服务端：
+
+```bash
+bash scripts/build-deb.sh --dist dist/LanWeChat-linux-x86_64 --arch amd64 --mode bundled
+```
+
+- 包名 `lanwechat`，版本取自 `client-qt/CMakeLists.txt` 的 `project(VERSION)`（可用 `--version` 覆盖）；
+- `--arch` 支持 `x86_64|amd64`、`aarch64|arm64`、`loongarch64|loong64`；`--output` 默认 `<dist>/LanWeChat_<version>_<amd64|arm64|loong64>.deb`；还支持 `--maintainer`、`--stage-dir`、`--keep-stage`；
+- `bundled` 模式（检测到 `dist/lib` + `dist/plugins` 时 `--mode auto` 自动启用）：`Depends: libc6`，安装到 `/opt/lanwechat/`，包含 `wechat-ui`、`wechat-core`、`lib/`、`plugins/`、`qml/`（Qt Quick/QML 模块）与 `qt.conf`；入口 `/usr/bin/lanwechat`，桌面入口 `/usr/share/applications/lanwechat.desktop`；
+- `system` 模式：安装 `/usr/bin/wechat-ui`、`/usr/bin/wechat-core`，依赖系统 Qt6 包；
+- 控制模板、安装/卸载脚本与启动器位于 `deploy/deb/`（`control.in`、`postinst`、`postrm`、`lanwechat.desktop`、`lanwechat-launcher.sh`）；卸载时保留 `~/.local/share/lanwechat` 用户数据；
+- 运行库/QML/插件依赖由 `scripts/bundle-qt-runtime.py` 收集，支持 bundled Qt 前缀的 `lib/` 与 `lib64/` 布局，以及额外的 fcitx Qt6 输入法插件。
+
+#### 交叉编译（x86_64 主机）
+
+- **ARM64**：目标 Qt6 使用 conda-forge `linux-aarch64` 的 `qt6-main`，宿主使用 `linux-64` 的 Qt6 宿主工具（`moc`/`rcc`/`qmlcachegen` 等）与 `aarch64-conda-linux-gnu` 交叉工具链，经 CMake toolchain 文件 + `QT_HOST_PATH` 构建；Rust 添加 `aarch64-unknown-linux-gnu` target 并指定交叉 linker/CC/CXX；fcitx Qt6 插件用交叉 g++ 重编；最后用 `scripts/build-deb.sh --arch arm64` 打包。
+- **LoongArch64**：目标 sysroot 使用 Fedora 43 loongarch64 仓库（Qt 6.10.1，含 declarative/QML/插件与开发头文件），宿主使用 clang/lld 以 `--target=loongarch64-unknown-linux-gnu --sysroot=...` 交叉编译；Rust 添加 `loongarch64-unknown-linux-gnu` target 并配置 `CC_/CXX_/CARGO_TARGET_*_LINKER` 与 `--sysroot`/`-fuse-ld=lld`；fcitx Qt6 插件同样用 clang 重编；最后用 `scripts/build-deb.sh --arch loong64` 打包。
+- 交叉产物无法在当前主机直接运行，建议在对应架构真机（或同架构原生环境）上安装验证；在原生 ARM64/LoongArch64 系统上也可直接执行 `bash scripts/build-linux.sh --client-only`。
+- 目标系统需为 glibc 不低于产物要求的新世界系统（当前 loong64 产物要求 `glibc >= 2.39`，适配 openKylin 3.0 等；不适用于仅提供 Qt5/glibc 2.28 的旧世界系统，如银河麒麟 V10 SP1 2503）。
+
+#### 已产出 deb（`dist/`）
+
+| 架构 | 路径 | 构建说明 |
+| --- | --- | --- |
+| amd64 | `dist/LanWeChat-linux-x86_64/LanWeChat_0.1.0_amd64.deb` | 最新源码原生构建；Qt 6.12.1 运行库/QML 内置；offscreen 冒烟启动通过 |
+| arm64 | `dist/LanWeChat-linux-aarch64/LanWeChat_0.1.0_arm64.deb` | conda-forge aarch64 Qt 6.12.1 交叉构建；已做 ELF 架构与依赖闭包校验 |
+| loong64 | `dist/LanWeChat-linux-loongarch64/LanWeChat_0.1.0_loong64.deb` | Fedora 43 loongarch64 Qt 6.10.1 + clang/lld 交叉构建；已做 ELF 架构与依赖闭包校验 |
 
 ### 中继 Docker / systemd
 
@@ -213,7 +242,7 @@ cargo test -p core-daemon --offline --test large_file_resume -- --ignored --noca
 - **TLS**：默认自签名证书，客户端首次信任指纹；没有 CA 体系。更换证书后需要重新确认指纹。
 - **本地数据库**：Windows 未启用 SQLCipher（构建环境缺少 Perl/NASM），采用 DPAPI 保护身份私钥 + 消息正文/附件密钥应用层 AEAD；能读取当前用户磁盘文件的攻击者仍可尝试离线分析。Linux 使用权限隔离与应用层加密。
 - **密钥备份**：`.lanwx` 只备份账号身份密钥（口令二次加密），不包含消息、联系人和附件；换机后需重新添加联系人。
-- **平台验证**：Windows 10/11 已完成真实双/三客户端验收；Linux 构建脚本与打包配置已提供，界面基于 Qt Quick 跨平台实现，尚未在真实 Linux 图形环境完成人工验收。
+- **平台验证**：Windows 10/11 已完成真实双/三客户端验收；Linux 构建与打包配置已提供，并产出 x86_64/ARM64/LoongArch64 的 `.deb`（x86_64 已通过 offscreen 启动冒烟测试，其余为交叉构建与静态校验），界面基于 Qt Quick 跨平台实现，尚未在真实 Linux 图形环境完成人工验收。
 - **IPC 令牌传递**：核心将随机令牌写入 `<data_dir>/ipc.token`（Linux `0600`，Windows 依赖数据目录 ACL），UI 读取后首帧握手；不是通过子进程 stdin 注入。
 - **Blob HTTP 接口鉴权**：`init / chunks / complete / download` 未做签名或登录校验，仅依赖不可猜测的 `upload_id` / `blob_id`；只有 `DELETE /api/v1/blobs/{id}` 与 `/api/v1/profile` 使用 Ed25519 签名。纯内网部署下按现状保留。
 - **迁移备份接口鉴权**：上传/列出/身份下载均以账号 Ed25519 身份签名鉴权；全新设备下载使用由备份密码派生的恢复密钥签名，服务器只保存恢复公钥，无法获得备份密码或解密备份包。恢复下载签名带 ±5 分钟时间窗，重放窗口内仅能重复下载同一已加密备份。
@@ -231,8 +260,8 @@ crates/
 client-qt/
   qml/            Qt 6 Quick/QML 界面（主壳、聊天、通讯录、文件、设置、登录、截图浮层与通用组件）
   src/            C++20 控制器、模型、主题桥接、IPC 与 Protobuf wire 编解码
-deploy/           Dockerfile、systemd、Inno Setup、桌面文件、图标与插件
-scripts/          Windows/Linux 构建打包、Qt 运行库打包与 fcitx 插件脚本
+deploy/           Dockerfile、systemd、Inno Setup、deb 控制/安装脚本、桌面文件、图标与插件
+scripts/          Windows/Linux 构建打包（含 build-deb.sh）、Qt 运行库打包与 fcitx 插件脚本
 ```
 
 ## 许可

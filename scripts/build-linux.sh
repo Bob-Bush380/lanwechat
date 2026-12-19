@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Build LAN WECHAT (Qt client + Rust core/relay) on Linux.
-# Target architectures: x86_64 (amd64) and aarch64 (arm64).
+# Target architectures: x86_64 (amd64), aarch64 (arm64), loongarch64 (loong64).
 #
 # Requirements (Ubuntu 22.04/24.04 baseline):
 #   build-essential cmake pkg-config libgl1-mesa-dev libxkbcommon-dev \
@@ -32,10 +32,14 @@ done
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 VERSION="$(sed -n 's/^version[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' "$ROOT/Cargo.toml" | head -n1)"
 VERSION="${VERSION:-0.1.0}"
+# Client package version comes from the Qt client's own CMake project version.
+CLIENT_VERSION="$(sed -n 's/^project([^)]*VERSION[[:space:]]\{1,\}\([0-9][0-9A-Za-z.+~-]*\).*/\1/p' "$ROOT/client-qt/CMakeLists.txt" | head -n1)"
+CLIENT_VERSION="${CLIENT_VERSION:-$VERSION}"
 ARCH="${ARCH:-$(uname -m)}"
 case "$ARCH" in
   x86_64|amd64) DEB_ARCH=amd64 ;;
   aarch64|arm64) DEB_ARCH=arm64 ;;
+  loongarch64|loong64) DEB_ARCH=loong64 ;;
   *) echo "unsupported arch: $ARCH" >&2; exit 1 ;;
 esac
 
@@ -106,62 +110,20 @@ if [[ "$BUNDLE_QT" -eq 1 ]]; then
   fi
 fi
 
-# ---- .deb: client ----
+# ---- .deb: client (metadata/layout live in deploy/deb + scripts/build-deb.sh) ----
 echo "==> .deb"
-DEB_ROOT="$ROOT/dist/deb-lanwechat-$ARCH"
-rm -rf "$DEB_ROOT"
 if [[ "$BUNDLE_QT" -eq 1 ]]; then
-  # Self-contained layout: install everything under /opt/lanwechat and expose
-  # a launcher on PATH. No system Qt6 dependency is declared.
-  mkdir -p "$DEB_ROOT/DEBIAN" \
-           "$DEB_ROOT/opt/lanwechat" \
-           "$DEB_ROOT/usr/bin" \
-           "$DEB_ROOT/usr/share/applications" \
-           "$DEB_ROOT/usr/share/icons/hicolor/256x256/apps" \
-           "$DEB_ROOT/usr/share/doc/lanwechat"
-  cp "$DIST/wechat-ui" "$DIST/wechat-core" "$DEB_ROOT/opt/lanwechat/"
-  # -d keeps symlinks, -R recurses, but no timestamps are preserved
-  # (some sandboxes forbid setting mtime).
-  cp -dR "$DIST/lib" "$DEB_ROOT/opt/lanwechat/lib"
-  cp -dR "$DIST/plugins" "$DEB_ROOT/opt/lanwechat/plugins"
-  cat > "$DEB_ROOT/usr/bin/lanwechat" <<'EOF'
-#!/bin/sh
-DIR=/opt/lanwechat
-export QT_PLUGIN_PATH="$DIR/plugins"
-export LD_LIBRARY_PATH="$DIR/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-exec "$DIR/wechat-ui" "$@"
-EOF
-  chmod 755 "$DEB_ROOT/usr/bin/lanwechat"
-  sed 's|^Exec=.*|Exec=lanwechat|' "$ROOT/deploy/lanwechat.desktop" \
-    > "$DEB_ROOT/usr/share/applications/lanwechat.desktop"
-  DEB_DEPS="libc6"
+  DEB_MODE="bundled"
 else
-  # System Qt layout: rely on distro-provided Qt6 runtime packages.
-  mkdir -p "$DEB_ROOT/DEBIAN" \
-           "$DEB_ROOT/usr/bin" \
-           "$DEB_ROOT/usr/share/applications" \
-           "$DEB_ROOT/usr/share/icons/hicolor/256x256/apps" \
-           "$DEB_ROOT/usr/share/doc/lanwechat"
-  cp "$DIST/wechat-ui" "$DIST/wechat-core" "$DEB_ROOT/usr/bin/"
-  cp "$ROOT/deploy/lanwechat.desktop" "$DEB_ROOT/usr/share/applications/"
-  DEB_DEPS="libc6, libstdc++6, libqt6core6, libqt6gui6, libqt6widgets6, libqt6network6"
+  DEB_MODE="system"
 fi
-cp "$ROOT/deploy/icons/lanwechat.png" "$DEB_ROOT/usr/share/icons/hicolor/256x256/apps/"
-cp "$ROOT/README.md" "$ROOT/ARCHITECTURE.md" "$DEB_ROOT/usr/share/doc/lanwechat/" 2>/dev/null || true
-cat > "$DEB_ROOT/DEBIAN/control" <<EOF
-Package: lanwechat
-Version: $VERSION
-Section: net
-Priority: optional
-Architecture: $DEB_ARCH
-Maintainer: LanWeChat Contributors
-Depends: $DEB_DEPS
-Description: End-to-end encrypted LAN messenger (Qt client)
- LAN WECHAT is a peer-to-peer, end-to-end encrypted instant messenger for
- trusted local networks. This package contains the desktop client and its
- local core daemon.
-EOF
-dpkg-deb --build --root-owner-group "$DEB_ROOT" "$DIST/LanWeChat_${VERSION}_${DEB_ARCH}.deb"
+DEB_FILE="$DIST/LanWeChat_${CLIENT_VERSION}_${DEB_ARCH}.deb"
+bash "$ROOT/scripts/build-deb.sh" \
+  --dist "$DIST" \
+  --version "$CLIENT_VERSION" \
+  --arch "$DEB_ARCH" \
+  --mode "$DEB_MODE" \
+  --output "$DEB_FILE"
 
 # ---- server tarball + systemd ----
 if [[ "$CLIENT_ONLY" -eq 0 ]]; then
@@ -200,7 +162,7 @@ fi
 
 echo ""
 echo "Client dir : $DIST"
-echo "Deb        : $DIST/LanWeChat_${VERSION}_${DEB_ARCH}.deb"
+echo "Deb        : $DEB_FILE"
 if [[ "$CLIENT_ONLY" -eq 1 ]]; then
   echo "Server tar : skipped (--client-only)"
 else

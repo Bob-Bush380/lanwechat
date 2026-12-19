@@ -1,0 +1,14 @@
+Package: @PACKAGE@
+Version: @VERSION@
+Section: net
+Priority: optional
+Architecture: @ARCH@
+Maintainer: @MAINTAINER@
+Installed-Size: @INSTALLED_SIZE@
+Depends: @DEPENDS@
+Homepage: https://github.com/Bob-Bush380/lanwechat
+Description: End-to-end encrypted LAN messenger (Qt client)
+ LAN WECHAT (邻犀) is a peer-to-peer, end-to-end encrypted instant messenger
+ for trusted local networks. This package contains the Qt desktop client
+ (wechat-ui), its local core daemon (wechat-core) and the bundled runtime
+ libraries required to run the client on this architecture.

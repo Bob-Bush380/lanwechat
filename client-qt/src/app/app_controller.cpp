@@ -2480,7 +2480,7 @@ void AppController::startTaskbarFlash() {
             ::FlashWindowEx(&fi);
         }
 #else
-        if (window_) QGuiApplication::alert(window_, 0);
+        if (window_) window_->alert(0);
 #endif
     }
     if (tray_ && trayBlinkTimer_ && !trayBlinkTimer_->isActive()) {

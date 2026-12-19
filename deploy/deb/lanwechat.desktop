@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=邻犀
+Name[zh_CN]=邻犀
+Comment=End-to-end encrypted LAN messenger
+Comment[zh_CN]=局域网端到端加密即时通讯
+Exec=lanwechat
+Icon=lanwechat
+Terminal=false
+Categories=Network;InstantMessaging;
+Keywords=chat;lan;e2ee;im;linxi;
+StartupWMClass=wechat-ui
